@@ -69,6 +69,16 @@ run "spot_host_that_stops_itself" {
     condition     = strcontains(base64decode(aws_launch_template.build.user_data), "fonts-dejavu-core libatomic1 xmlstarlet skopeo clang zlib1g-dev")
     error_message = "Replacement hosts need the native build/runtime dependencies."
   }
+
+  assert {
+    condition     = strcontains(base64decode(aws_launch_template.build.user_data), "for pinned_sdk in 10.0.402 10.0.403") && !strcontains(base64decode(aws_launch_template.build.user_data), "/tmp/dotnet-install.sh")
+    error_message = "Boot must preinstall the pinned .NET SDKs and must not leave a root-owned /tmp/dotnet-install.sh."
+  }
+
+  assert {
+    condition     = strcontains(base64decode(aws_launch_template.build.user_data), "playwright@1.65.0 install-deps chromium")
+    error_message = "Boot must install the Playwright Chromium system libraries."
+  }
   assert {
     condition     = one(aws_budgets_budget.build_host.cost_filter).name == "Service" && contains(one(aws_budgets_budget.build_host.cost_filter).values, "Amazon Elastic Compute Cloud - Compute") && length(aws_budgets_budget.build_host.notification) == 2
     error_message = "EC2 compute cost must raise budget email alerts."
