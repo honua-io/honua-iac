@@ -236,11 +236,10 @@ run "controller_owned_rollout_behind_cdn_stays_closed" {
   }
 }
 
-run "postgres_shared_state_runs_two_tasks_without_redis" {
+run "default_shared_state_runs_two_tasks_without_redis" {
   command = plan
 
   variables {
-    shared_state_backend            = "postgres"
     deployment_mode                 = "MultiNode"
     desired_count                   = 2
     max_capacity                    = 6
@@ -250,6 +249,10 @@ run "postgres_shared_state_runs_two_tasks_without_redis" {
     canary_enabled                  = true
   }
 
+  assert {
+    condition     = var.shared_state_backend == "postgres"
+    error_message = "ECS defaults to durable PostgreSQL shared state without an opt-in declaration."
+  }
   assert {
     condition     = aws_appautoscaling_target.ecs.min_capacity == 2 && aws_appautoscaling_target.ecs.max_capacity == 6 && length(aws_ecs_service.canary) == 1
     error_message = "PostgreSQL shared state must satisfy the multi-task, autoscaling and canary preconditions."
