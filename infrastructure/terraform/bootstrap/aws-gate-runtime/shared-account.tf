@@ -295,7 +295,7 @@ locals {
     # and jobs carry only honua:stack, so all four are exempt; boundary_job_stop_deny fences the stops to gate jobs.
     # PutMetricData has no resource, so the ownership tags never match it; the operations and watchdog heartbeats
     # need it. The template's role policies fence it to their Honua/Operations and Honua/Watchdog namespaces.
-    NotAction = concat(["s3:*", "ssm:*", "cognito-idp:DescribeUserPoolDomain", "cognito-idp:TagResource", "ecr:GetAuth*", "ec2:DescribeM*", "ec2:DescribeAv*", "ec2:DescribeSu*", "ec2:DescribeR*", "ec2:DescribeVpc*", "guardduty:ListD*", "backup:Describe*Job", "batch:ListJobs", "batch:DescribeJobs", "batch:CancelJob", "batch:TerminateJob", "cloudwatch:PutMetricData"], local.backup_snapshot_actions, local.workload_config_actions, [for action in local.shared_creation_actions : action if !startswith(action, "iam:Create")])
+    NotAction = concat(["s3:*", "ssm:*", "cognito-idp:DescribeUserPoolDomain", "cognito-idp:TagResource", "ecr:GetAuth*", "ec2:DescribeM*", "ec2:DescribeAv*", "ec2:DescribeSu*", "ec2:DescribeR*", "ec2:DescribeVpc*", "guardduty:ListD*", "backup:Describe*Job", "batch:ListJobs", "batch:DescribeJobs", "batch:CancelJob", "batch:TerminateJob", "cloudwatch:PutMetricData", "cloudwatch:GetMetricData"], local.backup_snapshot_actions, local.backup_role_actions, local.workload_config_actions, [for action in local.shared_creation_actions : action if !startswith(action, "iam:Create")])
     # Secrets Manager decrypts with its AWS-managed key for callers already allowed to read the secret;
     # kms:ViaService only ever carries AWS service endpoints (secretsmanager.<region>.amazonaws.com).
     Condition = merge(local.ownership_condition, { StringNotLike = { "kms:ViaService" = "secretsmanager.*" } })
@@ -348,16 +348,26 @@ locals {
   # deny refused both (live 21 Nov). DescribeDBSnapshots is metadata (identifiers, source instance, key ID, master
   # user name, size). CreateDBSnapshot leaves the ownership deny like the other creates; boundary_snapshot_denies
   # keep its source a gate database, so only gate data can ever carry HonuaGate=true, which the restore fence
-  # (restored_snapshot_denies) trusts, and allow only AWS Backup's awsbackup:job-* names, so workloads cannot
-  # fill the account's manual snapshot quota with snapshots of their own.
+  # (restored_snapshot_denies) trusts, and allow it only to backup roles (whose policy names awsbackup:* snapshots),
+  # so workloads cannot fill the account's manual snapshot quota with snapshots of their own.
   backup_snapshot_actions = ["rds:DescribeDBSnapshots", "rds:CreateDBSnapshot"]
+  # A files-bucket job, also run as the backup role, reads metrics, manages AWS Backup's AwsBackupManagedRule*
+  # EventBridge rules and tags the new recovery point; none of these resources carries gate tags (simulated live,
+  # 21 Nov). Only backup roles may use the rule, target and tagging actions, and only they may create snapshots:
+  # backup_role_deny names honua-gate-*-BackupRole-*, which only backup.amazonaws.com can assume. Their identity
+  # policy limits rules to AwsBackupManagedRule*. GetMetricData (numbers only) stays open to every workload: the
+  # watchdog and operations roles also call it; it reads any metric in the account.
+  backup_role_actions = ["events:*Rule*", "events:*Targets", "backup:TagResource"]
   boundary_snapshot_denies = [{
     Effect    = "Deny", Action = "rds:CreateDBSnapshot", Resource = "arn:aws:rds:us-east-1:${var.member_account_id}:db:*"
     Condition = local.ownership_condition
     }, {
-    Effect      = "Deny", Action = "rds:CreateDBSnapshot"
-    NotResource = ["arn:aws:rds:us-east-1:${var.member_account_id}:db:*", "arn:aws:rds:us-east-1:${var.member_account_id}:snapshot:awsbackup:*"]
+    Effect    = "Deny", Action = concat(local.backup_role_actions, ["rds:CreateDBSnapshot"]), Resource = "*"
+    Condition = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::${var.member_account_id}:role/honua-gate-*-BackupRole-*" } }
   }]
+  boundary_launch_name_denies = [for deny in local.launch_name_denies : deny.Sid == "NameFence" ? merge(deny, {
+    NotResource = concat(deny.NotResource, ["arn:aws:events:us-east-1:${var.member_account_id}:rule/AwsBackupManagedRule*"])
+  }) : deny]
   boundary_job_stop_deny = {
     Effect    = "Deny", Action = ["batch:CancelJob", "batch:TerminateJob"], Resource = "*"
     Condition = { StringNotLike = { "aws:ResourceTag/honua:stack" = "honua-gate-*" } }

@@ -118,12 +118,22 @@ run "backup_role_snapshots_gate_databases_only" {
     error_message = "A snapshot's source database must carry the gate ownership tags."
   }
   assert {
+    # Only backup roles may create snapshots, manage EventBridge rules and targets, or tag recovery points.
     condition = anytrue([for statement in jsondecode(aws_iam_policy.workload_boundary.policy).Statement : try(
-      statement.Effect == "Deny" && statement.Action == "rds:CreateDBSnapshot" && statement.NotResource == [
-        "arn:aws:rds:us-east-1:${var.member_account_id}:db:*", "arn:aws:rds:us-east-1:${var.member_account_id}:snapshot:awsbackup:*"
-      ], false)
+      statement.Effect == "Deny" && statement.Resource == "*" &&
+      toset(statement.Action) == toset(["events:*Rule*", "events:*Targets", "backup:TagResource", "rds:CreateDBSnapshot"]) &&
+      statement.Condition.ArnNotLike["aws:PrincipalArn"] == "arn:aws:iam::${var.member_account_id}:role/honua-gate-*-BackupRole-*", false)
     ]) && alltrue([for statement in jsondecode(aws_iam_policy.workload_boundary.policy).Statement : !contains(flatten([try(statement.NotAction, [])]), "rds:CreateDBClusterSnapshot")])
-    error_message = "Workloads create only AWS Backup-named instance snapshots; cluster snapshots stay behind the ownership tags."
+    error_message = "Snapshot creates, rule management and recovery point tagging belong to backup roles; cluster snapshots stay behind the ownership tags."
+  }
+  assert {
+    condition = anytrue([for statement in jsondecode(aws_iam_policy.workload_boundary.policy).Statement : try(
+      statement.Sid == "NameFence" && contains(statement.NotResource, "arn:aws:events:us-east-1:${var.member_account_id}:rule/AwsBackupManagedRule*") &&
+      contains(statement.NotResource, "arn:aws:events:us-east-1:${var.member_account_id}:rule/honua-gate-*"), false)
+      ]) && alltrue([for statement in jsondecode(aws_iam_policy.cloudformation_fences.policy).Statement : try(
+      !contains(statement.NotResource, "arn:aws:events:us-east-1:${var.member_account_id}:rule/AwsBackupManagedRule*"), true)
+    ])
+    error_message = "Workloads (backup roles) may create AWS Backup's managed rules; the service role keeps the plain name fence."
   }
   assert {
     condition     = length(jsonencode(jsondecode(aws_iam_policy.workload_boundary.policy))) <= 6144

@@ -20,10 +20,12 @@ run "workload_heartbeats_publish_metrics" {
   command = plan
   assert {
     condition = contains(local.boundary_ownership_deny.NotAction, "cloudwatch:PutMetricData") && !anytrue([
-      for action in ["cloudwatch:PutMetricStream", "cloudwatch:PutDashboard", "cloudwatch:DeleteAlarms", "cloudwatch:DeleteDashboards", "cloudwatch:GetMetricData", "cloudwatch:TagResource"] :
+      for action in ["cloudwatch:PutMetricStream", "cloudwatch:PutDashboard", "cloudwatch:DeleteAlarms", "cloudwatch:DeleteDashboards", "cloudwatch:ListMetrics", "cloudwatch:TagResource"] :
       anytrue([for pattern in local.boundary_ownership_deny.NotAction : can(regex("(?i)^${replace(pattern, "*", ".*")}$", action))])
     ])
-    error_message = "PutMetricData is exempt from the ownership deny; metric streams, dashboards, alarm and dashboard deletes, tagging and metric reads stay fenced."
+    # GetMetricData is exempt as well (accepted: numbers only, any metric in the account); the watchdog, operations
+    # and AWS Backup roles call it.
+    error_message = "PutMetricData and GetMetricData are exempt from the ownership deny; metric streams, dashboards, alarm and dashboard deletes, tagging and ListMetrics stay fenced."
   }
   assert {
     condition     = length(jsonencode(jsondecode(aws_iam_policy.workload_boundary.policy))) <= 6144
