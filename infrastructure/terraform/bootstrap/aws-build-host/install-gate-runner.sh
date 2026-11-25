@@ -118,7 +118,7 @@ base64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 registration_request() {
   local operation="$1" result
   shift
-  curl "$@" && return 0
+  curl "$@" 2>/dev/null && return 0
   result=$?
   printf 'Runner registration request failed: %s (curl exit %s).\n' "$operation" "$result" >&2
   return "$result"
