@@ -215,6 +215,13 @@ class RunnerRegistrationTests(unittest.TestCase):
         labels, _ = self.overflow_registration(QUEUE_FAILED='1')
         self.assertEqual(labels, ['honua-heavy'])
 
+    def test_registration_failure_identifies_operation_and_leaves_no_state(self):
+        result, _ = self.run_script('register', '2', REGISTRATION_FAILED='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('generate GitHub JIT runner configuration (curl exit 22)', result.stderr)
+        self.assertNotIn('https://', result.stderr)
+        self.assertFalse((self.state / '2').exists())
+
     def test_malformed_job_keeps_registration_heavy_only(self):
         labels, _ = self.overflow_registration(BAD_JOB='1')
         self.assertEqual(labels, ['honua-heavy'])

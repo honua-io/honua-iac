@@ -115,16 +115,24 @@ umask 077
 config=/etc/honua-gate-runner.json
 setting() { jq -r ".$1" "$config"; }
 base64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+registration_request() {
+  local operation="$1" result
+  shift
+  curl "$@" && return 0
+  result=$?
+  printf 'Runner registration request failed: %s (curl exit %s).\n' "$operation" "$result" >&2
+  return "$result"
+}
 github() {
-  curl -fsS --connect-timeout 5 --max-time 20 --retry 2 -H "@$1" \
-    -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "${@:2}"
+  registration_request "$1" -fsS --connect-timeout 5 --max-time 20 --retry 2 -H "@$2" \
+    -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "${@:3}"
 }
 cleanup_credentials() {
   if [[ -f "${secrets}/queue-auth" ]]; then
-    github "${secrets}/queue-auth" -X DELETE https://api.github.com/installation/token > /dev/null || true
+    github 'revoke GitHub queue token' "${secrets}/queue-auth" -X DELETE https://api.github.com/installation/token > /dev/null || true
   fi
   if [[ -f "${secrets}/runner-auth" ]]; then
-    github "${secrets}/runner-auth" -X DELETE https://api.github.com/installation/token > /dev/null || true
+    github 'revoke GitHub runner token' "${secrets}/runner-auth" -X DELETE https://api.github.com/installation/token > /dev/null || true
   fi
   rm -rf "${secrets:?}"
 }
@@ -132,7 +140,7 @@ cleanup_credentials() {
 run_has_no_waiting_heavy_jobs() {
   local repository="$1" run="$2" page response count
   for ((page=1; page<=10; page++)); do
-    response="$(github "${secrets}/queue-auth" \
+    response="$(github 'read GitHub workflow jobs' "${secrets}/queue-auth" \
       "https://api.github.com/repos/${repository}/actions/runs/${run}/jobs?filter=latest&per_page=100&page=${page}")" || return 1
     count="$(jq -er '.total_count | numbers | select(. >= 0 and . < 1000)' <<< "$response")" || return 1
     jq -e --argjson count "$count" --argjson page "$page" '(.jobs | type == "array") and
@@ -150,7 +158,7 @@ run_has_no_waiting_heavy_jobs() {
 workflow_status_has_no_waiting_heavy_jobs() {
   local repository="$1" status="$2" page response count run
   for ((page=1; page<=10; page++)); do
-    response="$(github "${secrets}/queue-auth" \
+    response="$(github 'read GitHub workflow runs' "${secrets}/queue-auth" \
       "https://api.github.com/repos/${repository}/actions/runs?status=${status}&per_page=100&page=${page}")" || return 1
     count="$(jq -er '.total_count | numbers | select(. >= 0 and . < 1000)' <<< "$response")" || return 1
     jq -e --argjson count "$count" --argjson page "$page" '(.workflow_runs | type == "array") and
@@ -170,7 +178,7 @@ light_queue_clear() {
   local repository status
   repository="$(setting overflow_repository)"
   [[ "$repository" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
-  github "${secrets}/app-auth" -X POST \
+  github 'mint GitHub queue token' "${secrets}/app-auth" -X POST \
     -d "$(jq -cn --arg repository "${repository#*/}" '{repositories:[$repository],permissions:{actions:"read"}}')" \
     "https://api.github.com/app/installations/${installation}/access_tokens" |
     jq -er '"Authorization: Bearer " + (.token | strings | select(length > 0))' > "${secrets}/queue-auth" || return 1
@@ -188,7 +196,8 @@ delete_runner() {
   [[ "$status" == 204 || "$status" == 404 ]]
 }
 group_id_named() {
-  github "${secrets}/runner-auth" "https://api.github.com/orgs/$(setting org)/actions/runner-groups?per_page=100" |
+  github 'look up GitHub runner groups' "${secrets}/runner-auth" \
+    "https://api.github.com/orgs/$(setting org)/actions/runner-groups?per_page=100" |
     jq -r --arg name "$1" '.runner_groups[] | select(.name == $name) | .id'
 }
 remove_offline_runners() {
@@ -196,7 +205,7 @@ remove_offline_runners() {
   local ids=()
   # Collect every page before deletion so shrinking pages cannot skip registrations.
   while :; do
-    response="$(github "${secrets}/runner-auth" \
+    response="$(github 'list GitHub runners for pruning' "${secrets}/runner-auth" \
       "https://api.github.com/orgs/$(setting org)/actions/runner-groups/${group_id}/runners?per_page=100&page=${page}")"
     selected="$(jq -r '.runners[] | select(.status == "offline" and .busy == false) |
       select(.name | test("^i-[0-9a-f]+-[0-9]+-[0-9]+$")) | .id' <<< "$response")"
@@ -231,8 +240,9 @@ payload="$(jq -cn --arg app "$(jq -r .app_id "${secrets}/app.json")" --argjson n
   '{iat: ($now - 60), exp: ($now + 540), iss: $app}' | base64url)"
 signature="$(printf '%s.%s' "$header" "$payload" | openssl dgst -sha256 -sign "${secrets}/key.pem" -binary | base64url)"
 printf 'Authorization: Bearer %s.%s.%s\n' "$header" "$payload" "$signature" > "${secrets}/app-auth"
-installation="$(github "${secrets}/app-auth" "https://api.github.com/orgs/$(setting org)/installation" | jq -r .id)"
-github "${secrets}/app-auth" -X POST -d '{"permissions":{"organization_self_hosted_runners":"write"}}' \
+installation="$(github 'look up GitHub App installation' "${secrets}/app-auth" \
+  "https://api.github.com/orgs/$(setting org)/installation" | jq -r .id)"
+github 'mint GitHub runner token' "${secrets}/app-auth" -X POST -d '{"permissions":{"organization_self_hosted_runners":"write"}}' \
   "https://api.github.com/app/installations/${installation}/access_tokens" |
   jq -r '"Authorization: Bearer " + .token' > "${secrets}/runner-auth"
 
@@ -268,13 +278,16 @@ case "$mode" in
     [[ -n "$group_id" ]] || { echo "Runner group ${group} does not exist." >&2; exit 1; }
     install -d -m 0700 /run/honua-gate-runner-state
 
-    imds="$(curl -fsS -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)"
-    instance="$(curl -fsS -H "X-aws-ec2-metadata-token: ${imds}" http://169.254.169.254/latest/meta-data/instance-id)"
+    imds="$(registration_request 'request EC2 metadata token' -fsS -X PUT \
+      -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)"
+    instance="$(registration_request 'read EC2 instance ID' -fsS \
+      -H "X-aws-ec2-metadata-token: ${imds}" http://169.254.169.254/latest/meta-data/instance-id)"
     request="$(jq -cn --arg name "${instance}-${index}-$(date +%s)" --argjson group "$group_id" \
       --argjson labels "$(jq -c .labels <<< "$runner")" \
       '{name: $name, runner_group_id: $group, labels: $labels, work_folder: "_work"}')"
     install -d -o "$user" -g "$user" -m 0700 "/run/honua-gate-runner/${index}"
-    github "${secrets}/runner-auth" -X POST -d "$request" "https://api.github.com/orgs/$(setting org)/actions/runners/generate-jitconfig" |
+    github 'generate GitHub JIT runner configuration' "${secrets}/runner-auth" -X POST -d "$request" \
+      "https://api.github.com/orgs/$(setting org)/actions/runners/generate-jitconfig" |
       jq -e '{id: .runner.id, encoded_jit_config}' > "${secrets}/registration.json"
     id="$(jq -er '.id | numbers' "${secrets}/registration.json")"
     printf '%s\n' "$id" > "$state"

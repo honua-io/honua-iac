@@ -26,6 +26,8 @@ if '/actions/runs/99/jobs?' in url:
     job = {} if os.environ.get('BAD_JOB') else {'status': os.environ.get('JOB_STATUS','queued'), 'labels': labels}
     print(json.dumps({'total_count':101 if os.environ.get('LATE_HEAVY') else 1, 'jobs':[] if os.environ.get('EMPTY_JOBS') else [job]})); sys.exit(0)
 if url.endswith('/generate-jitconfig'):
+    if os.environ.get('REGISTRATION_FAILED'):
+        sys.exit(22)
     (root / 'jit-request').write_text(args[args.index('-d') + 1])
     print(json.dumps({'runner': {'id': json.loads(os.environ.get('RUNNER_ID', '123'))},
                       'encoded_jit_config': 'test-jit'})); sys.exit(0)
