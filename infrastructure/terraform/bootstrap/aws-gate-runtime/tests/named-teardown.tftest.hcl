@@ -223,3 +223,54 @@ run "managed_rule_groups_and_the_guardduty_agent_pass_their_untagged_fences" {
     error_message = "Only workloads (task execution roles) may pull the untagged GuardDuty runtime agent image."
   }
 }
+
+run "vpc_origin_teardown_polling_is_exempt_on_both_roles" {
+  command = plan
+  assert {
+    condition = alltrue([
+      for deny in [local.boundary_ownership_deny, local.service_role_ownership_deny] :
+      contains(deny.NotAction, "cloudfront:GetVpcOrigin")
+      ]) && alltrue([
+      for policy in [aws_iam_policy.workload_boundary.policy, aws_iam_role_policy.cloudformation.policy] :
+      anytrue([
+        for statement in jsondecode(policy).Statement : try(
+          statement.Effect == "Allow" && statement.Resource == "*" &&
+          anytrue([for pattern in flatten([statement.Action]) : can(regex("(?i)^${replace(replace(pattern, "*", ".*"), "?", ".")}$", "cloudfront:GetVpcOrigin"))]),
+          false
+        )
+      ]) &&
+      !anytrue([
+        for statement in jsondecode(policy).Statement : try(
+          statement.Effect == "Deny" &&
+          contains(["DenyNonGateChanges", "DenyNonGateContentReads"], statement.Sid) &&
+          (
+            try(anytrue([for pattern in flatten([statement.Action]) : can(regex("(?i)^${replace(replace(pattern, "*", ".*"), "?", ".")}$", "cloudfront:GetVpcOrigin"))]), false) ||
+            try(!anytrue([for pattern in flatten([statement.NotAction]) : can(regex("(?i)^${replace(replace(pattern, "*", ".*"), "?", ".")}$", "cloudfront:GetVpcOrigin"))]), false)
+          ),
+          false
+        )
+      ])
+    ])
+    error_message = "Both HonuaGateWorkloadBoundary and HonuaGateCloudFormation must allow and exempt cloudfront:GetVpcOrigin from ownership and content-read denies so deleted origins return EntityNotFound."
+  }
+  assert {
+    condition = alltrue([
+      for action in [
+        "cloudfront:DeleteVpcOrigin",
+        "cloudfront:UpdateVpcOrigin",
+        "cloudfront:GetDistribution",
+        "cloudfront:GetDistributionConfig",
+        "cloudfront:GetFunction",
+        "cloudfront:ListVpcOrigins"
+        ] : alltrue([
+          for deny in [local.boundary_ownership_deny, local.service_role_ownership_deny] :
+          !anytrue([for pattern in deny.NotAction : can(regex("(?i)^${replace(replace(pattern, "*", ".*"), "?", ".")}$", action))])
+      ])
+    ])
+    error_message = "VPC origin deletes/updates and CloudFront distribution/function reads must stay fenced behind DenyNonGateChanges on both roles."
+  }
+  assert {
+    condition     = length(jsonencode(jsondecode(aws_iam_policy.workload_boundary.policy))) <= 6144 && length(jsonencode(jsondecode(aws_iam_role_policy.cloudformation.policy))) <= 10240
+    error_message = "Both policies must remain within IAM quotas: workload=${nonsensitive(length(jsonencode(jsondecode(aws_iam_policy.workload_boundary.policy))))}/6144, service=${nonsensitive(length(jsonencode(jsondecode(aws_iam_role_policy.cloudformation.policy))))}/10240."
+  }
+}

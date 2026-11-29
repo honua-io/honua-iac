@@ -751,17 +751,24 @@ ACM validation records, can leave records behind; the reaper does not clean the
 zone. Clearing `gate_test_domain` deletes the zone with whatever records remain
 (`force_destroy`).
 
-A stack created without `DomainNames` and later updated to use them replaces
-its VPC origin (`VpcOrigin` becomes `TlsVpcOrigin`). On one such stack (20 Nov)
-the teardown deleted `TlsVpcOrigin` for its usual seven minutes and then failed
-with `Access denied for operation 'AWS::CloudFront::VpcOrigin'`. Retries failed
-the same way, and the origin was already gone. The denied call is unconfirmed
-(#558; lanes cannot read CloudTrail). Two service-role denies can refuse it,
-because a VPC origin never carries the `aws:cloudformation:stack-name` tag:
-`DenyNonGateContentReads` covers `cloudfront:Get*`, and `DenyNonGateChanges`
-refuses any change to an origin it finds without `HonuaGate=true`, including
-one that no longer exists. When a VPC origin fails to delete with AccessDenied,
-the lane runs `aws cloudfront get-vpc-origin --id <physical ID>`:
+During stack teardown, both the Launch Stack `VpcOriginDeletionFunction`
+(running under `HonuaGateWorkloadBoundary`) and CloudFormation's native
+`AWS::CloudFront::VpcOrigin` delete handler (running under
+`HonuaGateCloudFormation`) poll `cloudfront:GetVpcOrigin` until CloudFront
+returns `EntityNotFound`. Once CloudFront finishes deleting the origin, the
+absent resource carries no tags, so `DenyNonGateChanges` would return
+`AccessDenied` before CloudFront can answer `EntityNotFound`. Both
+`service_role_ownership_deny` and `boundary_ownership_deny` therefore exempt
+`cloudfront:GetVpcOrigin` from `DenyNonGateChanges`. `GetVpcOrigin` returns
+only non-content metadata (origin name, load balancer ARN and ports), and a
+workload role can call it only if its own identity policy explicitly allows it;
+`cloudfront:DeleteVpcOrigin`, `cloudfront:UpdateVpcOrigin`,
+`cloudfront:GetDistribution*`, `cloudfront:GetFunction` and all other
+CloudFront reads and mutations keep the ownership fence.
+
+If a VPC origin still fails to delete with `AccessDenied` (for example, an
+existing origin missing `HonuaGate=true`), the lane runs
+`aws cloudfront get-vpc-origin --id <physical ID>`:
 
 - `EntityNotFound` (the origin is gone): run `DeleteStack` again with
   `--retain-resources <logical ID>`. The origin was confirmed gone, so nothing

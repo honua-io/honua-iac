@@ -28,7 +28,8 @@ locals {
   cognito_lifecycle_actions = [
     "cognito-idp:CreateUserPool", "cognito-idp:DeleteUserPool", "cognito-idp:UpdateUserPool",
     "cognito-idp:CreateUserPoolClient", "cognito-idp:DeleteUserPoolClient", "cognito-idp:UpdateUserPoolClient",
-    "cognito-idp:CreateUserPoolDomain", "cognito-idp:DeleteUserPoolDomain", "cognito-idp:UpdateUserPoolDomain",
+    # cognito-idp:*teUserPoolDomain is exactly Create, Delete and UpdateUserPoolDomain, shortened for the inline quota.
+    "cognito-idp:*teUserPoolDomain",
     "cognito-idp:CreateGroup", "cognito-idp:DeleteGroup", "cognito-idp:UpdateGroup",
     "cognito-idp:AdminCreateUser", "cognito-idp:AdminDeleteUser",
     "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup",
