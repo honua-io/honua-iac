@@ -90,9 +90,17 @@ locals {
         ]
       },
       {
+        # DescribeAlarms with CompositeAlarm (needed for OpsAlarmSiteDown) evaluates against alarm:* in CloudWatch;
+        # mutating SetAlarmState and alarm history remain strictly fenced to honua-gate-*.
+        Sid      = "GateAlarmReads"
+        Effect   = "Allow"
+        Action   = ["cloudwatch:DescribeAlarms"]
+        Resource = "arn:aws:cloudwatch:us-east-1:${var.member_account_id}:alarm:*"
+      },
+      {
         Sid      = "GateAlarms"
         Effect   = "Allow"
-        Action   = ["cloudwatch:DescribeAlarms", "cloudwatch:DescribeAlarmHistory", "cloudwatch:SetAlarmState"]
+        Action   = ["cloudwatch:DescribeAlarmHistory", "cloudwatch:SetAlarmState"]
         Resource = "arn:aws:cloudwatch:us-east-1:${var.member_account_id}:alarm:honua-gate-*"
       },
       {
