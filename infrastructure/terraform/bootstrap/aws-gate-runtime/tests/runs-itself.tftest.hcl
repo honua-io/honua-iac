@@ -218,4 +218,11 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
     ])
     error_message = "SSM reads must be limited to gate stack watchdog parameters."
   }
+  assert {
+    condition = (
+      contains(local.boundary_ownership_deny.NotResource, "arn:aws:ecs:*:*:task/honua-gate-*") &&
+      length(jsonencode(jsondecode(aws_iam_policy.workload_boundary.policy))) <= 6144
+    )
+    error_message = "Workload boundary must exempt gate ECS tasks for QualificationWedgeDiscovery while staying within 6144 chars."
+  }
 }
