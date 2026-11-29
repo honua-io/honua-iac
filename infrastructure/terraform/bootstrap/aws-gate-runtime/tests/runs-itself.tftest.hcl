@@ -1,21 +1,18 @@
-# Synthetic fixtures only; deployment identifiers come from private SSM configuration.
+# Synthetic fixtures only; no live AWS calls.
 mock_provider "aws" {
+  override_during = plan
   mock_data "aws_iam_openid_connect_provider" {
     defaults = { arn = "arn:aws:iam::000000000002:oidc-provider/token.actions.githubusercontent.com" }
   }
-  override_during = plan
   mock_resource "aws_secretsmanager_secret" { defaults = { arn = "arn:aws:secretsmanager:us-east-1:000000000002:secret:honua-gate/idp/client-secret-abcdef" } }
   mock_resource "aws_cognito_user_pool" { defaults = { id = "us-east-1_Synthetic", arn = "arn:aws:cognito-idp:us-east-1:000000000002:userpool/us-east-1_Synthetic" } }
   mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::000000000002:role/mock" } }
   mock_resource "aws_iam_policy" { defaults = { arn = "arn:aws:iam::000000000002:policy/mock" } }
-  mock_resource "aws_lambda_function" { defaults = { arn = "arn:aws:lambda:us-east-1:000000000002:function:honua-gate-reaper" } }
-  mock_resource "aws_cloudwatch_event_rule" { defaults = { arn = "arn:aws:events:us-east-1:000000000002:rule/mock" } }
-  mock_resource "aws_cloudwatch_log_group" { defaults = { arn = "arn:aws:logs:us-east-1:000000000002:log-group:/aws/lambda/honua-gate-reaper" } }
 }
 mock_provider "archive" {}
 variables {
-  member_account_id   = format("%012d", 2)
-  lane_principal_arns = [format("arn:aws:iam::%s:role/GateOperator", format("%012d", 1))]
+  member_account_id   = "000000000002"
+  lane_principal_arns = ["arn:aws:iam::000000000001:role/GateOperator"]
 }
 override_resource {
   override_during = plan
