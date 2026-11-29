@@ -45,6 +45,8 @@ Function code, distribution origin headers, custom response headers, keys and fi
 
 Actions: `cloudfront:Get*`, `cloudfront:List*`.
 
+Exception (service role and workload boundary): `cloudfront:GetVpcOrigin` is exempt from `DenyNonGateChanges` in both `HonuaGateCloudFormation` and `HonuaGateWorkloadBoundary`. During teardown, both the Launch Stack `VpcOriginDeletionFunction` and CloudFormation's `AWS::CloudFront::VpcOrigin` delete handler poll `GetVpcOrigin` until CloudFront returns `EntityNotFound`; once the origin is deleted it carries no resource tags, so the ownership deny would otherwise return `AccessDenied` instead of `EntityNotFound`. `GetVpcOrigin` returns only origin name, load balancer ARN and ports (no secrets or content), and workload roles still need an explicit identity-policy allow to call it. `cloudfront:DeleteVpcOrigin`, `cloudfront:UpdateVpcOrigin`, `cloudfront:GetDistribution*`, `cloudfront:GetFunction` and all other `cloudfront:Get*` / `cloudfront:List*` actions stay behind the ownership deny.
+
 ## ec2
 
 [ec2 authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_ec2.html)

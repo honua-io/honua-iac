@@ -215,7 +215,10 @@ locals {
     # when RDS authorizes the restore, like rds:CreateDBInstance. restored_snapshot_denies (attached as
     # HonuaGateCloudFormationRestores) fence the source snapshot and the new instance's name and subnet group; the
     # RDS creation tag deny fences its tags.
-    NotAction = concat(local.metadata_read_actions, ["s3:*", "ssm:*", "cognito-idp:TagResource", "logs:*LogDelivery", "backup-storage:MountCapsule", "iam:*tePolicy*", local.snapshot_restore_action], local.shared_creation_actions, local.untaggable_creates, local.creation_tag_actions, local.named_teardown_actions, local.temporary_subnet_cleanup_actions)
+    # cloudfront:GetVpcOrigin returns only origin name, ALB ARN and ports (no secrets/content). Once CloudFront
+    # finishes deleting a VPC origin, the absent origin has no tags, so DenyNonGateChanges would return AccessDenied
+    # instead of EntityNotFound when AWS::CloudFront::VpcOrigin polls teardown completion.
+    NotAction = concat(local.metadata_read_actions, ["s3:*", "ssm:*", "cognito-idp:TagResource", "cloudfront:GetVpcOrigin", "logs:*LogDelivery", "backup-storage:MountCapsule", "iam:*tePolicy*", local.snapshot_restore_action], local.shared_creation_actions, local.untaggable_creates, local.creation_tag_actions, local.named_teardown_actions, local.temporary_subnet_cleanup_actions)
     # An HTTPS listener makes ACM grant ELB use of the AWS-managed aws/acm key as the caller, and a function with
     # environment variables makes Lambda encrypt them with aws/lambda as the caller; neither key can carry
     # HonuaGate=true. kms:ViaService only ever carries AWS service endpoints (acm.<region>.amazonaws.com).
@@ -295,8 +298,9 @@ locals {
   # region deny already confines ECR to us-east-1.
   boundary_ownership_deny = {
     Sid = "DenyNonGateChanges", Effect = "Deny", NotResource = [aws_secretsmanager_secret.idp_client.arn, local.boundary_repository_arn, local.guardduty_agent_repository_arn, local.backup_managed_rule_arn]
-    # The boundary allows no IAM creates, so exempting iam:CreateRole/CreateServiceLinkedRole here would grant
-    # nothing; leaving them out keeps the managed policy within its 6,144-character quota.
+    # The boundary allows no IAM creates or Cognito pool creates, so exempting iam:CreateRole,
+    # iam:CreateServiceLinkedRole or cognito-idp:CreateUserPool here would grant nothing; leaving them out
+    # keeps the managed policy within its 6,144-character quota.
     # backup:Describe*Job is exactly DescribeBackupJob, DescribeCopyJob, DescribeReportJob, DescribeRestoreJob and
     # DescribeScanJob: job status with no resource or tag scope, which a restore drill runner polls.
     # guardduty:ListD* is exactly ListDetectors (the Launch Stack detector lookup), shortened for that quota.
@@ -312,7 +316,11 @@ locals {
     # need it. The template's role policies fence it to their Honua/Operations and Honua/Watchdog namespaces.
     # GetMetricData has no resource either; an S3 backup job, run as the backup role, failed with "Unable to perform
     # cloudwatch:GetMetricData" (21 Nov). cloudwatch:??tMetricData matches only these two (README accepts the reads).
-    NotAction = concat(["s3:*", "ssm:*", "cognito-idp:DescribeUserPoolDomain", "cognito-idp:TagResource", "ecr:GetAuth*", "ec2:DescribeM*", "ec2:DescribeAv*", "ec2:DescribeSu*", "ec2:DescribeR*", "ec2:DescribeVpc*", "guardduty:ListD*", "backup:Describe*Job", "batch:ListJobs", "batch:DescribeJobs", "batch:CancelJob", "batch:TerminateJob", "cloudwatch:??tMetricData", "events:ListRules"], local.backup_snapshot_actions, local.workload_config_actions, [for action in local.shared_creation_actions : action if !startswith(action, "iam:Create")])
+    # cloudfront:GetVpcOrigin returns only origin name, ALB ARN and ports (no secrets/content). During stack teardown
+    # VpcOriginDeletionFunction polls GetVpcOrigin until CloudFront returns EntityNotFound; once deleted, the origin
+    # has no tags, so DenyNonGateChanges would otherwise return AccessDenied instead of EntityNotFound. Only workload
+    # roles whose own identity policy allows GetVpcOrigin can call it; deletes, updates and other reads stay fenced.
+    NotAction = concat(["s3:*", "ssm:*", "cognito-idp:DescribeUserPoolDomain", "cognito-idp:TagResource", "cloudfront:GetVpcOrigin", "ecr:GetAuth*", "ec2:DescribeM*", "ec2:DescribeAv*", "ec2:DescribeSu*", "ec2:DescribeR*", "ec2:DescribeVpc*", "guardduty:ListD*", "backup:Describe*Job", "batch:ListJobs", "batch:DescribeJobs", "batch:CancelJob", "batch:TerminateJob", "cloudwatch:??tMetricData", "events:ListRules"], local.backup_snapshot_actions, local.workload_config_actions, [for action in local.shared_creation_actions : action if !startswith(action, "iam:Create") && action != "cognito-idp:CreateUserPool"])
     # Secrets Manager decrypts with its AWS-managed key for callers already allowed to read the secret;
     # kms:ViaService only ever carries AWS service endpoints (secretsmanager.<region>.amazonaws.com).
     Condition = merge(local.ownership_condition, { StringNotLike = { "kms:ViaService" = "secretsmanager.*" } })
