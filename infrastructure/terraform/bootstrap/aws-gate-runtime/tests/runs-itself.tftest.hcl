@@ -197,6 +197,18 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
   assert {
     condition = anytrue([
       for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "GateAlarmReads" &&
+        statement.Effect == "Allow" &&
+        toset(statement.Action) == toset(["cloudwatch:DescribeAlarms"]) &&
+        statement.Resource == "arn:aws:cloudwatch:us-east-1:000000000002:alarm:*",
+        false
+      )
+    ])
+    error_message = "Read-only DescribeAlarms must allow alarm:* so CompositeAlarm reads (OpsAlarmSiteDown) succeed."
+  }
+  assert {
+    condition = anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
         statement.Sid == "GateWatchdogState" &&
         statement.Effect == "Allow" &&
         toset(statement.Action) == toset(["ssm:GetParameter"]) &&
