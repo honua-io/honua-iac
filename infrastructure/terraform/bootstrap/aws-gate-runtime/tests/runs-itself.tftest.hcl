@@ -221,8 +221,11 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
   assert {
     condition = (
       contains(local.boundary_ownership_deny.NotResource, "arn:aws:ecs:*:*:task/honua-gate-*") &&
+      contains(local.boundary_ownership_deny.NotAction, "ecs:ListTasks") &&
+      contains(local.boundary_ownership_deny.NotAction, "elasticloadbalancing:DescribeTargetHealth") &&
+      contains(local.boundary_ownership_deny.NotAction, "backup:ListBackupJobs") &&
       length(jsonencode(jsondecode(aws_iam_policy.workload_boundary.policy))) <= 6144
     )
-    error_message = "Workload boundary must exempt gate ECS tasks for QualificationWedgeDiscovery while staying within 6144 chars."
+    error_message = "Workload boundary must exempt gate ECS tasks and resource-star Watchdog/task metadata reads while staying within 6144 chars."
   }
 }
