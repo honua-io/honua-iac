@@ -45,9 +45,9 @@ locals {
     "kms:CreateKey", "kms:CreateAlias", "sns:CreateTopic", "sqs:CreateQueue",
     "iam:CreateRole", "iam:CreateServiceLinkedRole", "iam:PassRole"
   ]
-  # These patterns match no API (IAM, SNS, SQS and Route 53 have no Describe actions, Budgets no Get action), so
-  # leaving them out changes no permission and keeps the service role's inline policy inside its quota.
-  unmatched_read_patterns = ["iam:Describe*", "sns:Describe*", "sqs:Describe*", "route53:Describe*", "budgets:Get*"]
+  # These patterns match no API (IAM, SNS, SQS, Route 53 and Lambda have no Describe actions, Budgets and RDS no Get
+  # action), so leaving them out changes no permission and keeps the service role's inline policy inside its quota.
+  unmatched_read_patterns = ["iam:Describe*", "sns:Describe*", "sqs:Describe*", "route53:Describe*", "budgets:Get*", "lambda:Describe*", "rds:Get*"]
   metadata_read_actions = concat([for action in flatten([
     for service in ["acm", "application-autoscaling", "backup", "batch", "budgets", "ce", "cloudfront", "cloudtrail", "cloudwatch", "ec2", "ecs", "elasticloadbalancing", "events", "guardduty", "kms", "lambda", "logs", "rds", "route53", "secretsmanager", "sns", "sqs", "wafv2", "ecr", "iam"] : [
       "${service}:Get*", "${service}:List*", "${service}:Describe*"
@@ -189,7 +189,12 @@ locals {
     # UpdateWebACL also authorizes against each AWS managed rule group it references, and those carry no tags;
     # the web ACL itself stays fenced by its own ownership tags. The other managedruleset actions act only on
     # rule sets this account sells as a vendor, which it does not.
-  "arn:aws:wafv2:us-east-1:${var.member_account_id}:global/managedruleset/*/*"])
+    "arn:aws:wafv2:us-east-1:${var.member_account_id}:global/managedruleset/*/*",
+    # AWS RDS does not populate aws:ResourceTag/* on DB parameter group mutations (ModifyDBParameterGroup and
+    # DeleteDBParameterGroup failed live on a HonuaGate=true honua-gate-* parameter group), so the ownership deny
+    # cannot match gate-owned parameter groups by tag. Fence them by account, region and honua-gate-* name for the
+    # service role only; non-gate and default parameter groups and all workload roles keep the full fence.
+  "arn:aws:rds:us-east-1:${var.member_account_id}:pg:honua-gate-*"])
   # CloudWatch Logs does not evaluate resource tags on existing delivery sources, destinations and deliveries (a gate
   # create was refused GetDeliveryDestination and DeleteDeliveryDestination on its HonuaGate=true destination), so the
   # ownership deny, which also covers logs:Get*, cannot tell a gate one. The service role is exempt from it for delivery

@@ -256,3 +256,44 @@ run "lambda_kms_calls_are_pinned_to_aws_lambda_or_gate_keys" {
     error_message = "Through Lambda the service role may use only the aws/lambda key or a HonuaGate=true key, and the restores policy must fit 6144 characters."
   }
 }
+
+run "rds_parameter_groups_are_name_fenced_for_the_service_role_only" {
+  command = plan
+  assert {
+    condition = anytrue([
+      for pattern in local.service_role_ownership_deny.NotResource :
+      can(regex("^${replace(pattern, "*", ".*")}$", "arn:aws:rds:us-east-1:000000000002:pg:honua-gate-synthetic-databaseparameters-abc"))
+      ]) && anytrue([
+      for statement in jsondecode(aws_iam_role_policy.cloudformation.policy).Statement : try(
+        statement.Effect == "Allow" && statement.Resource == "*" && contains(statement.Action, "rds:*"), false
+      )
+    ])
+    error_message = "The service role must be able to modify and delete honua-gate-* DB parameter groups in the gate account and region."
+  }
+  assert {
+    condition = alltrue([for arn in [
+      "arn:aws:rds:us-east-1:000000000002:pg:foreign",
+      "arn:aws:rds:us-east-1:000000000002:pg:default.postgres16",
+      "arn:aws:rds:us-east-1:000000000003:pg:honua-gate-foreign-account",
+      "arn:aws:rds:us-west-2:000000000002:pg:honua-gate-foreign-region",
+      "arn:aws:rds:us-east-1:000000000002:db:honua-gate-synthetic",
+      "arn:aws:rds:us-east-1:000000000002:cluster-pg:honua-gate-synthetic"
+      ] : !anytrue([
+        for pattern in local.service_role_ownership_deny.NotResource :
+        can(regex("^${replace(pattern, "*", ".*")}$", arn))
+      ])
+      ]) && alltrue([for action in ["rds:ModifyDBParameterGroup", "rds:ResetDBParameterGroup", "rds:DeleteDBParameterGroup"] :
+      !anytrue([for pattern in local.service_role_ownership_deny.NotAction : can(regex("^${replace(pattern, "*", ".*")}$", action))])
+    ])
+    error_message = "Foreign, default, other-account, other-region parameter groups and non-pg RDS resources must remain behind DenyNonGateChanges."
+  }
+  assert {
+    condition = !anytrue([
+      for pattern in flatten([local.boundary_ownership_deny.NotResource]) :
+      can(regex("^${replace(pattern, "*", ".*")}$", "arn:aws:rds:us-east-1:000000000002:pg:honua-gate-synthetic-databaseparameters-abc"))
+      ]) && alltrue([for action in ["rds:ModifyDBParameterGroup", "rds:ResetDBParameterGroup", "rds:DeleteDBParameterGroup"] :
+      !anytrue([for pattern in local.boundary_ownership_deny.NotAction : can(regex("^${replace(pattern, "*", ".*")}$", action))])
+    ])
+    error_message = "Workload roles must keep the full ownership fence on honua-gate-* DB parameter groups."
+  }
+}
