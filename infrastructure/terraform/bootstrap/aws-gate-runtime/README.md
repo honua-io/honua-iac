@@ -864,6 +864,26 @@ with appended claims fails the IAM match. AWS checks the signed subject; GitHub
 enforces environment deployment restrictions. A lane shell run does not provide
 an authenticated producer receipt.
 
+### Runs-Itself qualification role
+
+`runs_itself_role_arn` (`HonuaGateRunsItself`, bounded by matching
+`HonuaGateRunsItselfBoundary`) is a dedicated direct-OIDC role with a 4-hour
+session (`max_session_duration = 14400`) for live Runs-Itself fault
+qualification, without widening `HonuaGateLane` or `HonuaGateReleaseActions`.
+Its trust policy pins `aud` (`sts.amazonaws.com`), `sub`
+(`repo:honua-io/honua-release:environment:gate`), and `job_workflow_ref`
+(`honua-io/honua-release/.github/workflows/produce-runs-itself-proof.yml@refs/heads/trunk`)
+with `StringEquals`.
+
+Every mutating permission (CloudFormation change-set updates, ECS task stops,
+RDS stop/start, CloudWatch alarm state changes, and SNS/SQS notification checks)
+and SSM watchdog parameter read is fenced to `honua-gate-*` resources in
+`us-east-1`, with `iam:PassRole` limited to `HonuaGateCloudFormation` for
+`cloudformation.amazonaws.com`. Stack creation, deletion, import, and refactor,
+ECS task-definition and exec reads, Secrets Manager reads, protected bootstrap
+controls, and (in shared-account mode) non-`us-east-1` regions are explicitly
+denied.
+
 ### Temporary orphan network cleanup
 
 The lane role and its boundary can temporarily allow only `ec2:DeleteVpc`,
