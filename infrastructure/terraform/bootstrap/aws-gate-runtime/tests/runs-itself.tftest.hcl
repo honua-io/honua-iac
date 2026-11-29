@@ -1,0 +1,212 @@
+# Synthetic fixtures only; deployment identifiers come from private SSM configuration.
+mock_provider "aws" {
+  mock_data "aws_iam_openid_connect_provider" {
+    defaults = { arn = "arn:aws:iam::000000000002:oidc-provider/token.actions.githubusercontent.com" }
+  }
+  override_during = plan
+  mock_resource "aws_secretsmanager_secret" { defaults = { arn = "arn:aws:secretsmanager:us-east-1:000000000002:secret:honua-gate/idp/client-secret-abcdef" } }
+  mock_resource "aws_cognito_user_pool" { defaults = { id = "us-east-1_Synthetic", arn = "arn:aws:cognito-idp:us-east-1:000000000002:userpool/us-east-1_Synthetic" } }
+  mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::000000000002:role/mock" } }
+  mock_resource "aws_iam_policy" { defaults = { arn = "arn:aws:iam::000000000002:policy/mock" } }
+  mock_resource "aws_lambda_function" { defaults = { arn = "arn:aws:lambda:us-east-1:000000000002:function:honua-gate-reaper" } }
+  mock_resource "aws_cloudwatch_event_rule" { defaults = { arn = "arn:aws:events:us-east-1:000000000002:rule/mock" } }
+  mock_resource "aws_cloudwatch_log_group" { defaults = { arn = "arn:aws:logs:us-east-1:000000000002:log-group:/aws/lambda/honua-gate-reaper" } }
+}
+mock_provider "archive" {}
+variables {
+  member_account_id   = format("%012d", 2)
+  lane_principal_arns = [format("arn:aws:iam::%s:role/GateOperator", format("%012d", 1))]
+}
+override_resource {
+  override_during = plan
+  target          = aws_iam_role.runs_itself
+  values          = { arn = "arn:aws:iam::000000000002:role/HonuaGateRunsItself" }
+}
+override_resource {
+  override_during = plan
+  target          = aws_iam_policy.runs_itself_boundary
+  values          = { arn = "arn:aws:iam::000000000002:policy/HonuaGateRunsItselfBoundary" }
+}
+
+run "runs_itself_trust_and_session_are_workflow_pinned" {
+  command = plan
+  assert {
+    condition     = aws_iam_role.runs_itself.name == "HonuaGateRunsItself" && aws_iam_role.runs_itself.max_session_duration == 14400
+    error_message = "Runs-Itself role must be named HonuaGateRunsItself with a 4-hour (14400s) direct OIDC session."
+  }
+  assert {
+    condition     = aws_iam_role.runs_itself.permissions_boundary == aws_iam_policy.runs_itself_boundary.arn && aws_iam_policy.runs_itself_boundary.name == "HonuaGateRunsItselfBoundary"
+    error_message = "Runs-Itself role must attach HonuaGateRunsItselfBoundary."
+  }
+  assert {
+    condition     = aws_iam_policy.runs_itself_boundary.policy == aws_iam_role_policy.runs_itself.policy && output.runs_itself_role_arn == aws_iam_role.runs_itself.arn
+    error_message = "Permissions boundary must match the inline policy identically and the role ARN must be exported."
+  }
+  assert {
+    condition = jsondecode(aws_iam_role.runs_itself.assume_role_policy) == {
+      Version = "2012-10-17"
+      Statement = [{
+        Effect    = "Allow"
+        Principal = { Federated = "arn:aws:iam::000000000002:oidc-provider/token.actions.githubusercontent.com" }
+        Action    = "sts:AssumeRoleWithWebIdentity"
+        Condition = {
+          StringEquals = {
+            "token.actions.githubusercontent.com:aud"              = "sts.amazonaws.com"
+            "token.actions.githubusercontent.com:sub"              = "repo:honua-io/honua-release:environment:gate"
+            "token.actions.githubusercontent.com:job_workflow_ref" = "honua-io/honua-release/.github/workflows/produce-runs-itself-proof.yml@refs/heads/trunk"
+          }
+        }
+      }]
+    }
+    error_message = "Trust policy must enforce exact aud, sub, and job_workflow_ref for produce-runs-itself-proof.yml@refs/heads/trunk."
+  }
+  assert {
+    condition = alltrue([for workflow_ref in [
+      "honua-io/honua-release/.github/workflows/produce-runs-itself-proof.yml@refs/heads/feature",
+      "honua-io/honua-release/.github/workflows/produce-runs-itself-proof.yml@refs/pull/1/merge",
+      "honua-io/honua-release/.github/workflows/produce-launch-stack-proof.yml@refs/heads/trunk",
+      "honua-io/another-repo/.github/workflows/produce-runs-itself-proof.yml@refs/heads/trunk"
+    ] : jsondecode(aws_iam_role.runs_itself.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:job_workflow_ref"] != workflow_ref])
+    error_message = "Other workflows, non-trunk refs, and foreign repositories must not match job_workflow_ref."
+  }
+  assert {
+    condition     = !contains(jsondecode(aws_iam_role.lane.assume_role_policy).Statement[0].Principal.AWS, aws_iam_role.runs_itself.arn)
+    error_message = "HonuaGateRunsItself must stay isolated from HonuaGateLane trust."
+  }
+}
+
+run "runs_itself_shared_account_denies_and_gate_fences" {
+  command = plan
+  variables {
+    shared_account          = true
+    protected_state_buckets = ["synthetic-state"]
+    protected_ssm_paths     = ["/synthetic/gate"]
+    budget_alert_email      = "gate@example.invalid"
+  }
+  assert {
+    condition     = aws_iam_policy.runs_itself_boundary.policy == aws_iam_role_policy.runs_itself.policy
+    error_message = "Boundary and inline policy must remain identical in shared-account mode."
+  }
+  assert {
+    condition = (
+      length(jsonencode(jsondecode(aws_iam_policy.runs_itself_boundary.policy))) <= 6144 &&
+      length(jsonencode(jsondecode(aws_iam_role_policy.runs_itself.policy))) <= 10240 &&
+      length(jsonencode(jsondecode(aws_iam_role.runs_itself.assume_role_policy))) <= 2048
+    )
+    error_message = "Runs-Itself boundary, inline, and trust policies must fit AWS IAM character quotas."
+  }
+  assert {
+    condition = alltrue([
+      for action in [
+        "cloudformation:CreateStack",
+        "cloudformation:DeleteStack",
+        "cloudformation:ImportResourcesToStack",
+        "cloudformation:CreateStackRefactor",
+        "ecs:DescribeTaskDefinition",
+        "ecs:ExecuteCommand",
+        "secretsmanager:GetSecretValue",
+        "secretsmanager:BatchGetSecretValue"
+        ] : anytrue([
+          for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+            statement.Sid == "DenyForbiddenOperations" && statement.Effect == "Deny" && statement.Resource == "*" && contains(statement.Action, action),
+            false
+          )
+      ])
+    ])
+    error_message = "Forbidden stack, task-definition, exec, and secret operations must be explicitly denied."
+  }
+  assert {
+    condition = anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "DenyOtherRegions" &&
+        statement.Effect == "Deny" &&
+        statement.Condition.StringNotEquals["aws:RequestedRegion"] == "us-east-1" &&
+        toset(statement.NotAction) == toset(["iam:*", "route53:*", "cloudfront:*"]),
+        false
+      )
+    ])
+    error_message = "Shared-account mode must explicitly deny non-us-east-1 regions."
+  }
+  assert {
+    condition = anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Effect == "Deny" &&
+        statement.Action == "*" &&
+        toset(statement.Resource) == toset(local.protected_controls.Resource),
+        false
+      )
+    ])
+    error_message = "Runs-Itself role must include protected bootstrap controls denies."
+  }
+  assert {
+    condition = alltrue([
+      for action in [
+        "ecs:StopTask",
+        "rds:StopDBInstance",
+        "rds:StartDBInstance",
+        "cloudwatch:SetAlarmState",
+        "cloudformation:CreateChangeSet",
+        "cloudformation:ExecuteChangeSet",
+        "cloudformation:DeleteChangeSet",
+        "sns:Publish",
+        "sqs:SendMessage"
+        ] : (
+        anytrue([
+          for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement :
+          statement.Effect == "Allow" && contains(flatten([try(statement.Action, [])]), action)
+        ]) &&
+        alltrue([
+          for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement :
+          !(statement.Effect == "Allow" && contains(flatten([try(statement.Action, [])]), action)) ||
+          alltrue([
+            for resource in flatten([statement.Resource]) :
+            can(regex("^arn:aws:[a-z0-9-]+:us-east-1:000000000002:(stack/|service/|task/|service-deployment/|service-revision/|db:|alarm:)?honua-gate-", resource))
+          ])
+        ])
+      )
+    ])
+    error_message = "Every mutating Runs-Itself action must be strictly scoped to honua-gate-* resources in us-east-1 and the gate account."
+  }
+  assert {
+    condition = anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "PassGateCfnRole" &&
+        statement.Effect == "Allow" &&
+        statement.Action == "iam:PassRole" &&
+        statement.Resource == local.service_role_arn &&
+        statement.Condition.StringEquals["iam:PassedToService"] == "cloudformation.amazonaws.com",
+        false
+      )
+      ]) && alltrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement :
+      !(statement.Effect == "Allow" && contains(flatten([try(statement.Action, [])]), "iam:PassRole")) ||
+      statement.Resource == local.service_role_arn
+    ])
+    error_message = "iam:PassRole must be limited to HonuaGateCloudFormation for cloudformation.amazonaws.com only."
+  }
+  assert {
+    condition = anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "ListGateTasks" &&
+        statement.Effect == "Allow" &&
+        statement.Action == "ecs:ListTasks" &&
+        statement.Resource == "*" &&
+        statement.Condition.ArnLike["ecs:cluster"] == "arn:aws:ecs:us-east-1:000000000002:cluster/honua-gate-*-Cluster-*",
+        false
+      )
+    ])
+    error_message = "ecs:ListTasks must remain conditioned to honua-gate-*-Cluster-* clusters in us-east-1."
+  }
+  assert {
+    condition = anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "GateWatchdogState" &&
+        statement.Effect == "Allow" &&
+        toset(statement.Action) == toset(["ssm:GetParameter"]) &&
+        statement.Resource == "arn:aws:ssm:us-east-1:000000000002:parameter/honua/honua-gate-*/watchdog/*",
+        false
+      )
+    ])
+    error_message = "SSM reads must be limited to gate stack watchdog parameters."
+  }
+}
