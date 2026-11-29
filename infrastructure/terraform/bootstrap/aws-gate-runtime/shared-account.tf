@@ -296,8 +296,14 @@ locals {
   # boundary allows only pulls on ECR, and registry login (ecr:GetAuth*, exactly
   # GetAuthorizationToken) has no resource. The region wildcard saves quota; the
   # region deny already confines ECR to us-east-1.
+  # ECS tasks launched by a gate service do not inherit CloudFormation stack
+  # tags; exempting only task/honua-gate-* lets a qualification task describe
+  # its own task (QualificationWedgeDiscovery) while keeping non-gate ECS tasks
+  # fenced. The region/account wildcards save quota (region_controls confines
+  # ECS to us-east-1 and workload policies scope to the stack cluster).
+  gate_ecs_tasks_arn = "arn:aws:ecs:*:*:task/honua-gate-*"
   boundary_ownership_deny = {
-    Sid = "DenyNonGateChanges", Effect = "Deny", NotResource = [aws_secretsmanager_secret.idp_client.arn, local.boundary_repository_arn, local.guardduty_agent_repository_arn, local.backup_managed_rule_arn]
+    Sid = "DenyNonGateChanges", Effect = "Deny", NotResource = [aws_secretsmanager_secret.idp_client.arn, local.boundary_repository_arn, local.guardduty_agent_repository_arn, local.backup_managed_rule_arn, local.gate_ecs_tasks_arn]
     # The boundary allows no IAM creates or Cognito pool creates, so exempting iam:CreateRole,
     # iam:CreateServiceLinkedRole or cognito-idp:CreateUserPool here would grant nothing; leaving them out
     # keeps the managed policy within its 6,144-character quota.
@@ -320,7 +326,7 @@ locals {
     # VpcOriginDeletionFunction polls GetVpcOrigin until CloudFront returns EntityNotFound; once deleted, the origin
     # has no tags, so DenyNonGateChanges would otherwise return AccessDenied instead of EntityNotFound. Only workload
     # roles whose own identity policy allows GetVpcOrigin can call it; deletes, updates and other reads stay fenced.
-    NotAction = concat(["s3:*", "ssm:*", "cognito-idp:DescribeUserPoolDomain", "cognito-idp:TagResource", "cloudfront:GetVpcOrigin", "ecr:GetAuth*", "ec2:DescribeM*", "ec2:DescribeAv*", "ec2:DescribeSu*", "ec2:DescribeR*", "ec2:DescribeVpc*", "guardduty:ListD*", "backup:Describe*Job", "batch:ListJobs", "batch:DescribeJobs", "batch:CancelJob", "batch:TerminateJob", "cloudwatch:??tMetricData", "events:ListRules"], local.backup_snapshot_actions, local.workload_config_actions, [for action in local.shared_creation_actions : action if !startswith(action, "iam:Create") && action != "cognito-idp:CreateUserPool"])
+    NotAction = concat(["s3:*", "ssm:*", "cognito-idp:DescribeUserPoolDomain", "cognito-idp:TagResource", "cloudfront:GetVpcOrigin", "ecr:GetAuth*", "ec2:DescribeM*", "ec2:DescribeAv*", "ec2:DescribeSu*", "ec2:DescribeR*", "ec2:DescribeVpc*", "guardduty:ListD*", "backup:Describe*Job", "batch:ListJobs", "batch:DescribeJobs", "batch:CancelJob", "batch:TerminateJob", "cloudwatch:??tMetricData", "events:ListRules"], local.backup_snapshot_actions, local.workload_config_actions, [for action in local.shared_creation_actions : action if !startswith(action, "iam:Create") && !contains(["cognito-idp:CreateUserPool", "cloudwatch:PutCompositeAlarm"], action)])
     # Secrets Manager decrypts with its AWS-managed key for callers already allowed to read the secret;
     # kms:ViaService only ever carries AWS service endpoints (secretsmanager.<region>.amazonaws.com).
     Condition = merge(local.ownership_condition, { StringNotLike = { "kms:ViaService" = "secretsmanager.*" } })
