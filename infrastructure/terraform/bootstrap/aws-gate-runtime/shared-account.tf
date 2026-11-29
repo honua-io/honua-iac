@@ -190,9 +190,8 @@ locals {
     # the web ACL itself stays fenced by its own ownership tags. The other managedruleset actions act only on
     # rule sets this account sells as a vendor, which it does not.
     "arn:aws:wafv2:us-east-1:${var.member_account_id}:global/managedruleset/*/*",
-    # AWS RDS does not populate aws:ResourceTag/* on DB parameter group mutations (ModifyDBParameterGroup and
-    # DeleteDBParameterGroup failed live on a HonuaGate=true honua-gate-* parameter group), so the ownership deny
-    # cannot match gate-owned parameter groups by tag. Fence them by account, region and honua-gate-* name for the
+    # AWS RDS does not populate aws:ResourceTag/* on DB parameter group mutations, so the ownership deny cannot
+    # match gate-owned parameter groups by tag. Fence them by account, region and honua-gate-* name for the
     # service role only; non-gate and default parameter groups and all workload roles keep the full fence.
   "arn:aws:rds:us-east-1:${var.member_account_id}:pg:honua-gate-*"])
   # CloudWatch Logs does not evaluate resource tags on existing delivery sources, destinations and deliveries (a gate

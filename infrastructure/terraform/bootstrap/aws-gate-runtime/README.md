@@ -319,13 +319,13 @@ roles; a full Launch Stack create needs both:
 - **RDS DB parameter groups.** AWS RDS does not populate `aws:ResourceTag/*`
   condition keys on `rds:ModifyDBParameterGroup` or `rds:DeleteDBParameterGroup`
   even when the parameter group carries `HonuaGate=true` and
-  `aws:cloudformation:stack-name=honua-gate-*`, so `DenyNonGateChanges` refused
-  both calls live. The service role's ownership deny now exempts
-  `arn:aws:rds:us-east-1:<account>:pg:honua-gate-*` by account, region and gate
-  prefix (mirroring `function/honua-gate-*` for CloudFront functions). Default
-  and non-gate parameter groups, other RDS resource kinds, other accounts and
-  regions, and all workload roles keep the full ownership fence. Keep non-gate
-  parameter groups outside the `honua-gate-*` name prefix.
+  `aws:cloudformation:stack-name=honua-gate-*`, so `DenyNonGateChanges` cannot
+  recognize gate-owned parameter groups by tag. The service role's ownership
+  deny exempts `arn:aws:rds:us-east-1:<account>:pg:honua-gate-*` by account,
+  region and gate prefix (mirroring `function/honua-gate-*` for CloudFront
+  functions). Default and non-gate parameter groups, other RDS resource kinds,
+  other accounts and regions, and all workload roles keep the full ownership
+  fence. Keep non-gate parameter groups outside the `honua-gate-*` name prefix.
 
 `HonuaGateLane` can inspect EC2 resources with `ec2:Describe*` and read KMS key
 ownership tags with `kms:ListResourceTags`. Both the lane policy and its permissions
