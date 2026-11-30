@@ -90,6 +90,21 @@ locals {
         ]
       },
       {
+        # OpsTopic and OpsEvents are encrypted with the gate stack's KMS key (tagged HonuaGate=true).
+        # Row 12 publishes human-needed lifecycle notices via SNS and SQS, so KMS access is scoped
+        # strictly to gate-owned keys invoked through SNS or SQS in us-east-1.
+        Sid      = "GateNotificationKeys"
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt", "kms:GenerateDataKey*"]
+        Resource = "arn:aws:kms:us-east-1:${var.member_account_id}:key/*"
+        Condition = {
+          StringEquals = {
+            "aws:ResourceTag/HonuaGate" = "true"
+            "kms:ViaService"            = ["sns.us-east-1.amazonaws.com", "sqs.us-east-1.amazonaws.com"]
+          }
+        }
+      },
+      {
         # DescribeAlarms with CompositeAlarm (needed for OpsAlarmSiteDown) evaluates against alarm:* in CloudWatch;
         # mutating SetAlarmState and alarm history remain strictly fenced to honua-gate-*.
         Sid      = "GateAlarmReads"
