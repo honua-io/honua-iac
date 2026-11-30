@@ -219,6 +219,20 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
     error_message = "SSM reads must be limited to gate stack watchdog parameters."
   }
   assert {
+    condition = anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "GateNotificationKeys" &&
+        statement.Effect == "Allow" &&
+        toset(statement.Action) == toset(["kms:Decrypt", "kms:GenerateDataKey*"]) &&
+        statement.Resource == "arn:aws:kms:us-east-1:000000000002:key/*" &&
+        statement.Condition.StringEquals["aws:ResourceTag/HonuaGate"] == "true" &&
+        toset(statement.Condition.StringEquals["kms:ViaService"]) == toset(["sns.us-east-1.amazonaws.com", "sqs.us-east-1.amazonaws.com"]),
+        false
+      )
+    ])
+    error_message = "Row 12 KMS access must be scoped to HonuaGate=true keys via SNS/SQS in us-east-1 only."
+  }
+  assert {
     condition = (
       contains(local.boundary_ownership_deny.NotResource, "arn:aws:ecs:*:*:task/honua-gate-*") &&
       contains(local.boundary_ownership_deny.NotAction, "ecs:ListTasks") &&
