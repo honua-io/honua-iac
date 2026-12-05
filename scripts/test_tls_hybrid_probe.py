@@ -23,8 +23,7 @@ CLASSICAL_OFFER = f"*{CLASSICAL}"
 MIXED_OFFER = f"{HYBRID_OFFER}:{CLASSICAL_OFFER}"
 
 
-def handshake(group, protocol="TLSv1.3", verification="OK", return_code=0):
-    transcript = f"Protocol version: {protocol}\nVerification: {verification}\n"
+def handshake(group, return_code=0, transcript="Protocol version: TLSv1.3\nVerification: OK\n"):
     if group:
         transcript += f"Negotiated TLS1.3 group: {group}\n"
     return subprocess.CompletedProcess([], return_code, "", transcript)
@@ -77,8 +76,8 @@ class TlsHybridProbeTests(unittest.TestCase):
     def test_requires_actual_group_certificate_tls13_and_success(self):
         for result in (
             handshake(None),
-            handshake(HYBRID, verification="hostname mismatch"),
-            handshake(HYBRID, protocol="TLSv1.2"),
+            handshake(HYBRID, transcript="Protocol version: TLSv1.3\nVerification: hostname mismatch\n"),
+            handshake(HYBRID, transcript="Protocol version: TLSv1.2\nVerification: OK\n"),
             handshake(HYBRID, return_code=1),
         ):
             with self.subTest(result=result):
