@@ -15,10 +15,11 @@ negotiated key exchange group. [ALB TLS policies](https://docs.aws.amazon.com/el
 | --- | --- |
 | Client → ECS ALB, including a direct origin connection | TLS when configured with ACM. Run the probe against the listener using its certificate name. Match the connection log's TLS version and final key exchange group when logging is enabled. |
 | Client → AWS CloudFront | AWS terminates viewer TLS. Test the distribution hostname and each published custom hostname that has a separate viewer policy. |
-| CloudFront → AWS ECS ALB | CloudFront initiates a new origin connection. This repository's HTTPS custom origin configuration uses TLS 1.2, which has no hybrid TLS 1.3 exchange. Confirm the deployed origin policy and inspect the ALB origin connection logs. A direct probe from an operator to ALB only measures that operator's connection. |
+| CloudFront → AWS ECS ALB | The HTTPS custom origin sets `OriginSslProtocols` to `TLSv1.2`. AWS lists classical key exchange groups for this connection. Inspect ALB origin connection logs to establish the actual protocol and group. A direct probe from an operator to ALB measures only that operator's connection. |
+| CloudFront → S3 console origin | The optional console uses S3 Origin Access Control. AWS manages this origin connection separately from the viewer and the ALB origin. Record the configured origin and obtain platform evidence for any negotiated-group claim. |
 | ECS ALB → server, canary or console | Default target groups use HTTP. Record the target group protocol and each routed target. A custom TLS target is independently qualified from the initiating proxy. |
 | Client → AWS Lambda Function URL or API Gateway | AWS terminates TLS. Probe the public endpoint independently. Record AWS-managed TLS beyond the public endpoint as external to Honua. |
-| Client → EKS Service or custom Kubernetes ingress | The Kubernetes platform owns the TLS terminator and cipher policies. The EKS ACM Service defaults to HTTP upstream. For a custom ingress or re-encrypted upstream, record each actual controller policy and separately verify the negotiated group on each TLS hop. |
+| Client → EKS Service or custom Kubernetes ingress | The Kubernetes platform owns the TLS terminator and cipher policies. The EKS ACM Service handoff specifies an HTTP backend and leaves the listener policy to the controller. For an AWS Load Balancer Controller–managed NLB, use the Helm values contract to set an explicit hybrid policy and a TCP backend carrying HTTP to Honua. For re-encrypted upstreams, record the actual policy and verify the negotiated group on each TLS hop. |
 | Client → Azure Container Apps or Functions | Azure terminates the managed ingress TLS. Probe the published hostname. For ACA, record the app's configured backend protocol. Remaining platform hops require Azure evidence. |
 | Client → directly exposed Kestrel or operator proxy | The deployment's proxy or .NET/OS TLS stack owns the handshake. Record the actual process, image and TLS settings, and probe the listener. |
 | Honua runtime → PostgreSQL, Redis, KMS, STS, Vault, identity provider, storage or model provider | TLS depends on each connection configuration and client runtime. Inspect effective settings and record the negotiated group from the real initiator or controlled peer telemetry. A generic client probe can establish peer support. |
@@ -29,7 +30,9 @@ AWS documents the independent TLS policies and the ALB log field
 origin evidence together for each deployment.
 [CloudFront viewer TLS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/secure-connections-supported-viewer-protocols-ciphers.html)
 [CloudFront origin TLS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/secure-connections-supported-ciphers-cloudfront-to-origin.html)
+[CloudFront custom origin configuration](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-properties-cloudfront-distribution-customoriginconfig.html)
 [ALB connection logs](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-connection-logs.html)
+[Helm ingress TLS configuration](https://github.com/honua-io/honua-helm/blob/trunk/docs/values-contract.md#qualify-ingress-tls)
 
 Run from an authorized host with OpenSSL 3.5 or newer and the deployment's
 trusted CA configured. Run the probe from the network of the initiator for
