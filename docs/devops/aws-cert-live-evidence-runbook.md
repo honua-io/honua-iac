@@ -27,7 +27,9 @@ Read this section before quoting any part of the runbook as evidence.
    #118 is written against the **ECS** topology: "the default single-task ECS
    path", "a valid MultiNode path with Redis", "prove both tasks become ready",
    "write a file through one task, replace/reschedule it, prove another task
-   reads the same durable object", "scale-out/scale-in". The certification root
+   reads the same durable object", "scale-out/scale-in". The Redis wording
+   comes from the historical issue. Phase 8 exercises PostgreSQL shared state
+   on current MultiNode deployments. The certification root
    is `modules/aws-serverless` — a Lambda behind an HTTP API Gateway, plus GP
    and custom-code AWS Batch substrates. **It has no Honua ECS service.** Its
    only ECS is the opt-in weighted-cutover cell, which runs a public `nginx`

@@ -187,25 +187,23 @@ assert_violation_detected 'least-privilege-actions' \
 assert_violation_detected 'least-privilege-actions-json' \
   'modules/aws-ecs/main.tf' "        ${Q}Action${Q}: ${Q}${STAR}${Q}"
 
-# Redis connection strings must not be passed as plaintext runtime env vars.
-assert_violation_detected 'aws-serverless-redis-plaintext-env' \
+# Fresh AWS deployments and shared data stacks use PostgreSQL.
+assert_violation_detected 'aws-serverless-no-redis' \
   'modules/aws-serverless/main.tf' "  ConnectionStrings__redis = local.${RC}"
+assert_violation_detected 'aws-serverless-no-redis' \
+  'modules/aws-serverless/main.tf' '  elasticache_subnets = ["10.0.5.0/24"]'
+assert_violation_detected 'aws-eks-no-redis' \
+  'modules/aws-eks/main.tf' '  elasticache_subnet_ipv6_prefixes = [5]'
+assert_violation_detected 'aws-eks-no-redis' \
+  'modules/aws-eks/data-plane.tf' "resource ${Q}aws_elasticache_replication_group${Q} ${Q}cache${Q} {"
+assert_violation_detected 'aws-ecs-no-redis' \
+  'modules/aws-ecs/main.tf' "  name = ${Q}ConnectionStrings__Redis${Q}"
+assert_violation_detected 'azure-data-no-redis' \
+  'modules/azure-data/main.tf' "resource ${Q}azurerm_redis_cache${Q} ${Q}cache${Q} {"
+assert_violation_detected 'aws-data-no-redis' \
+  'modules/aws-data/main.tf' "resource ${Q}aws_elasticache_subnet_group${Q} ${Q}cache${Q} {"
 assert_violation_detected 'azure-functions-redis-plaintext-env' \
   'modules/azure-functions/main.tf' "  ConnectionStrings__redis = local.${RC}"
-
-# Generated ElastiCache AUTH tokens must use only AWS-supported punctuation.
-REDIS_AUTH_FIXTURE="$TMP_DIR/violation-aws-serverless-redis-auth-character-set"
-cp -a "$FIXTURE_ROOT" "$REDIS_AUTH_FIXTURE"
-sed -i '/override_special = "!&#$\^<>-"/d' \
-  "$REDIS_AUTH_FIXTURE/modules/aws-serverless/main.tf"
-run_gate "true" 0 0 0 "$REDIS_AUTH_FIXTURE"
-if [[ "$GATE_EXIT_CODE" -eq 0 ]]; then
-  echo "[ERROR] Policy gate accepted an unbounded ElastiCache AUTH character set" >&2
-  cat "$GATE_OUTPUT_FILE" >&2
-  exit 1
-fi
-assert_output_contains 'Policy check failed \(aws-serverless-redis-auth-character-set\)'
-rm -rf "$REDIS_AUTH_FIXTURE"
 
 # Data-cache files must never be sourced/executed by the integration runners.
 assert_violation_detected 'aws-cache-source-execution' \

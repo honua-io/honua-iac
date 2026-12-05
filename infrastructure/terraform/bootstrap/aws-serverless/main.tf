@@ -137,13 +137,6 @@ data "aws_iam_policy_document" "terraform" {
       "rds:Modify*",
       "rds:RegisterDBProxyTargets",
       "rds:RemoveTagsFromResource",
-      "elasticache:AddTagsToResource",
-      "elasticache:Create*",
-      "elasticache:Delete*",
-      "elasticache:Describe*",
-      "elasticache:List*",
-      "elasticache:Modify*",
-      "elasticache:RemoveTagsFromResource",
       "secretsmanager:CreateSecret",
       "secretsmanager:DeleteSecret",
       "secretsmanager:DescribeSecret",
@@ -374,7 +367,7 @@ data "aws_iam_policy_document" "iam" {
     resources = ["*"]
   }
 
-  # Batch, RDS, ElastiCache, ECS (Fargate under Batch) and API Gateway custom
+  # Batch, RDS, ECS (Fargate under Batch) and API Gateway custom
   # domains create their own service-linked roles on first use in an account.
   statement {
     sid       = "CreateServerlessServiceLinkedRoles"
@@ -388,7 +381,6 @@ data "aws_iam_policy_document" "iam" {
       values = [
         "batch.amazonaws.com",
         "ecs.amazonaws.com",
-        "elasticache.amazonaws.com",
         "ops.apigateway.amazonaws.com",
         "rds.amazonaws.com",
       ]

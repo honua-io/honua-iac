@@ -71,7 +71,7 @@ fake credentials, no AWS calls).
 
 ## Notes
 - The policy is scoped to the AWS services used by the ECS/Fargate module (VPC, ECS, ALB, RDS,
-  ElastiCache, CloudWatch Logs, Secrets Manager, KMS, S3, ACM, Route53, WAF).
+  CloudWatch Logs, Secrets Manager, KMS, S3, ACM, Route53, WAF).
 - If you disable optional features (WAF, Route53, ACM, ALB access logs), you can remove those
   permissions from `main.tf`.
 - If you set `create_access_key`, treat the key as a secret and rotate it out; the certified lane will not accept it.
