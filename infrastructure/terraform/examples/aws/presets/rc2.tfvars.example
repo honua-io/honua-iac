@@ -10,7 +10,7 @@ max_capacity = 6
 autoscaling_requests_per_target = 600
 db_instance_class = "db.t4g.medium"
 # Shared state is PostgreSQL. MultiNode also needs the S3 settings below.
-# Customer tfvars must set operation_key_ring_certificate_secret_arn.
+# Supply managed_key_custody from the retained KMS bootstrap and an image digest that supports that contract.
 canary_enabled = false
 file_storage_provider = "AwsS3"
 file_storage_aws_s3_create_bucket = true

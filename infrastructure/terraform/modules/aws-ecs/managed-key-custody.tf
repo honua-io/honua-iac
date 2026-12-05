@@ -1,0 +1,71 @@
+variable "managed_key_custody" {
+  description = "Immutable ARNs of retained AWS KMS symmetric keys for the operation key ring and saved connection secrets."
+  type = object({
+    key_ring_key_arn   = string
+    connection_key_arn = string
+  })
+  nullable = false
+}
+
+module "managed_key_custody" {
+  source = "../aws-managed-key-custody"
+  keys   = var.managed_key_custody
+}
+
+locals {
+  managed_key_custody_environment = {
+    Operations__SecretChannel__KeyRingProvider        = "AwsKms"
+    Operations__SecretChannel__AwsKmsKeyArn           = module.managed_key_custody.keys.key_ring_key_arn
+    Operations__SecretChannel__AwsKmsConnectionKeyArn = module.managed_key_custody.keys.connection_key_arn
+  }
+
+  managed_key_custody_resources = {
+    "Honua.Server.DataProtectionKeyRing.v1" = module.managed_key_custody.keys.key_ring_key_arn
+    "Honua.Server.SavedConnection.v1"       = module.managed_key_custody.keys.connection_key_arn
+  }
+
+  managed_key_custody_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [for purpose, arn in local.managed_key_custody_resources : {
+      Effect    = "Allow"
+      Action    = ["kms:Encrypt", "kms:Decrypt"]
+      Resource  = [arn]
+      Condition = { StringEquals = { "kms:EncryptionContext:HonuaPurpose" = purpose } }
+    }]
+  })
+}
+
+resource "terraform_data" "managed_key_custody_validation" {
+  lifecycle {
+    precondition {
+      condition = alltrue([for name in keys(merge(var.additional_env, var.canary_additional_env)) :
+        !contains([
+          "operations__secretchannel__keyringprovider",
+          "operations__secretchannel__awskmskeyarn",
+          "operations__secretchannel__awskmsconnectionkeyarn",
+          "operations__secretchannel__keyringcertificatepkcs12",
+          "operations__secretchannel__keyringcertificatepath",
+          "operations__secretchannel__keyringcertificatepassword",
+          "security__connectionencryption__masterkey",
+        ], lower(replace(name, ":", "__"))) && !startswith(lower(replace(name, ":", "__")), "operations__secretchannel__vault")
+      ])
+      error_message = "Configure managed_key_custody through its typed inputs without overriding key provider or local key material via additional_env."
+    }
+  }
+}
+
+moved {
+  from = aws_iam_role_policy.managed_key_custody[0]
+  to   = aws_iam_role_policy.managed_key_custody
+}
+
+resource "aws_iam_role_policy" "managed_key_custody" {
+  name   = "${local.name}-managed-key-custody"
+  role   = aws_iam_role.task.id
+  policy = local.managed_key_custody_policy
+}
+
+output "managed_key_custody" {
+  description = "Validated retained KMS key ARNs by purpose."
+  value       = module.managed_key_custody.keys
+}

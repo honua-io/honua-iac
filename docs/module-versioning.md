@@ -19,21 +19,14 @@ requires an OSI-approved open-source license, so the public registry channel is
 not available unless the modules are relicensed (out of scope). Git source gives
 external consumers a real version pin with no extra infrastructure.
 
-Consume a published module by Git source at a tag:
+Pin both the Terraform Git source at an immutable commit and the Server image
+by digest from the same release receipt. For the first cryptographic release,
+the selected AWS module must accept the typed `managed_key_custody` input with
+distinct KMS key ARNs for the Server key ring and saved connections. Use the
+published revision associated with the qualified release.
 
-```hcl
-module "honua" {
-  source = "git::https://github.com/honua-io/honua-iac.git//infrastructure/terraform/modules/aws-ecs?ref=v0.3.0"
-  connection_encryption_master_key = null # New deployments only; upgrades must supply the current key
-  # ...module inputs...
-}
-```
-
-Swap `aws-ecs` for any Tier 1 / Tier 2 module name and pin the newest release
-tag listed in [`CHANGELOG.md`](../CHANGELOG.md); every released tag contains the
-required connection-key input. Run `terraform init` (or `terraform init -upgrade`
-to move to a newer tag). Do not pin the mutable `trunk` branch in production; the
-`examples/registry-pin` consumer example pins the latest tag.
+The [registry-pin archive](../infrastructure/terraform/examples/registry-pin/README.md)
+records a historical module interface and the original immutable Git revision.
 
 ## Tag scheme
 

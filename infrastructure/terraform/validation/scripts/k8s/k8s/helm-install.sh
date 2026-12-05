@@ -7,7 +7,7 @@ NAMESPACE="${NAMESPACE:-honua}"
 INGRESS_HOSTNAME="${INGRESS_HOSTNAME:-honua.local}"
 LOCAL_HTTP_PORT="${LOCAL_HTTP_PORT:-8080}"
 ADMIN_PASSWORD="${HONUA_ADMIN_PASSWORD:-change-me}"
-MASTER_KEY="${SECURITY_MASTER_KEY:-dev-master-key-32chars-minimum-1234}"
+HONUA_KEY_CUSTODY_VALUES_FILE="${HONUA_KEY_CUSTODY_VALUES_FILE:?Set HONUA_KEY_CUSTODY_VALUES_FILE to the workload key custody values file}"
 INGRESS_CLASS="${INGRESS_CLASS:-nginx}"
 INGRESS_PATH="${INGRESS_PATH:-/}"
 INGRESS_PATH_TYPE="${INGRESS_PATH_TYPE:-Prefix}"
@@ -22,6 +22,8 @@ HONUA_IMAGE_PULL_POLICY="${HONUA_IMAGE_PULL_POLICY:-}"
 HONUA_IMAGE_PULL_SECRET_NAME="${HONUA_IMAGE_PULL_SECRET_NAME:-}"
 POSTGRES_IMAGE_REPOSITORY="${POSTGRES_IMAGE_REPOSITORY:-}"
 POSTGRES_IMAGE_DIGEST="${POSTGRES_IMAGE_DIGEST:-}"
+
+[[ -r "$HONUA_KEY_CUSTODY_VALUES_FILE" ]] || { echo "Cannot read HONUA_KEY_CUSTODY_VALUES_FILE" >&2; exit 1; }
 
 command -v helm >/dev/null 2>&1 || { echo "helm is required"; exit 1; }
 command -v kubectl >/dev/null 2>&1 || { echo "kubectl is required"; exit 1; }
@@ -38,7 +40,7 @@ HELM_ARGS=(
   --set ingress.hosts[0].paths[0].path="${INGRESS_PATH}"
   --set ingress.hosts[0].paths[0].pathType="${INGRESS_PATH_TYPE}"
   --set secret.env.HONUA_ADMIN_PASSWORD="${ADMIN_PASSWORD}"
-  --set-string secret.env.Security__ConnectionEncryption__MasterKey="${MASTER_KEY}"
+  --values "$HONUA_KEY_CUSTODY_VALUES_FILE"
   --set config.env.HONUA_ADMIN_UI="true"
   --set config.env.HostValidation__Enabled="false"
   --set-string config.env.PUBLIC_BASE_URL="http://${INGRESS_HOSTNAME}"

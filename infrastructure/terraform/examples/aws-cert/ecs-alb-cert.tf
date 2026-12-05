@@ -49,19 +49,19 @@ locals {
   # The same secrets the standing certification Lambda resolves at startup,
   # injected by the ECS agent (execution role) rather than resolved in-process.
   ecs_alb_honua_secrets = {
-    ConnectionStrings__DefaultConnection                = module.honua.db_connection_secret_arn
-    ConnectionStrings__redis                            = module.honua.redis_connection_secret_arn
-    HONUA_ADMIN_PASSWORD                                = module.honua.admin_password_secret_arn
-    Security__ConnectionEncryption__MasterKey           = module.honua.master_key_secret_arn
-    Operations__SecretChannel__KeyRingCertificatePkcs12 = module.honua.operation_key_ring_certificate_secret_arn
+    ConnectionStrings__DefaultConnection = module.honua.db_connection_secret_arn
+    HONUA_ADMIN_PASSWORD                 = module.honua.admin_password_secret_arn
   }
   ecs_alb_honua_environment = {
-    HONUA_ADMIN_UI                  = "false"
-    HONUA_SERVE_ADMIN_UI            = "false"
-    HONUA_OBSERVABILITY             = "true"
-    Licensing__Mode                 = "Disabled"
-    SecurityHeaders__HstsHttpsOnly  = "false"
-    HostValidation__AllowedHosts__0 = "*.elb.amazonaws.com"
+    Operations__SecretChannel__KeyRingProvider        = "AwsKms"
+    Operations__SecretChannel__AwsKmsKeyArn           = module.managed_key_custody.keys.key_ring_key_arn
+    Operations__SecretChannel__AwsKmsConnectionKeyArn = module.managed_key_custody.keys.connection_key_arn
+    HONUA_ADMIN_UI                                    = "false"
+    HONUA_SERVE_ADMIN_UI                              = "false"
+    HONUA_OBSERVABILITY                               = "true"
+    Licensing__Mode                                   = "Disabled"
+    SecurityHeaders__HstsHttpsOnly                    = "false"
+    HostValidation__AllowedHosts__0                   = "*.elb.amazonaws.com"
   }
 }
 
@@ -139,6 +139,30 @@ resource "aws_iam_role_policy" "cert_cutover_execution_secrets" {
   policy = data.aws_iam_policy_document.cert_cutover_execution_secrets[0].json
 }
 
+# Honua calls KMS with the task identity. Only the two wrapping keys are in scope.
+resource "aws_iam_role" "cert_cutover_runtime" {
+  count              = local.ecs_alb_enabled && local.ecs_alb_honua ? 1 : 0
+  name               = "${local.ecs_alb_name}-runtime"
+  assume_role_policy = data.aws_iam_policy_document.cert_cutover_assume[0].json
+  tags               = local.tags
+}
+
+resource "aws_iam_role_policy" "cert_cutover_custody" {
+  count = local.ecs_alb_enabled && local.ecs_alb_honua ? 1 : 0
+  name  = "honua-managed-key-custody"
+  role  = aws_iam_role.cert_cutover_runtime[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [for name in ["ProtectKeyRing", "ProtectSavedConnections"] : {
+      Sid       = name
+      Effect    = "Allow"
+      Action    = local.lambda_preview_key_statements[name].actions
+      Resource  = local.lambda_preview_key_statements[name].arn
+      Condition = { StringEquals = local.lambda_preview_key_statements[name].conditions }
+    }]
+  })
+}
+
 # Security groups — internal ALB fronting the Fargate tasks.
 
 resource "aws_security_group" "cert_cutover_alb" {
@@ -200,11 +224,11 @@ resource "aws_security_group" "cert_cutover_ecs" {
     cidr_blocks = [module.honua.vpc_cidr_block]
   }
 
-  # Serving mode: the Honua task reaches the cert PostGIS and Redis. Their
-  # security groups admit the module's Lambda security group, which the service
+  # Serving mode: the Honua task reaches the cert PostgreSQL database. Its
+  # security group admits the module's Lambda security group, which the service
   # also carries in this mode (see aws_ecs_service.cert_cutover).
   dynamic "egress" {
-    for_each = local.ecs_alb_honua ? { "PostgreSQL" = 5432, "Redis" = 6379 } : {}
+    for_each = local.ecs_alb_honua ? { "PostgreSQL" = 5432 } : {}
     content {
       description = "${egress.key} to the cert stack within the VPC"
       from_port   = egress.value
@@ -348,6 +372,7 @@ resource "aws_ecs_task_definition" "cert_cutover" {
   cpu                      = local.ecs_alb_honua ? "1024" : "256"
   memory                   = local.ecs_alb_honua ? "2048" : "512"
   execution_role_arn       = aws_iam_role.cert_cutover_execution[0].arn
+  task_role_arn            = local.ecs_alb_honua ? aws_iam_role.cert_cutover_runtime[0].arn : null
 
   runtime_platform {
     operating_system_family = "LINUX"

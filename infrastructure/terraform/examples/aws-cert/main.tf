@@ -127,6 +127,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "cert_artifacts" {
 # Honua serverless module — GP-over-Batch enabled (durable tiered substrate).
 
 module "honua" {
+  managed_key_custody      = module.managed_key_custody.keys
   transcript_signing       = var.transcript_signing
   source                   = "../../modules/aws-serverless"
   product_release_executor = var.product_release_executor
@@ -154,31 +155,24 @@ module "honua" {
   # runtime_settings_retention_entry here before changing honua_image.
   retained_runtime_settings_documents = var.retained_runtime_settings_documents
 
-  # Cert is short-lived: single-AZ, modest DB. Redis IS enabled (operator
-  # ruling A, 2026-09-08): the Lambda certification lane mints a per-run
-  # scoped API key and requires the candidate and the standing alias to share
-  # the Redis-backed key store (honua-server#4568, certification run 24), and
-  # a customer Lambda deployment needs Redis for the same reason. Smallest
-  # node type; the module wires the connection through Secrets Manager.
-  db_instance_class                         = "db.t4g.micro"
-  db_multi_az                               = false
-  db_apply_immediately                      = true
-  redis_enabled                             = true
-  redis_node_type                           = "cache.t4g.micro"
-  operation_key_ring_certificate_secret_arn = var.operation_key_ring_certificate_secret_arn
-  audit_chain_key_secret_arn                = var.audit_chain_key_secret_arn
+  # Certification shares credentials and the key ring through PostgreSQL.
+  db_instance_class          = "db.t4g.micro"
+  db_multi_az                = false
+  db_apply_immediately       = true
+  audit_chain_key_secret_arn = var.audit_chain_key_secret_arn
   # Licensing (operator ruling 2026-09-12; honua-iac #191, honua-server #4721):
   # the 2026.1 candidate certifies with licensing DISABLED — no envelope, no
   # metering, every entitlement active — so certification exercises GeoServices
   # editing without a license. Superseded ruling A (2026-09-09) needed a Pro
   # envelope because the licensing-disabled mode did not yet exist; the license
   # inputs stay wired for the 2026.2 path and remain off by default.
-  licensing_mode                 = var.licensing_mode
-  enable_pro_license             = var.enable_pro_license
-  pro_license_secret_arn         = var.pro_license_secret_arn
-  pro_license_content            = var.pro_license_content
-  pro_license_key_id             = var.pro_license_key_id
-  pro_license_trusted_public_key = var.pro_license_trusted_public_key
+  licensing_mode                      = var.licensing_mode
+  enable_pro_license                  = var.enable_pro_license
+  pro_license_secret_arn              = var.pro_license_secret_arn
+  pro_license_content                 = var.pro_license_content
+  pro_license_key_id                  = var.pro_license_key_id
+  pro_license_trusted_keys_secret_arn = var.pro_license_trusted_keys_secret_arn
+  pro_license_trusted_public_key      = var.pro_license_trusted_public_key
   # The certification write target is the alias Function URL (lambda-preview-cert.tf);
   # the server's host validation must accept that host or every request answers
   # 400 "Invalid Host header" (live certification run 16, 2026-09-07).
@@ -201,6 +195,7 @@ module "honua" {
   # the isolation path. See modules/aws-serverless docs/customcode-egress-isolation.md.
   enable_customcode_egress_isolation = false
   gp_batch_image                     = var.gp_batch_image
+  gp_batch_runtime_profile           = var.gp_batch_runtime_profile
   gp_batch_cpu_architecture          = var.gp_batch_cpu_architecture
   gp_batch_workload_id               = var.gp_batch_workload_id
   gp_batch_workload_name             = var.gp_batch_workload_name

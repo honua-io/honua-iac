@@ -34,12 +34,10 @@ local accounts still plan with them.
   operator workflow (approve -> activate -> diagnose/fix -> expire/revoke) and the
   Terraform-vs-PIM automation boundary.
 
-> These are least-privilege *starting points* scoped to the services used by each template,
-> including database (RDS/Postgres) and Redis where applicable. The certified
-> `aws-exec-identity` role drops ElastiCache, ACM, Route 53, WAFv2, and Batch
-> unless the approved `topology` turns that feature on. Do not hand-edit those
-> actions out of the long-lived templates for a release account; apply the
-> short-lived role with the matching flags instead.
+> Each template scopes its permissions to the services it deploys. Fresh AWS
+> deployments use PostgreSQL. For a release account, apply the short-lived
+> `aws-exec-identity` role with the matching `topology` flags. Enable ACM,
+> Route 53, WAFv2 or Batch when the approved deployment requires them.
 
 ## Usage
 Each template is a standalone Terraform project. Example:

@@ -67,7 +67,7 @@ locals {
   # caps). Null keeps those defaults.
   #
   # They go in the runtime settings document, not the Lambda environment.
-  # The Redis-on cell with Bedrock, the proxy, file storage and these four
+  # A historical cell with Bedrock, the proxy, file storage and these four
   # variables as env measured 4155 bytes, and Lambda refuses more than 4096
   # (honua-iac#282). The server loads HONUA_SETTINGS_DOCUMENT as configuration
   # underneath environment variables (SettingsDocumentConfiguration), so

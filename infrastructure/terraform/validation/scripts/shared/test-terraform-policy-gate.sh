@@ -187,57 +187,52 @@ assert_violation_detected 'least-privilege-actions' \
 assert_violation_detected 'least-privilege-actions-json' \
   'modules/aws-ecs/main.tf' "        ${Q}Action${Q}: ${Q}${STAR}${Q}"
 
-# Redis connection strings must not be passed as plaintext runtime env vars.
-assert_violation_detected 'aws-serverless-redis-plaintext-env' \
+# Fresh AWS deployments and shared data stacks use PostgreSQL.
+assert_violation_detected 'aws-serverless-no-redis' \
   'modules/aws-serverless/main.tf' "  ConnectionStrings__redis = local.${RC}"
+assert_violation_detected 'aws-serverless-no-redis' \
+  'modules/aws-serverless/main.tf' '  elasticache_subnets = ["10.0.5.0/24"]'
+assert_violation_detected 'aws-eks-no-redis' \
+  'modules/aws-eks/main.tf' '  elasticache_subnet_ipv6_prefixes = [5]'
+assert_violation_detected 'aws-eks-no-redis' \
+  'modules/aws-eks/data-plane.tf' "resource ${Q}aws_elasticache_replication_group${Q} ${Q}cache${Q} {"
+assert_violation_detected 'aws-ecs-no-redis' \
+  'modules/aws-ecs/main.tf' "  name = ${Q}ConnectionStrings__Redis${Q}"
+assert_violation_detected 'azure-data-no-redis' \
+  'modules/azure-data/main.tf' "resource ${Q}azurerm_redis_cache${Q} ${Q}cache${Q} {"
+assert_violation_detected 'aws-data-no-redis' \
+  'modules/aws-data/main.tf' "resource ${Q}aws_elasticache_subnet_group${Q} ${Q}cache${Q} {"
 assert_violation_detected 'azure-functions-redis-plaintext-env' \
   'modules/azure-functions/main.tf' "  ConnectionStrings__redis = local.${RC}"
 
-# Generated ElastiCache AUTH tokens must use only AWS-supported punctuation.
-REDIS_AUTH_FIXTURE="$TMP_DIR/violation-aws-serverless-redis-auth-character-set"
-cp -a "$FIXTURE_ROOT" "$REDIS_AUTH_FIXTURE"
-sed -i '/override_special = "!&#$\^<>-"/d' \
-  "$REDIS_AUTH_FIXTURE/modules/aws-serverless/main.tf"
-run_gate "true" 0 0 0 "$REDIS_AUTH_FIXTURE"
-if [[ "$GATE_EXIT_CODE" -eq 0 ]]; then
-  echo "[ERROR] Policy gate accepted an unbounded ElastiCache AUTH character set" >&2
-  cat "$GATE_OUTPUT_FILE" >&2
-  exit 1
-fi
-assert_output_contains 'Policy check failed \(aws-serverless-redis-auth-character-set\)'
-rm -rf "$REDIS_AUTH_FIXTURE"
-
-# Data-cache files must never be sourced/executed by the integration runners.
+# The AWS validation runner must never execute its data-cache files.
 assert_violation_detected 'aws-cache-source-execution' \
   'validation/scripts/aws/run-aws-terraform-integration.sh' "  source ${Q}${DOLLAR}DATA_CACHE_FILE${Q}"
-assert_violation_detected 'azure-cache-source-execution' \
-  'validation/scripts/azure/run-azure-terraform-integration.sh' "  source ${Q}${DOLLAR}DATA_CACHE_FILE${Q}"
 
 # Helm provider must declare a kubernetes block, not a kubernetes attribute (=).
 assert_violation_detected 'helm-provider-kubernetes-attribute' \
   'examples/observability/main.tf' "  kubernetes = ${OPEN_BRACE}"
 
-# Connection-encryption key migration must fail closed. Adding a default turns
-# omission into a silent key replacement on upgrade, so the custom contract
-# guard must reject it even when all external scanners report success.
-REQUIRED_KEY_FIXTURE="$TMP_DIR/violation-connection-encryption-key-required-input"
+# The runtime requires two retained wrapping keys. Reject a default even when
+# all external scanners report success.
+REQUIRED_KEY_FIXTURE="$TMP_DIR/violation-managed-key-custody-required"
 cp -a "$FIXTURE_ROOT" "$REQUIRED_KEY_FIXTURE"
-sed -i '/variable "connection_encryption_master_key" {/a\  default = null' \
-  "$REQUIRED_KEY_FIXTURE/modules/aws-ecs/variables.tf"
+sed -i '/variable "managed_key_custody" {/a\  default = null' \
+  "$REQUIRED_KEY_FIXTURE/modules/aws-ecs/managed-key-custody.tf"
 run_gate "true" 0 0 0 "$REQUIRED_KEY_FIXTURE"
 if [[ "$GATE_EXIT_CODE" -eq 0 ]]; then
-  echo "[ERROR] Policy gate accepted a defaulted connection-encryption key input" >&2
+  echo "[ERROR] Policy gate accepted a default for managed_key_custody" >&2
   cat "$GATE_OUTPUT_FILE" >&2
   exit 1
 fi
-assert_output_contains 'Policy check failed \(connection-encryption-key-required-input\)'
+assert_output_contains 'Policy check failed \(managed-key-custody-required\)'
 rm -rf "$REQUIRED_KEY_FIXTURE"
 
-# Validation runners must supply the same durable key to Terraform. Removing
+# Validation runners must supply the same retained key identifiers to Terraform. Removing
 # either the host export or Docker forwarding must fail the custom gate.
 for wiring_case in \
-  'aws-validation-connection-encryption-key:export TF_VAR_honua_connection_encryption_master_key' \
-  'aws-docker-connection-encryption-key:-e TF_VAR_honua_connection_encryption_master_key'; do
+  'aws-validation-managed-key-custody:export TF_VAR_managed_key_custody' \
+  'aws-docker-managed-key-custody:-e TF_VAR_managed_key_custody'; do
   wiring_label="${wiring_case%%:*}"
   wiring_pattern="${wiring_case#*:}"
   WIRING_FIXTURE="$TMP_DIR/violation-$wiring_label"
@@ -286,6 +281,12 @@ assert_missing_property_detected() {
   assert_output_contains "Policy check failed \\($label\\): expected pattern not found"
   rm -rf "$fixture"
 }
+
+# Both archived Azure workload runners must retain the entrypoint guard.
+for archived_runner in run-azure-terraform-integration.sh run-aks-terraform-integration.sh; do
+  assert_missing_property_detected 'archived-azure-validation-entrypoint' \
+    "validation/scripts/azure/$archived_runner" '^refuse_archived_azure_workload '
+done
 
 # Backend hardening: a state bucket that can be published, unversioned, or
 # destroyed is not a trustworthy state store.
@@ -559,8 +560,10 @@ assert_mutation_detected 'lambda-cert-readme-inventory' "$CERT_README" \
   '/aws_lambda_function_url\.cert_alias`/d' "$NOT_FOUND"
 assert_mutation_detected 'lambda-cert-readme-inventory' "$CERT_README" \
   '/CertificationVpcDescribe/d' "$NOT_FOUND"
-assert_mutation_detected 'lambda-cert-readme-inventory' "$CERT_README" \
-  '/TranscriptSignerDecrypt/d' "$NOT_FOUND"
+for runtime_statement in ProtectKeyRing ProtectSavedConnections TranscriptGetPublicKey TranscriptSign; do
+  assert_mutation_detected 'lambda-cert-readme-inventory' "$CERT_README" \
+    "/${runtime_statement}/d" "$NOT_FOUND"
+done
 assert_mutation_detected 'lambda-cert-readme-inventory' "$CERT_README" \
   '/REALAWS_CERT_LAMBDA_ALIAS/d' "$NOT_FOUND"
 

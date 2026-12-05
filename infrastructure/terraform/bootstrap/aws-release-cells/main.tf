@@ -1,3 +1,8 @@
+module "managed_key_custody" {
+  source = "../../modules/aws-managed-key-custody"
+  keys   = var.runtime_managed_key_custody
+}
+
 data "aws_caller_identity" "current" {}
 
 locals {
@@ -116,49 +121,87 @@ locals {
     Statement = [for statement in jsondecode(policy).Statement : statement if statement.Effect == "Allow" && !contains(local.cert_demo_sids, statement.Sid)]
   }) }
   guardrail_policy = jsonencode({ Version = "2012-10-17", Statement = local.guardrails })
-  runtime_boundary = jsonencode({
-    Version = "2012-10-17"
-    Statement = concat([for statement in jsondecode(templatefile("${path.module}/policies/runtime.json.tftpl", local.template_vars)).Statement :
-      merge(statement, contains(["CellVpcNetworking", "CreateCellVpcNetworkInterface"], statement.Sid) ? { Condition = { ArnEquals = { "ec2:Vpc" = var.workload_vpc_arns } } } : {})
+  runtime_managed_key_statements = module.managed_key_custody.keys == null ? [] : [
+    {
+      Sid       = "UseOperationKeyRingWrappingKey"
+      Effect    = "Allow"
+      Action    = ["kms:Encrypt", "kms:Decrypt"]
+      Resource  = [module.managed_key_custody.keys.key_ring_key_arn]
+      Condition = { StringEquals = { "kms:EncryptionContext:HonuaPurpose" = "Honua.Server.DataProtectionKeyRing.v1" } }
+    },
+    {
+      Sid       = "UseSavedConnectionWrappingKey"
+      Effect    = "Allow"
+      Action    = ["kms:Encrypt", "kms:Decrypt"]
+      Resource  = [module.managed_key_custody.keys.connection_key_arn]
+      Condition = { StringEquals = { "kms:EncryptionContext:HonuaPurpose" = "Honua.Server.SavedConnection.v1" } }
+    }
+  ]
+  runtime_boundary_statements = concat(
+    [for statement in jsondecode(templatefile("${path.module}/policies/runtime.json.tftpl", local.template_vars)).Statement :
+      merge(statement,
+        contains(["CellVpcNetworking", "CreateCellVpcNetworkInterface"], statement.Sid) ? { Condition = { ArnEquals = { "ec2:Vpc" = var.workload_vpc_arns } } } : {},
+        statement.Sid == "CellRuntime" ? { Resource = concat(try(tolist(statement.Resource), []), sort(var.runtime_audit_chain_key_secret_arns)) } : {},
+      )
       if !contains(["CellVpcNetworking", "CreateCellVpcNetworkInterface", "NewCellNetworkInterface"], statement.Sid) || length(var.workload_vpc_arns) > 0
       ], [for statement in local.guardrails :
       # The cell roles need Route 53's global endpoint. The workload boundary does not.
-      jsondecode(statement.Sid == "CertificationRegionOnly" ? jsonencode(merge(statement, { NotAction = ["iam:*", "sts:*"] })) : jsonencode(statement))
-      if !contains(["ProtectBoundary", "NeverRemoveBoundary", "RequireBoundary", "NoRetaggingOwner", "NoStandingCreation", "NoStandingLifecycle"], statement.Sid)
-      ],
-      length(var.runtime_bedrock_model_arns) == 0 ? [] : [{
-        Sid      = "InvokeApprovedBedrockModels"
-        Effect   = "Allow"
-        Action   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
-        Resource = var.runtime_bedrock_model_arns
-      }],
-      # The operator-owned key-ring certificate lives outside the cell namespaces (it must
-      # outlive every cell), so CellRuntime's honuar*/honuan* secret ceiling would deny it.
-      length(var.runtime_operation_key_ring_certificate_secret_arns) == 0 ? [] : [{
-        Sid      = "ReadOperationKeyRingCertificate"
-        Effect   = "Allow"
-        Action   = ["secretsmanager:GetSecretValue"]
-        Resource = var.runtime_operation_key_ring_certificate_secret_arns
-      }],
-      length(var.runtime_operation_key_ring_certificate_kms_key_arns) == 0 ? [] : [{
-        Sid      = "DecryptOperationKeyRingCertificate"
-        Effect   = "Allow"
-        Action   = ["kms:Decrypt", "kms:DescribeKey"]
-        Resource = var.runtime_operation_key_ring_certificate_kms_key_arns
-      }],
-      # The operator-owned audit hash-chain key likewise outlives every cell.
-      length(var.runtime_audit_chain_key_secret_arns) == 0 ? [] : [{
-        Sid      = "ReadAuditChainKey"
-        Effect   = "Allow"
-        Action   = ["secretsmanager:GetSecretValue"]
-        Resource = var.runtime_audit_chain_key_secret_arns
-      }]
-    )
+      jsondecode(lookup({
+        CertificationRegionOnly = jsonencode(merge(statement, { NotAction = ["iam:*", "sts:*"] }))
+        ProtectStandingNames    = jsonencode(merge(statement, { Resource = [for arn in try(tolist(statement.Resource), []) : arn if arn != "arn:aws:s3:::honua-*/*"] }))
+      }, statement.Sid, jsonencode(statement)))
+      if !contains(["NoRoleChaining", "ProtectBoundary", "NeverRemoveBoundary", "RequireBoundary", "NoRetaggingOwner", "NoStandingCreation", "NoStandingLifecycle"], statement.Sid)
+    ],
+    length(var.runtime_bedrock_model_arns) == 0 ? [] : [{
+      Sid      = "InvokeApprovedBedrockModels"
+      Effect   = "Allow"
+      Action   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+      Resource = var.runtime_bedrock_model_arns
+    }],
+    local.runtime_managed_key_statements,
+    var.runtime_transcript_signing_key_arn == null ? [] : [{
+      Sid      = "ReadTranscriptSigningPublicKey"
+      Effect   = "Allow"
+      Action   = ["kms:GetPublicKey"]
+      Resource = [var.runtime_transcript_signing_key_arn]
+    }],
+    var.runtime_transcript_signing_key_arn == null ? [] : [{
+      Sid       = "SignTranscript"
+      Effect    = "Allow"
+      Action    = ["kms:Sign"]
+      Resource  = [var.runtime_transcript_signing_key_arn]
+      Condition = { StringEquals = { "kms:SigningAlgorithm" = "ML_DSA_SHAKE_256" } }
+    }],
+    length(var.runtime_audit_chain_key_secret_arns) == 0 || length(var.runtime_audit_chain_key_kms_key_arns) == 0 ? [] : [{
+      Sid      = "DecryptAuditChainKey"
+      Effect   = "Allow"
+      Action   = ["kms:Decrypt"]
+      Resource = var.runtime_audit_chain_key_kms_key_arns
+      Condition = { StringEquals = {
+        "kms:ViaService"                  = "secretsmanager.${var.region}.amazonaws.com"
+        "kms:EncryptionContext:SecretARN" = var.runtime_audit_chain_key_secret_arns
+      } }
+    }],
+  )
+  runtime_boundary = jsonencode({ Version = "2012-10-17", Statement = local.runtime_boundary_statements })
+
+  # IAM evaluates statement contents, independent of labels or singleton array spelling.
+  runtime_boundary_iam = jsonencode({
+    Version = "2012-10-17"
+    Statement = [for statement in local.runtime_boundary_statements : {
+      for name, value in statement : name => jsondecode(
+        try(length(tolist(value)) == 1 ? jsonencode(one(tolist(value))) : jsonencode(value), jsonencode(value))
+      ) if name != "Sid"
+    }]
   })
 }
 
 resource "aws_iam_policy" "workload_boundary" {
   lifecycle {
+    precondition {
+      condition     = length(local.runtime_boundary_iam) <= 6144
+      error_message = "The release-cell workload boundary exceeds IAM's 6144-character policy quota. Reduce the allowlisted VPC, Bedrock model, or audit key ARNs."
+    }
     precondition {
       condition = alltrue([for arn, vpc in data.aws_vpc.workload :
         startswith(arn, "arn:aws:ec2:${var.region}:${data.aws_caller_identity.current.account_id}:vpc/") &&
@@ -171,7 +214,7 @@ resource "aws_iam_policy" "workload_boundary" {
     }
   }
   name   = "${var.name}-workload-boundary"
-  policy = local.runtime_boundary
+  policy = local.runtime_boundary_iam
 }
 
 resource "aws_iam_role" "cell" {
@@ -205,6 +248,7 @@ output "role_arns" { value = { for lane, role in aws_iam_role.cell : lane => rol
 output "permissions_boundary_arn" { value = aws_iam_policy.workload_boundary.arn }
 output "policies" { value = local.lane_policies }
 output "runtime_boundary" { value = local.runtime_boundary }
+output "runtime_boundary_iam" { value = local.runtime_boundary_iam }
 
 resource "aws_iam_policy" "guardrails" {
   name   = "${var.name}-guardrails"

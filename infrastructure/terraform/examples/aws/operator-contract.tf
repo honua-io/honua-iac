@@ -200,12 +200,10 @@ locals {
   # Secret references only. Nulls are dropped so a consumer never has to decide
   # what an absent-but-present key means.
   operator_contract_deployment_secret_refs = { for name, arn in {
-    admin_password                   = module.honua.admin_password_secret_arn
-    connection_encryption_master_key = module.honua.connection_encryption_master_key_secret_arn
-    db_connection                    = module.honua.db_connection_secret_arn
-    ai_provider_api_key              = var.ai_provider_secret_arn != "" ? var.ai_provider_secret_arn : null
-    operation_key_ring_certificate   = var.operation_key_ring_certificate_secret_arn != "" ? var.operation_key_ring_certificate_secret_arn : null
-    audit_chain_key                  = var.audit_chain_key_secret_arn != "" ? var.audit_chain_key_secret_arn : null
+    admin_password      = module.honua.admin_password_secret_arn
+    db_connection       = module.honua.db_connection_secret_arn
+    ai_provider_api_key = var.ai_provider_secret_arn != "" ? var.ai_provider_secret_arn : null
+    audit_chain_key     = var.audit_chain_key_secret_arn != "" ? var.audit_chain_key_secret_arn : null
   } : name => arn if arn != null }
 
   operator_contract_secret_registry = { for name, ref in {
@@ -213,13 +211,6 @@ locals {
       kind        = "admin_password"
       provider    = "aws-secretsmanager"
       id          = module.honua.admin_password_secret_arn
-      kms_key_ref = null
-      managed_by  = "honua-iac"
-    }
-    connection_encryption_master_key = {
-      kind        = "connection_encryption_master_key"
-      provider    = "aws-secretsmanager"
-      id          = module.honua.connection_encryption_master_key_secret_arn
       kms_key_ref = null
       managed_by  = "honua-iac"
     }
@@ -237,13 +228,6 @@ locals {
       kms_key_ref = var.audit_chain_key_secret_kms_key_arn != "" ? var.audit_chain_key_secret_kms_key_arn : null
       managed_by  = "operator"
     }
-    operation_key_ring_certificate = var.operation_key_ring_certificate_secret_arn == "" ? null : {
-      kind        = "operation_key_ring_certificate"
-      provider    = "aws-secretsmanager"
-      id          = var.operation_key_ring_certificate_secret_arn
-      kms_key_ref = var.operation_key_ring_certificate_secret_kms_key_arn != "" ? var.operation_key_ring_certificate_secret_kms_key_arn : null
-      managed_by  = "operator"
-    }
     ai_provider_api_key = var.ai_provider_secret_arn == "" ? null : {
       kind        = "ai_provider_api_key"
       provider    = "aws-secretsmanager"
@@ -253,7 +237,11 @@ locals {
     }
   } : name => ref if ref != null }
 
-  operator_contract_deployment_base = {
+  operator_contract_key_custody_projection = module.honua.managed_key_custody == null ? {} : {
+    key_custody = merge(module.honua.managed_key_custody, { provider = "aws-kms" })
+  }
+
+  operator_contract_deployment_base = merge({
     schema_version = local.operator_contract_schema_version
     kind           = "deployment"
     identity       = local.operator_contract_identity_base
@@ -331,7 +319,7 @@ locals {
       }
     }
     secret_refs = local.operator_contract_deployment_secret_refs
-  }
+  }, local.operator_contract_key_custody_projection)
 
   operator_contract_validation_base = {
     schema_version = local.operator_contract_schema_version
@@ -389,7 +377,7 @@ locals {
     }
   }
 
-  operator_contract_operations_base = {
+  operator_contract_operations_base = merge({
     schema_version = local.operator_contract_schema_version
     kind           = "operations"
     identity       = local.operator_contract_identity_base
@@ -433,7 +421,7 @@ locals {
       lineage               = try(local.operator_contract_identity_input.state_lineage, null)
       serial                = try(local.operator_contract_identity_input.state_serial, null)
     }
-  }
+  }, local.operator_contract_key_custody_projection)
 
   # Canonical digest input. jsonencode() sorts object keys and emits compact
   # JSON, which is byte-identical to the canonical form documented in

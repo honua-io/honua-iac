@@ -62,28 +62,39 @@ variable "runtime_bedrock_model_arns" {
   }
 }
 
-variable "runtime_operation_key_ring_certificate_secret_arns" {
-  description = "Exact operator-owned Secrets Manager ARNs holding the Redis operation key-ring certificate (operation_key_ring_certificate_secret_arn on examples/aws and examples/aws-serverless). Workload boundaries otherwise admit only cell-namespaced secrets. Empty grants no read."
-  type        = set(string)
-  default     = []
+variable "runtime_managed_key_custody" {
+  description = "Retained KMS key ARNs used by disposable release cells for the operation key ring and saved connection secrets. Null grants no key access."
+  type = object({
+    key_ring_key_arn   = string
+    connection_key_arn = string
+  })
+  default = null
+}
+
+variable "runtime_transcript_signing_key_arn" {
+  description = "Retained AWS KMS ML_DSA_65 signing key permitted for release-cell Studio transcripts. Null grants no signing access."
+  type        = string
+  default     = null
+
   validation {
-    condition     = alltrue([for arn in var.runtime_operation_key_ring_certificate_secret_arns : can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", arn))])
-    error_message = "Supply complete Secrets Manager secret ARNs (including the six-character suffix), never wildcards."
+    condition     = var.runtime_transcript_signing_key_arn == null ? true : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})$", var.runtime_transcript_signing_key_arn))
+    error_message = "Supply an exact KMS signing key ARN, never an alias or wildcard."
   }
 }
 
-variable "runtime_operation_key_ring_certificate_kms_key_arns" {
-  description = "Exact customer-managed KMS key ARNs encrypting those certificate secrets. Leave empty for the AWS-managed aws/secretsmanager key."
+variable "runtime_audit_chain_key_kms_key_arns" {
+  description = "Exact customer-managed KMS key ARNs encrypting the approved audit-chain secrets. Leave empty for the AWS-managed aws/secretsmanager key."
   type        = set(string)
   default     = []
+
   validation {
-    condition     = alltrue([for arn in var.runtime_operation_key_ring_certificate_kms_key_arns : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$", arn))])
+    condition     = alltrue([for arn in var.runtime_audit_chain_key_kms_key_arns : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})$", arn))])
     error_message = "Supply exact KMS key ARNs, never aliases or wildcards."
   }
 }
 
 variable "runtime_audit_chain_key_secret_arns" {
-  description = "Exact operator-owned Secrets Manager ARNs holding the audit hash-chain key (audit_chain_key_secret_arn on examples/aws and examples/aws-serverless). A customer-managed key for it goes in runtime_operation_key_ring_certificate_kms_key_arns. Empty grants no read."
+  description = "Exact operator-owned Secrets Manager ARNs holding the audit hash-chain key (audit_chain_key_secret_arn on examples/aws and examples/aws-serverless). A customer-managed key for it goes in runtime_audit_chain_key_kms_key_arns. Empty grants no read."
   type        = set(string)
   default     = []
   validation {

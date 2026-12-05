@@ -30,6 +30,7 @@ if (process.argv[3] === '--diagnostics-only') {
   if (summary) console.error(`Terraform summary: ${summary.passed} passed, ${summary.failed} failed, ${summary.errored} errored`);
   process.exit(0);
 }
+const requireManagedKeyCustody = process.argv.includes('--require-managed-key-custody');
 const summary = events.find(event => event.type === 'test_summary')?.test_summary;
 assert.equal(summary?.status, 'pass', 'Terraform root tests must pass');
 const completedPasses = new Set(events
@@ -60,7 +61,7 @@ for (const [runName, requireQualified] of positiveRuns) {
   const states = events.filter(event => event.type === 'test_state' && event['@testrun'] === runName);
   assert.equal(states.length, 1, `${runName} must emit its actual applied state`);
   const outputs = states[0].test_state.outputs;
-  const findings = validateDocument(outputs, { schema, requireQualified });
+  const findings = validateDocument(outputs, { schema, requireQualified, requireManagedKeyCustody });
   assert.deepEqual(findings, [], `${runName}: ${JSON.stringify(findings)}`);
   assert.equal(outputs.runtime_binding_contract?.sensitive, false, `${runName}: runtime identity must be credential-free`);
   assert.deepEqual(runtimeValidator.validate(outputs.runtime_binding_contract.value), [],

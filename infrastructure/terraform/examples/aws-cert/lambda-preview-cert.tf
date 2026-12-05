@@ -154,33 +154,31 @@ data "aws_iam_policy_document" "lambda_preview_execution_boundary" {
     resources = ["*"]
   }
 
-  # The candidate image boots with the standing function's environment, whose
-  # aws:secretsmanager: references (connection string, admin password,
-  # connection-encryption master key, key-ring certificate, optional Pro license)
-  # are resolved at
-  # startup; without this the server exits before serving (run 34078979087:
-  # "Failed to resolve the security setting 'HONUA_ADMIN_PASSWORD'"). Only the
-  # cert stack's own secrets, by ARN. The optional transcript signer adds only
-  # its exact runtime ARN and customer-managed key; the runner cannot capture it.
+  # The runtime resolves the same explicitly inventoried Secrets Manager references as the standing function.
   statement {
     sid       = "CertificationStackSecretsRead"
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = local.lambda_preview_runtime_secret_arns
+    resources = local.lambda_preview_capture_secret_arns
   }
   dynamic "statement" {
-    for_each = local.lambda_preview_signer_kms_arns
+    for_each = local.lambda_preview_key_statements
     content {
-      sid       = "TranscriptSignerDecrypt"
-      actions   = ["kms:Decrypt"]
-      resources = [statement.value]
+      sid       = statement.key
+      actions   = statement.value.actions
+      resources = [statement.value.arn]
+      dynamic "condition" {
+        for_each = statement.value.conditions
+        content {
+          test     = "StringEquals"
+          variable = condition.key
+          values   = [condition.value]
+        }
+      }
     }
   }
 }
 
 locals {
-  # Capture/readback authorization stays separate from candidate runtime reads.
-  # The private signer is resolved only by the function's own role.
-  lambda_preview_runtime_secret_arns = concat(local.lambda_preview_capture_secret_arns, var.transcript_signing == null ? [] : [var.transcript_signing.secret_arn])
   # The standing function also references the module's credential-free runtime
   # settings document (HONUA_SETTINGS_DOCUMENT). The lane captures every
   # aws:secretsmanager: reference it clones, and the candidate resolves it at
@@ -188,18 +186,38 @@ locals {
   # not an operator secret, so the contracts' secret inventory stays as is.
   lambda_preview_settings_secret_arns = [module.honua.runtime_settings_retention_entry.secretArn]
   lambda_preview_capture_secret_arns  = concat(local.lambda_preview_secret_arns, local.lambda_preview_settings_secret_arns)
-  lambda_preview_signer_kms_arns      = var.transcript_signing == null ? [] : compact([var.transcript_signing.kms_key_arn])
+  lambda_preview_key_statements = merge(
+    var.transcript_signing == null ? {} : {
+      TranscriptGetPublicKey = {
+        actions    = ["kms:GetPublicKey"]
+        arn        = var.transcript_signing.key_arn
+        conditions = {}
+      }
+      TranscriptSign = {
+        actions    = ["kms:Sign"]
+        arn        = var.transcript_signing.key_arn
+        conditions = { "kms:SigningAlgorithm" = "ML_DSA_SHAKE_256" }
+      }
+    },
+    {
+      ProtectKeyRing = {
+        actions    = ["kms:Encrypt", "kms:Decrypt"]
+        arn        = module.managed_key_custody.keys.key_ring_key_arn
+        conditions = { "kms:EncryptionContext:HonuaPurpose" = "Honua.Server.DataProtectionKeyRing.v1" }
+      }
+      ProtectSavedConnections = {
+        actions    = ["kms:Encrypt", "kms:Decrypt"]
+        arn        = module.managed_key_custody.keys.connection_key_arn
+        conditions = { "kms:EncryptionContext:HonuaPurpose" = "Honua.Server.SavedConnection.v1" }
+      }
+    },
+  )
   lambda_preview_secret_arns = compact([
     module.honua.db_connection_secret_arn,
     module.honua.admin_password_secret_arn,
-    module.honua.master_key_secret_arn,
-    module.honua.operation_key_ring_certificate_secret_arn,
     module.honua.audit_chain_key_secret_arn,
     module.honua.pro_license_secret_arn,
-    # Redis connection (redis_enabled, 2026-09-08): the candidate boots with
-    # the standing environment's aws:secretsmanager: reference and must be
-    # allowed to resolve it, or it exits before the shared-key assertion.
-    module.honua.redis_connection_secret_arn,
+    module.honua.pro_license_trusted_keys_secret_arn,
   ])
 }
 
@@ -207,14 +225,22 @@ data "aws_iam_policy_document" "lambda_preview_execution_secrets" {
   statement {
     sid       = "CertificationStackSecretsRead"
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = local.lambda_preview_runtime_secret_arns
+    resources = local.lambda_preview_capture_secret_arns
   }
   dynamic "statement" {
-    for_each = local.lambda_preview_signer_kms_arns
+    for_each = local.lambda_preview_key_statements
     content {
-      sid       = "TranscriptSignerDecrypt"
-      actions   = ["kms:Decrypt"]
-      resources = [statement.value]
+      sid       = statement.key
+      actions   = statement.value.actions
+      resources = [statement.value.arn]
+      dynamic "condition" {
+        for_each = statement.value.conditions
+        content {
+          test     = "StringEquals"
+          variable = condition.key
+          values   = [condition.value]
+        }
+      }
     }
   }
 }
@@ -223,13 +249,6 @@ resource "aws_iam_role_policy" "lambda_preview_execution_secrets" {
   name   = "${local.lambda_preview_name}-execution-secrets"
   role   = aws_iam_role.lambda_preview_execution.id
   policy = data.aws_iam_policy_document.lambda_preview_execution_secrets.json
-
-  lifecycle {
-    precondition {
-      condition     = var.transcript_signing == null ? true : !contains(local.lambda_preview_secret_arns, var.transcript_signing.secret_arn)
-      error_message = "The transcript signing secret must be separate from every runner-captured certification secret."
-    }
-  }
 }
 
 resource "aws_iam_policy" "lambda_preview_execution_boundary" {
@@ -491,8 +510,8 @@ resource "aws_iam_role_policy" "lambda_preview_certification" {
 
   lifecycle {
     precondition {
-      condition     = startswith(var.operation_key_ring_certificate_secret_arn, "arn:${data.aws_partition.lambda_preview.partition}:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:")
-      error_message = "The cert key-ring secret must belong to this certification account and region."
+      condition     = alltrue([for arn in values(module.managed_key_custody.keys) : startswith(arn, "arn:${data.aws_partition.lambda_preview.partition}:kms:${var.region}:${data.aws_caller_identity.current.account_id}:key/")])
+      error_message = "Both custody keys must belong to the certification account and region."
     }
 
     precondition {

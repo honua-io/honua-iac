@@ -120,11 +120,6 @@ output "admin_password_secret_arn" {
   value       = aws_secretsmanager_secret.admin_password.arn
 }
 
-output "master_key_secret_arn" {
-  description = "Secrets Manager ARN for the connection-encryption master key (resolved by the Lambda at startup)."
-  value       = aws_secretsmanager_secret.master_key.arn
-}
-
 output "lambda_security_group_id" {
   description = "Security group ID attached to the Honua Lambda function."
   value       = aws_security_group.lambda.id
@@ -140,25 +135,9 @@ output "db_connection_string" {
   sensitive = true
 }
 
-output "redis_connection_string" {
-  value     = local.redis_connection
-  sensitive = true
-}
-
 output "audit_chain_key_secret_arn" {
   description = "Operator-owned audit hash-chain key secret the functions and GP jobs reference; null when unset."
   value       = var.audit_chain_key_secret_arn != "" ? var.audit_chain_key_secret_arn : null
-}
-
-output "operation_key_ring_certificate_secret_arn" {
-  description = "Operator-owned key-ring certificate secret the Lambda references while Redis is configured; null when Redis is off."
-  # redis_enabled derives from the sensitive redis_connection_string; whether Redis is on is not secret.
-  value = nonsensitive(local.redis_enabled) && var.operation_key_ring_certificate_secret_arn != "" ? var.operation_key_ring_certificate_secret_arn : null
-}
-
-output "redis_connection_secret_arn" {
-  value     = local.redis_connection != "" ? aws_secretsmanager_secret.redis_connection[0].arn : null
-  sensitive = true
 }
 
 output "licensing_mode" {
@@ -174,6 +153,11 @@ output "pro_license_enabled" {
 output "pro_license_secret_arn" {
   description = "ARN of the Secrets Manager secret holding the signed Pro license envelope (null when enable_pro_license is false). This is the secret the Lambda resolves at startup, whether the module created it or adopted it via pro_license_secret_arn."
   value       = local.pro_license_effective_secret_arn
+}
+
+output "pro_license_trusted_keys_secret_arn" {
+  description = "The operator-managed license trust map secret ARN, or null if inline trust is used or licensing is disabled."
+  value       = local.pro_license_trusted_keys_secret_arn
 }
 
 # nonsensitive() is required and provably safe here. The value derives from

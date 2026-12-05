@@ -36,16 +36,9 @@ locals {
 
   secret_reference_environment = merge(
     {
-      ConnectionStrings__DefaultConnection      = "aws:secretsmanager:${aws_secretsmanager_secret.db_connection.arn}"
-      HONUA_ADMIN_PASSWORD                      = "aws:secretsmanager:${aws_secretsmanager_secret.admin_password.arn}"
-      Security__ConnectionEncryption__MasterKey = "aws:secretsmanager:${aws_secretsmanager_secret.master_key.arn}"
+      ConnectionStrings__DefaultConnection = "aws:secretsmanager:${aws_secretsmanager_secret.db_connection.arn}"
+      HONUA_ADMIN_PASSWORD                 = "aws:secretsmanager:${aws_secretsmanager_secret.admin_password.arn}"
     },
-    var.redis_enabled ? {
-      ConnectionStrings__redis = "aws:secretsmanager:${aws_secretsmanager_secret.redis_connection[0].arn}"
-    } : {},
-    var.redis_enabled && var.operation_key_ring_certificate_secret_arn != "" ? {
-      Operations__SecretChannel__KeyRingCertificatePkcs12 = "aws:secretsmanager:${var.operation_key_ring_certificate_secret_arn}"
-    } : {},
     var.audit_chain_key_secret_arn != "" ? {
       AuditLog__ChainVerification__Key = "aws:secretsmanager:${var.audit_chain_key_secret_arn}"
     } : {},
@@ -59,7 +52,7 @@ locals {
   # own Kubernetes Secret instead.
   operator_secret_reference_environment = {
     for name, value in local.secret_reference_environment : name => value
-    if contains(["Operations__SecretChannel__KeyRingCertificatePkcs12", "AuditLog__ChainVerification__Key"], name)
+    if name == "AuditLog__ChainVerification__Key"
   }
 
   # Public:BaseUrl. honua-server builds absolute links (publication URLs,
@@ -84,9 +77,8 @@ locals {
   # public_base_url, keeps the server default.
   hsts_environment = local.use_managed_cert ? { SecurityHeaders__HstsHttpsOnly = "false" } : {}
 
-  # chart_config_env: everything the chart's config.env needs EXCEPT the
-  # credentials that belong in the chart's Secret (database, admin password,
-  # master key, Redis). Safe to render into release values.
+  # Credentials use the chart Secret. The chart renders custody settings from
+  # security.managedKeys.
   chart_config_env = merge(
     local.operator_secret_reference_environment,
     local.operations_policy_environment,
@@ -98,11 +90,11 @@ locals {
     local.bedrock_ai_environment,
   )
 
-  # honua_server_environment: the complete environment, with the generated
-  # credentials as aws:secretsmanager: references too, for a chart install
-  # that resolves every secret through the server's workload role.
+  # Complete runtime environment, including Secrets Manager references and the
+  # managed key ARNs.
   honua_server_environment = merge(
     local.secret_reference_environment,
     local.chart_config_env,
+    local.managed_key_custody_environment,
   )
 }

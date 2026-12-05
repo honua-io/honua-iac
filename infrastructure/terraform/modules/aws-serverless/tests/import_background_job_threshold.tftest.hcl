@@ -2,7 +2,7 @@
 #
 # honua-server hands an upload larger than Import:Limits:BackgroundJobThresholdBytes
 # (default 100 MiB) to a background job instead of importing it inline. The
-# release harness lowers it to 64 MiB on the Redis-on cells (honua-release#548,
+# release harness historically used 64 MiB for the large-import test (honua-release#548,
 # S10 large-import). The module renders it, like the database pool caps
 # (local.db_pool_environment), on every server process: the API Lambda, the
 # three control-plane event functions and the GP Batch job definitions. Null
@@ -119,14 +119,6 @@ override_resource {
   values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honuarawsse380460-it/admin-password-Ab12Cd" }
 }
 override_resource {
-  target = aws_secretsmanager_secret.master_key
-  values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honuarawsse380460-it/connection-encryption-master-key-Ab12Cd" }
-}
-override_resource {
-  target = aws_secretsmanager_secret.redis_connection
-  values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honuarawsse380460-it/redis-connection-Ab12Cd" }
-}
-override_resource {
   target = aws_batch_job_queue.gp
   values = { arn = "arn:aws:batch:us-east-1:123456789012:job-queue/honuarawsse380460-it-gp-queue" }
 }
@@ -148,22 +140,23 @@ override_resource {
 }
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   # The release cell's base inputs (run 38046060497), with control-plane events
   # on so all three event functions exist.
-  name_prefix      = "honuarawsse380460"
-  environment      = "it"
-  image            = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:acae8755a327933e11718de3b0317b6a420a2444ec21135debcb6087adf3f12b"
-  gp_batch_image   = "ghcr.io/honua-io/honua-server@sha256:961b983de43ede21d315770dd2e4e1f3bf41dc358ce8ed156ddcb3101a3b6bcc"
-  admin_password   = "Synthetic-Terraform-Test-Admin-4721!aA1"
-  redis_auth_token = "aaaaAAAA1111&&&&aaaaAAAA1111&&&&"
-  redis_enabled    = true
-  enable_gp_batch  = true
-  licensing_mode   = "Disabled"
+  name_prefix     = "honuarawsse380460"
+  environment     = "it"
+  image           = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:acae8755a327933e11718de3b0317b6a420a2444ec21135debcb6087adf3f12b"
+  gp_batch_image  = "ghcr.io/honua-io/honua-server@sha256:961b983de43ede21d315770dd2e4e1f3bf41dc358ce8ed156ddcb3101a3b6bcc"
+  admin_password  = "Synthetic-Terraform-Test-Admin-4721!aA1"
+  enable_gp_batch = true
+  licensing_mode  = "Disabled"
 
   enable_control_plane_events = true
 
-  operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/operation-key-ring-zDn618"
-  audit_chain_key_secret_arn                = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/audit-chain-key-RLtpME"
+  audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/audit-chain-key-RLtpME"
 
   additional_env = {
     HONUA_SERVE_ADMIN_UI = "true"
@@ -247,18 +240,11 @@ run "typed_input_wins_over_additional_env" {
   }
 }
 
-# The release aws-serverless/redis-on cell as honua-release
-# e2e/targets/terraform_target.py (SERVERLESS_SPEC) builds it: GP Batch, RDS
-# Proxy, control-plane events, the cell operations policy rules, Studio
-# end-user authorization, the demo-site CORS origin, the per-run custom domain
-# and the 64 MiB threshold (57 bytes per Lambda). Measured here: API 3855,
-# reconcile 3942, scheduled-tick 3945 bytes (3798 / 3885 / 3888 without the
-# threshold). That cell was already past the 256-byte margin the base release
-# cell keeps (lambda_environment_budget.tftest.hcl) because of control-plane
-# events, the proxy and the domain, so this run holds every Lambda to 128 bytes
-# under Lambda's 4096-byte cap, which also absorbs a longer per-run hostname
-# (ACM allows 64 octets, 3 more than this one, rendered twice).
-run "release_redis_on_cell_with_threshold_fits_under_the_cap" {
+# Exercise GP Batch, RDS Proxy, control-plane events, operations policies,
+# Studio end-user authorization, CORS, a custom domain and the 64 MiB threshold
+# together. Leave at least 128 bytes for deployment-specific differences such
+# as a longer custom hostname.
+run "release_cell_with_threshold_fits_under_the_cap" {
   # enable_rds_proxy changes the settings document (Database:QueryCache); a
   # fresh state keeps this run from planning to destroy the retained default one.
   state_key = "rds_proxy"
@@ -269,8 +255,8 @@ run "release_redis_on_cell_with_threshold_fits_under_the_cap" {
     values = {
       arn = "arn:aws:acm:us-east-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"
       domain_validation_options = [{
-        domain_name           = "honuarawsse380460-aws-serverless-redis-on.cert.demo.honua.io"
-        resource_record_name  = "_abc.honuarawsse380460-aws-serverless-redis-on.cert.demo.honua.io."
+        domain_name           = "honuarawsse380460-aws-serverless-pg-state.cert.demo.honua.io"
+        resource_record_name  = "_abc.honuarawsse380460-aws-serverless-pg-state.cert.demo.honua.io."
         resource_record_type  = "CNAME"
         resource_record_value = "_def.acm-validations.aws."
       }]
@@ -286,7 +272,7 @@ run "release_redis_on_cell_with_threshold_fits_under_the_cap" {
       { operation_id = "*", role = "scoped-admin-key", decision = "Allow", reason = "Release cell: scoped admin keys run typed operations" },
       { operation_id = "*", role = "admin", decision = "Allow", reason = "Release cell: bootstrap and full admins run typed operations" },
     ]
-    domain_name     = "honuarawsse380460-aws-serverless-redis-on.cert.demo.honua.io"
+    domain_name     = "honuarawsse380460-aws-serverless-pg-state.cert.demo.honua.io"
     route53_zone_id = "Z089181827C9GKIKHXUTT"
   }
 
@@ -304,7 +290,7 @@ run "release_redis_on_cell_with_threshold_fits_under_the_cap" {
         aws_lambda_function.control_plane_tick[0].environment[0].variables,
       ] : nonsensitive(sum([for k, v in env : length(k) + length(v) + 6]) + 1) <= 4096 - 128
     ])
-    error_message = "The release aws-serverless/redis-on cell with the threshold must keep every Lambda environment at least 128 bytes under 4096 (API ${nonsensitive(sum([for k, v in aws_lambda_function.this.environment[0].variables : length(k) + length(v) + 6]) + 1)}, scheduled-tick ${nonsensitive(sum([for k, v in aws_lambda_function.control_plane_tick[0].environment[0].variables : length(k) + length(v) + 6]) + 1)} bytes)."
+    error_message = "The release aws-serverless cell with the threshold must keep every Lambda environment at least 128 bytes under 4096 (API ${nonsensitive(sum([for k, v in aws_lambda_function.this.environment[0].variables : length(k) + length(v) + 6]) + 1)}, scheduled-tick ${nonsensitive(sum([for k, v in aws_lambda_function.control_plane_tick[0].environment[0].variables : length(k) + length(v) + 6]) + 1)} bytes)."
   }
 }
 

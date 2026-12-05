@@ -1,10 +1,4 @@
-# Studio end-user authorization (studio_end_user_authorization).
-#
-# honua-server admits admins to the Studio authoring API unconditionally and
-# other authenticated principals only when Studio:EndUserAuthorization:Enabled
-# is true (e2e-cloud-aws run 38091905679: a non-admin got HTTP 403 on
-# GET /api/v1/studio/package-families). The module renders the flag only when
-# the input is true; off keeps the server default (admins only).
+# AWS KMS Studio transcript signing and managed wrapping key contracts.
 
 mock_provider "aws" {
   mock_resource "aws_ecs_cluster" {
@@ -109,17 +103,18 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+  }
   # A reachable cell: without an ingress list or certificate the root's
   # alb_reachable_from_outside_vpc check fails, which terraform test reports
   # as a failed run. 203.0.113.0/24 is TEST-NET-3 (RFC 5737).
   allow_http_ingress_cidrs = ["203.0.113.10/32"]
 
-  operation_key_ring_certificate_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
-  operation_key_ring_certificate_secret_arn         = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-  audit_chain_key_secret_arn                        = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
-  honua_image                                       = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  honua_admin_password                              = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  honua_connection_encryption_master_key            = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
+  honua_image                = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  honua_admin_password       = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
   existing_vpc_id             = "vpc-0123456789abcdef0"
   existing_vpc_cidr           = "10.0.0.0/16"
@@ -149,21 +144,32 @@ variables {
 }
 
 
-run "signer_reaches_runtime_module" {
+run "aws_kms_signer_settings_and_permissions" {
   command = plan
-  variables { transcript_signing = {
-    key_id      = "approved-model-key"
-    secret_arn  = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123"
-    version_id  = "00000000-0000-0000-0000-000000000008"
-    kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007"
-  } }
+  variables {
+    transcript_signing = { key_id = "approved-model-key", key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007" }
+  }
   assert {
-    condition     = module.honua.transcript_signing_environment_rendered == tomap({ StudioAiProxy__TranscriptSigning__KeyId = "approved-model-key", StudioAiProxy__TranscriptSigning__PrivateKeyReference = "env://HONUA_TRANSCRIPT_SIGNING_KEY" })
-    error_message = "The root must pass the exact approved public key ID and runtime reference to the module."
+    condition = module.honua.transcript_signing_environment_rendered == tomap({
+      StudioAiProxy__TranscriptSigning__KeyId  = "approved-model-key"
+      StudioAiProxy__TranscriptSigning__KeyArn = var.transcript_signing.key_arn
+    })
+    error_message = "The Studio server needs the public signer ID and exact key ARN."
   }
 }
-run "root_rejects_partial_signer_pair" {
+
+run "reject_signer_alias" {
   command = plan
-  variables { transcript_signing = { key_id = "", secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123" } }
+  variables {
+    transcript_signing = { key_id = "active", key_arn = "arn:aws:kms:us-east-1:123456789012:alias/signing" }
+  }
+  expect_failures = [var.transcript_signing]
+}
+
+run "reject_empty_signer_identity" {
+  command = plan
+  variables {
+    transcript_signing = { key_id = "", key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007" }
+  }
   expect_failures = [var.transcript_signing]
 }

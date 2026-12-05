@@ -183,7 +183,7 @@ data "aws_iam_policy_document" "terraform" {
     }
   }
 
-  # GA cell data plane: RDS PostgreSQL, ElastiCache Redis, runtime secrets and
+  # GA cell data plane: RDS PostgreSQL, runtime secrets and
   # the custom-domain certificate (modules/aws-eks data-plane.tf / ingress.tf).
   statement {
     sid = "EksCellDataPlane"
@@ -201,16 +201,6 @@ data "aws_iam_policy_document" "terraform" {
       "rds:ModifyDBParameterGroup",
       "rds:ModifyDBSubnetGroup",
       "rds:RemoveTagsFromResource",
-      "elasticache:AddTagsToResource",
-      "elasticache:CreateCacheSubnetGroup",
-      "elasticache:CreateReplicationGroup",
-      "elasticache:DeleteCacheSubnetGroup",
-      "elasticache:DeleteReplicationGroup",
-      "elasticache:Describe*",
-      "elasticache:ListTagsForResource",
-      "elasticache:ModifyCacheSubnetGroup",
-      "elasticache:ModifyReplicationGroup",
-      "elasticache:RemoveTagsFromResource",
       "secretsmanager:CreateSecret",
       "secretsmanager:DeleteSecret",
       "secretsmanager:DescribeSecret",
@@ -331,7 +321,7 @@ data "aws_iam_policy_document" "iam" {
     resources = ["*"]
   }
 
-  # EKS, managed node groups, Auto Scaling, ELB, RDS and ElastiCache create
+  # EKS, managed node groups, Auto Scaling, ELB and RDS create
   # their own service-linked roles on first use in an account.
   statement {
     sid       = "CreateEksServiceLinkedRoles"
@@ -346,7 +336,6 @@ data "aws_iam_policy_document" "iam" {
         "autoscaling.amazonaws.com",
         "eks-nodegroup.amazonaws.com",
         "eks.amazonaws.com",
-        "elasticache.amazonaws.com",
         "elasticloadbalancing.amazonaws.com",
         "rds.amazonaws.com",
       ]

@@ -371,10 +371,6 @@ run_honua_platform_post_apply_validation() {
       export HONUA_SCALE_TEST_SERVICE_ID="$HONUA_PLATFORM_VALIDATION_SCALE_TEST_SERVICE_ID"
     fi
 
-    if [[ -n "${HONUA_PLATFORM_VALIDATION_SCALE_TEST_REDIS:-}" ]]; then
-      export HONUA_SCALE_TEST_REDIS="$HONUA_PLATFORM_VALIDATION_SCALE_TEST_REDIS"
-    fi
-
     export INCLUDE_SCALE_TESTS="$include_scale_tests"
 
     # Use one canonical runner for every topology. It owns unsupported-capability skips,

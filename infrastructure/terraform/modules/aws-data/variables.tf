@@ -148,57 +148,13 @@ variable "postgis_readiness_sleep_seconds" {
 }
 
 variable "redis_enabled" {
-  description = "Provision Redis (ElastiCache)."
+  description = "Honua uses PostgreSQL for shared state. Redis must be disabled."
   type        = bool
-  default     = true
-}
-
-variable "redis_auth_token" {
-  description = "Redis auth token. Leave empty to auto-generate. Must be 16-128 characters using letters, digits, or ElastiCache-supported special characters (!&#$^<>-)."
-  type        = string
-  default     = ""
-  sensitive   = true
+  default     = false
+  nullable    = false
 
   validation {
-    condition = var.redis_auth_token == "" || (
-      length(var.redis_auth_token) >= 16 &&
-      length(var.redis_auth_token) <= 128 &&
-      can(regex("^[A-Za-z0-9!&#$^<>-]+$", var.redis_auth_token)) &&
-      length([
-        for pattern in ["[A-Z]", "[a-z]", "[0-9]", "[!&#$^<>-]"] : pattern
-        if can(regex(pattern, var.redis_auth_token))
-      ]) >= 3
-    )
-    error_message = "redis_auth_token must be 16-128 characters, contain only letters, digits, or !&#$^<>-, and use at least three character classes."
+    condition     = !var.redis_enabled
+    error_message = "Honua data stacks use PostgreSQL. Set redis_enabled to false."
   }
-}
-
-variable "redis_node_type" {
-  description = "ElastiCache node type."
-  type        = string
-  default     = "cache.t3.micro"
-}
-
-variable "redis_engine_version" {
-  description = "Redis engine version."
-  type        = string
-  default     = "7.0"
-}
-
-variable "redis_parameter_group_name" {
-  description = "Redis parameter group name."
-  type        = string
-  default     = "default.redis7"
-}
-
-variable "redis_num_cache_clusters" {
-  description = "Number of cache clusters in the replication group."
-  type        = number
-  default     = 1
-}
-
-variable "redis_port" {
-  description = "Redis port."
-  type        = number
-  default     = 6379
 }

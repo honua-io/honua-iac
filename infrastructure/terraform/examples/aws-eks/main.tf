@@ -29,19 +29,19 @@ module "eks" {
   gp_job_namespace                        = var.gp_job_namespace
   gp_job_service_account_name             = var.gp_job_service_account_name
   gp_job_image                            = var.gp_job_image
+  gp_job_runtime_profile                  = var.gp_job_runtime_profile
+  gp_job_database_secret_ref              = var.gp_job_database_secret_ref
   gp_job_data_bucket_arn                  = var.gp_job_data_bucket_arn
   gp_job_data_bucket_enabled              = var.gp_job_data_bucket_enabled
   gp_job_reads_server_secrets             = var.gp_job_reads_server_secrets
   permissions_boundary_arn                = var.permissions_boundary_arn
   infrastructure_permissions_boundary_arn = var.infrastructure_permissions_boundary_arn
 
-  admin_password                                    = var.honua_admin_password
-  connection_encryption_master_key                  = var.honua_connection_encryption_master_key
-  secrets_kms_key_arn                               = var.secrets_kms_key_arn
-  audit_chain_key_secret_arn                        = var.audit_chain_key_secret_arn
-  audit_chain_key_secret_kms_key_arn                = var.audit_chain_key_secret_kms_key_arn
-  operation_key_ring_certificate_secret_arn         = var.operation_key_ring_certificate_secret_arn
-  operation_key_ring_certificate_secret_kms_key_arn = var.operation_key_ring_certificate_secret_kms_key_arn
+  admin_password                     = var.honua_admin_password
+  managed_key_custody                = var.managed_key_custody
+  secrets_kms_key_arn                = var.secrets_kms_key_arn
+  audit_chain_key_secret_arn         = var.audit_chain_key_secret_arn
+  audit_chain_key_secret_kms_key_arn = var.audit_chain_key_secret_kms_key_arn
 
   db_password                     = var.db_password
   existing_db_endpoint            = var.existing_db_endpoint
@@ -53,9 +53,6 @@ module "eks" {
   enable_postgis                  = var.enable_postgis
   postgis_readiness_max_attempts  = var.postgis_readiness_max_attempts
   postgis_readiness_sleep_seconds = var.postgis_readiness_sleep_seconds
-
-  redis_enabled   = var.enable_redis
-  redis_node_type = var.redis_node_type
 
   operations_policy_rules = var.operations_policy_rules
   cors_allowed_origins    = var.cors_allowed_origins

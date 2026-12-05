@@ -16,7 +16,6 @@
     "infrastructure/terraform/examples/azure-cert": "Azure certification example; Azure state qualification is out of scope (honua-iac#149).",
     "infrastructure/terraform/examples/azure-data": "Azure operator example; Azure state qualification is out of scope (honua-iac#149). The operator supplies an azurerm backend.",
     "infrastructure/terraform/examples/azure-functions": "Azure operator example; Azure state qualification is out of scope (honua-iac#149). The operator supplies an azurerm backend.",
-    "infrastructure/terraform/examples/observability": "Kubernetes add-on example installed into an operator's cluster; the operator supplies the backend.",
-    "infrastructure/terraform/examples/registry-pin": "External-consumer example of the Git-source module pin; validated in CI, never applied by Honua."
+    "infrastructure/terraform/examples/observability": "Kubernetes add-on example installed into an operator's cluster; the operator supplies the backend."
   }
 }

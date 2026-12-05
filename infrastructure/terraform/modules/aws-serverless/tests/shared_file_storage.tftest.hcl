@@ -10,11 +10,8 @@
 #
 # Mocked providers; no credentials, no AWS calls (the two rendering runs use a
 # mocked apply, like lambda_environment_budget.tftest.hcl, so the functions'
-# environments and the job definitions' container_properties are known). The Redis-on
-# release-cell inputs match lambda_environment_budget.tftest.hcl, and the file
-# storage inputs are exactly what the release harness passes on Redis-on cells
-# (REDIS_ON_SCALE_INPUTS: file_storage_provider, file_storage_aws_s3_bucket_name,
-# file_storage_aws_s3_key_prefix = release-cells/<name_prefix>).
+# environments and the job definitions' container_properties are known). The
+# release-shaped cell inputs match lambda_environment_budget.tftest.hcl.
 
 mock_provider "aws" {
   mock_data "aws_availability_zones" {
@@ -115,19 +112,20 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   name_prefix                 = "honuarawsse380460"
   environment                 = "it"
   image                       = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:acae8755a327933e11718de3b0317b6a420a2444ec21135debcb6087adf3f12b"
   gp_batch_image              = "ghcr.io/honua-io/honua-server@sha256:961b983de43ede21d315770dd2e4e1f3bf41dc358ce8ed156ddcb3101a3b6bcc"
   admin_password              = "Synthetic-Terraform-Test-Admin-4721!aA1"
-  redis_auth_token            = "aaaaAAAA1111&&&&aaaaAAAA1111&&&&"
-  redis_enabled               = true
   enable_gp_batch             = true
   enable_control_plane_events = true
   licensing_mode              = "Disabled"
 
-  operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/operation-key-ring-zDn618"
-  audit_chain_key_secret_arn                = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/audit-chain-key-RLtpME"
+  audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/audit-chain-key-RLtpME"
 
   additional_env = {
     HONUA_SERVE_ADMIN_UI = "true"
@@ -245,7 +243,7 @@ run "aws_s3_renders_on_every_server_process_and_grants_each_role" {
     error_message = "Each file-storage grant must attach to its own role."
   }
 
-  # The release Redis-on cell keeps the 256-byte margin with file storage on.
+  # The release-shaped cell keeps the 256-byte margin with file storage on.
   assert {
     condition     = local.lambda_environment_bytes.api <= 4096 - 256 && local.lambda_environment_bytes.control_plane_tick <= 4096 - 256
     error_message = "With shared file storage the release cell's Lambda environment is about ${local.lambda_environment_bytes.api} bytes (API) and ${local.lambda_environment_bytes.control_plane_tick} bytes (scheduled tick); each must stay at least 256 bytes under 4096."

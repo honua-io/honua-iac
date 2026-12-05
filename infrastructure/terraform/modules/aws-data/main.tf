@@ -14,8 +14,6 @@ locals {
   db_ssl               = var.db_require_ssl ? ";SSL Mode=Require;Trust Server Certificate=false" : ""
   db_endpoint          = module.rds.db_instance_address
   db_connection_string = "Host=${local.db_endpoint};Port=5432;Database=${var.db_name};Username=${var.db_username};Password=${local.db_password}${local.db_ssl}"
-  redis_auth_token     = var.redis_auth_token != "" ? var.redis_auth_token : (var.redis_enabled ? random_password.redis_auth[0].result : "")
-  redis_connection     = var.redis_enabled ? "${aws_elasticache_replication_group.redis[0].primary_endpoint_address}:${var.redis_port},password=${local.redis_auth_token},ssl=true" : ""
 }
 
 # "=" is excluded: a password that begins with it renders as "Password==..." in the
@@ -25,15 +23,6 @@ resource "random_password" "db" {
   length           = 32
   special          = true
   override_special = "#%*()-_+[]{}:?."
-}
-
-resource "random_password" "redis_auth" {
-  count       = var.redis_enabled && var.redis_auth_token == "" ? 1 : 0
-  length      = 32
-  special     = false
-  min_upper   = 1
-  min_lower   = 1
-  min_numeric = 1
 }
 
 #checkov:skip=CKV_TF_1: Registry modules are version-pinned.
@@ -100,63 +89,6 @@ resource "aws_security_group" "rds" {
   }
 
   tags = local.tags
-}
-
-#checkov:skip=CKV2_AWS_5: Security group is attached through the replication group below.
-resource "aws_security_group" "redis" {
-  #checkov:skip=CKV2_AWS_5: Security group is attached through the replication group below.
-  count       = var.redis_enabled ? 1 : 0
-  name_prefix = "${local.name}-redis-"
-  description = "Redis security group"
-  vpc_id      = module.vpc.vpc_id
-
-  ingress {
-    description = "Redis from VPC"
-    from_port   = var.redis_port
-    to_port     = var.redis_port
-    protocol    = "tcp"
-    cidr_blocks = [module.vpc.vpc_cidr_block]
-  }
-
-  tags = local.tags
-}
-
-resource "aws_elasticache_subnet_group" "redis" {
-  count       = var.redis_enabled ? 1 : 0
-  name        = "${local.name}-redis"
-  subnet_ids  = module.vpc.private_subnets
-  description = "Redis subnet group"
-  tags        = local.tags
-}
-
-#checkov:skip=CKV2_AWS_50: Single-node Redis is allowed for smaller environments; Multi-AZ activates when cluster count is increased.
-resource "aws_elasticache_replication_group" "redis" {
-  #checkov:skip=CKV2_AWS_50: Single-node Redis is allowed for smaller environments; Multi-AZ activates when cluster count is increased.
-  count                      = var.redis_enabled ? 1 : 0
-  replication_group_id       = "${local.name}-redis"
-  description                = "Honua Redis data stack"
-  node_type                  = var.redis_node_type
-  engine                     = "redis"
-  engine_version             = var.redis_engine_version
-  port                       = var.redis_port
-  parameter_group_name       = var.redis_parameter_group_name
-  automatic_failover_enabled = var.redis_num_cache_clusters > 1
-  multi_az_enabled           = var.redis_num_cache_clusters > 1
-  num_cache_clusters         = var.redis_num_cache_clusters
-  subnet_group_name          = aws_elasticache_subnet_group.redis[0].name
-  security_group_ids         = [aws_security_group.redis[0].id]
-  at_rest_encryption_enabled = true
-  transit_encryption_enabled = true
-  auth_token                 = local.redis_auth_token
-  apply_immediately          = true
-  tags                       = local.tags
-
-  lifecycle {
-    precondition {
-      condition     = var.redis_num_cache_clusters >= 1
-      error_message = "redis_num_cache_clusters must be >= 1."
-    }
-  }
 }
 
 #checkov:skip=CKV_TF_1: Registry modules are version-pinned.

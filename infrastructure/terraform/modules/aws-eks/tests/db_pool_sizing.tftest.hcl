@@ -1,6 +1,5 @@
 # Database pool sizing (db-pool-sizing.tf; README: Database connection sizing).
 
-
 mock_provider "aws" {
   mock_data "aws_availability_zones" {
     defaults = {
@@ -65,30 +64,17 @@ override_resource {
   }
 }
 
-override_resource {
-  target          = aws_secretsmanager_secret.master_key
-  override_during = plan
-  values = {
-    arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-connection-encryption-CCCCCC"
-  }
-}
-
-override_resource {
-  target          = aws_secretsmanager_secret.redis_connection
-  override_during = plan
-  values = {
-    arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-redis-DDDDDD"
-  }
-}
-
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   name_prefix = "honua"
   environment = "test"
 
   cluster_secret_encryption_enabled = false
   audit_chain_key_secret_arn        = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
 }
-
 
 run "unset_replica_ceiling_renders_no_pool_keys" {
   command = plan

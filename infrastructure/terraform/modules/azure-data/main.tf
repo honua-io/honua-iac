@@ -9,7 +9,6 @@ locals {
   }, var.tags)
   db_password            = var.db_admin_password != null ? var.db_admin_password : random_password.db[0].result
   db_connection_string   = "Host=${azurerm_postgresql_flexible_server.this.fqdn};Port=5432;Database=${var.db_name};Username=${var.db_admin_username};Password=${local.db_password};SSL Mode=Require;Trust Server Certificate=false"
-  redis_connection       = var.redis_enabled ? azurerm_redis_cache.this[0].primary_connection_string : ""
   secret_expiration_date = timeadd(time_static.secret_baseline.rfc3339, format("%dh", var.secret_expiration_days * 24))
 }
 
@@ -74,16 +73,6 @@ resource "azurerm_key_vault_secret" "admin_password" {
   name            = "honua-admin-password"
   value           = var.admin_password
   content_type    = "password"
-  expiration_date = local.secret_expiration_date
-  key_vault_id    = azurerm_key_vault.this.id
-  depends_on      = [azurerm_key_vault_access_policy.current]
-}
-
-resource "azurerm_key_vault_secret" "redis_connection" {
-  count           = var.redis_enabled ? 1 : 0
-  name            = "honua-redis-connection"
-  value           = local.redis_connection
-  content_type    = "connection-string"
   expiration_date = local.secret_expiration_date
   key_vault_id    = azurerm_key_vault.this.id
   depends_on      = [azurerm_key_vault_access_policy.current]
@@ -213,23 +202,4 @@ resource "null_resource" "enable_postgis" {
     azurerm_postgresql_flexible_server_configuration.postgis,
     azurerm_postgresql_flexible_server_firewall_rule.validation
   ]
-}
-
-# --- Redis ---
-
-#checkov:skip=CKV_AZURE_89: Public access can be enabled for MVP deployments; private endpoints configured externally.
-resource "azurerm_redis_cache" "this" {
-  #checkov:skip=CKV_AZURE_89: Public access can be enabled for MVP deployments; private endpoints configured externally.
-  count                         = var.redis_enabled ? 1 : 0
-  name                          = "${local.name}-redis"
-  location                      = azurerm_resource_group.this.location
-  resource_group_name           = azurerm_resource_group.this.name
-  capacity                      = var.redis_capacity
-  family                        = var.redis_family
-  sku_name                      = var.redis_sku_name
-  non_ssl_port_enabled          = var.redis_enable_non_ssl_port
-  public_network_access_enabled = var.redis_public_network_access_enabled
-  subnet_id                     = var.redis_subnet_id != "" ? var.redis_subnet_id : null
-  minimum_tls_version           = "1.2"
-  tags                          = local.tags
 }

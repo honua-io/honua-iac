@@ -1,10 +1,6 @@
 # Shared S3 file storage pass-through (file_storage_* inputs).
 #
-# The release harness passes file_storage_provider=AwsS3,
-# file_storage_aws_s3_bucket_name=<bucket> and
-# file_storage_aws_s3_key_prefix=release-cells/<cell> on Redis-on cells when the
-# root declares them (REDIS_ON_SCALE_INPUTS in honua-release
-# e2e/targets/terraform_target.py). The root passes them to the module, which
+# The root passes the selected S3 bucket and key prefix to the module, which
 # renders FileStorage__* on the API Lambda, the control-plane event functions and
 # the GP Batch job definitions, so a background import accepted by the Lambda can
 # run on Batch (honua-server#5916). Local (default) renders nothing.
@@ -111,6 +107,10 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+  }
   # Recommended in Production; unset only plans with a check warning.
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
 

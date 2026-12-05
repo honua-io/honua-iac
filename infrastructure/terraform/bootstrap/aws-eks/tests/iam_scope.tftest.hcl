@@ -56,6 +56,17 @@ run "iam_is_prefix_scoped_and_bounded" {
 
   assert {
     condition = alltrue([
+      for policy in [
+        data.aws_iam_policy_document.terraform.json,
+        data.aws_iam_policy_document.iam.json,
+        data.aws_iam_policy_document.workload_boundary.json,
+      ] : !strcontains(lower(policy), "elasticache")
+    ])
+    error_message = "Fresh EKS deployment policies must exclude ElastiCache and its service-linked role."
+  }
+
+  assert {
+    condition = alltrue([
       for statement in jsondecode(data.aws_iam_policy_document.iam.json).Statement :
       statement.Effect == "Deny" || length(setintersection(toset(flatten([statement.Action])), toset([
         "iam:AttachRolePolicy", "iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:CreateRole",

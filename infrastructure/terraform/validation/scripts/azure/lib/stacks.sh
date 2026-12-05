@@ -3,7 +3,6 @@
 
 set_common_tf_vars() {
   ensure_existing_db_connection_string_shape
-  ensure_existing_redis_connection_string_shape
 
   # Azure Managed Identity tag reads normalize this value to MM/DD/YYYY HH:MM:SS.
   # Use that format up-front to keep idempotency checks stable across services.
@@ -15,8 +14,7 @@ set_common_tf_vars() {
   export TF_VAR_honua_connection_encryption_master_key="$HONUA_ADMIN_PASSWORD"
   export TF_VAR_db_admin_password="$HONUA_DB_PASSWORD"
   export TF_VAR_enable_postgis="true"
-  export TF_VAR_redis_enabled="true"
-  export TF_VAR_redis_connection_string="$EXISTING_REDIS_CONNECTION_STRING"
+  export TF_VAR_redis_enabled=false
   export TF_VAR_existing_db_fqdn="$EXISTING_DB_FQDN"
   export TF_VAR_existing_db_connection_string="$EXISTING_DB_CONNECTION_STRING"
   export TF_VAR_db_firewall_start_ip="$DB_FIREWALL_START_IP"
@@ -43,10 +41,6 @@ set_aca_tf_vars() {
   unset TF_VAR_db_geo_redundant_backup_enabled
   unset TF_VAR_db_backup_retention_days
   unset TF_VAR_db_public_network_access
-  unset TF_VAR_redis_sku_name
-  unset TF_VAR_redis_family
-  unset TF_VAR_redis_capacity
-  unset TF_VAR_redis_public_network_access_enabled
 }
 
 set_functions_tf_vars() {
@@ -73,10 +67,6 @@ set_functions_tf_vars() {
   unset TF_VAR_db_geo_redundant_backup_enabled
   unset TF_VAR_db_backup_retention_days
   unset TF_VAR_db_public_network_access
-  unset TF_VAR_redis_sku_name
-  unset TF_VAR_redis_family
-  unset TF_VAR_redis_capacity
-  unset TF_VAR_redis_public_network_access_enabled
 }
 
 set_data_tf_vars() {
@@ -88,10 +78,6 @@ set_data_tf_vars() {
   export TF_VAR_db_geo_redundant_backup_enabled="$DATA_DB_GEO_REDUNDANT_BACKUP_ENABLED"
   export TF_VAR_db_backup_retention_days="$DATA_DB_BACKUP_RETENTION_DAYS"
   export TF_VAR_db_public_network_access="$DATA_DB_PUBLIC_NETWORK_ACCESS"
-  export TF_VAR_redis_sku_name="$DATA_REDIS_SKU_NAME"
-  export TF_VAR_redis_family="$DATA_REDIS_FAMILY"
-  export TF_VAR_redis_capacity="$DATA_REDIS_CAPACITY"
-  export TF_VAR_redis_public_network_access_enabled="$DATA_REDIS_PUBLIC_NETWORK_ACCESS_ENABLED"
 
   unset TF_VAR_honua_image
   unset TF_VAR_plan_sku_name
@@ -116,17 +102,11 @@ apply_data_stack() {
 
   EXISTING_DB_FQDN="$(run_tf -chdir=examples/azure-data output -raw db_fqdn)"
   EXISTING_DB_CONNECTION_STRING="$(run_tf -chdir=examples/azure-data output -raw db_connection_string)"
-  EXISTING_REDIS_CONNECTION_STRING="$(run_tf -chdir=examples/azure-data output -raw redis_connection_string)"
   DATA_RESOURCE_GROUP="$(run_tf -chdir=examples/azure-data output -raw resource_group_name)"
   EXISTING_DB_RESOURCE_GROUP="$DATA_RESOURCE_GROUP"
 
   if [[ -z "$EXISTING_DB_FQDN" || -z "$EXISTING_DB_CONNECTION_STRING" ]]; then
     log_error "Azure data stack output validation failed: db_fqdn/db_connection_string must be non-empty"
-    return 1
-  fi
-
-  if [[ -z "$EXISTING_REDIS_CONNECTION_STRING" ]]; then
-    log_error "Azure data stack output validation failed: redis_connection_string must be non-empty"
     return 1
   fi
 
@@ -144,11 +124,6 @@ run_aca_checks() {
   local db_fqdn="$2"
   local resource_group="$3"
   local app_name="$4"
-  local redis_resource_group="$resource_group"
-
-  if [[ "$DATA_APPLIED" == "true" && -n "$DATA_RESOURCE_GROUP" ]]; then
-    redis_resource_group="$DATA_RESOURCE_GROUP"
-  fi
 
   ensure_aca_db_firewall_access "$resource_group" "$app_name" "$db_fqdn"
   if ! wait_for_ready "$url" "$TIMEOUT_SECONDS"; then
@@ -159,7 +134,6 @@ run_aca_checks() {
     run_admin_api_crud_smoke "$url" "$db_fqdn"
     verify_protocol_endpoints "$url"
   fi
-  verify_redis_exists "$redis_resource_group"
   verify_postgis_extensions "$db_fqdn"
   if [[ "$RUN_DB_RESILIENCE" == "true" ]]; then
     verify_db_backup_restore "$db_fqdn"
@@ -172,11 +146,6 @@ run_functions_checks() {
   local db_fqdn="$2"
   local resource_group="$3"
   local app_name="$4"
-  local redis_resource_group="$resource_group"
-
-  if [[ "$DATA_APPLIED" == "true" && -n "$DATA_RESOURCE_GROUP" ]]; then
-    redis_resource_group="$DATA_RESOURCE_GROUP"
-  fi
 
   ensure_functions_db_firewall_access "$resource_group" "$app_name" "$db_fqdn"
   if ! wait_for_ready "$url" "$TIMEOUT_SECONDS"; then
@@ -187,7 +156,6 @@ run_functions_checks() {
     run_admin_api_crud_smoke "$url" "$db_fqdn"
     verify_protocol_endpoints "$url"
   fi
-  verify_redis_exists "$redis_resource_group"
   verify_postgis_extensions "$db_fqdn"
   if [[ "$RUN_DB_RESILIENCE" == "true" ]]; then
     verify_db_backup_restore "$db_fqdn"

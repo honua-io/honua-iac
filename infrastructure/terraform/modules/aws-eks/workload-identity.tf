@@ -6,11 +6,12 @@
 #     aws:secretsmanager: references in honua_server_environment.
 #   * gp-job — the service account GP Jobs run as
 #     (ControlPlane:Kubernetes:DefaultServiceAccount). The worker resolves only
-#     the database, master key, Redis and key-ring references: the chart scopes
-#     the worker environment to them (honua-helm#110,
+#     the database reference: the chart scopes
+#     the worker environment to it (honua-helm#110,
 #     geoprocessing.kubernetesJobs.environmentScope=worker). The admin password
 #     and audit-chain key stay with the server unless
-#     gp_job_reads_server_secrets is true.
+#     gp_job_reads_server_secrets is true. Standalone GDAL instead receives
+#     its connection string from a Kubernetes Secret.
 #
 # pod_identity (default): EKS Pod Identity associations, made through the EKS
 # API — no IAM OIDC provider, no service-account annotation. irsa: the cluster's
@@ -41,32 +42,19 @@ locals {
   # worker role cannot read fails the pod (honua-release#1059: S10 workers exited
   # 139 on AuditLog:ChainVerification:Key when a chart before honua-helm#110
   # imported the server's whole environment). A chart with honua-helm#110 gives
-  # the worker only the database, master key, Redis and key-ring references, so
-  # the GP job role reads only those. gp_job_reads_server_secrets restores the
-  # server's set for an older chart, or for environmentScope=server.
-  # The key-ring reference is present only when configured.
-  operation_key_ring_secret_arns = var.redis_enabled && var.operation_key_ring_certificate_secret_arn != "" ? [var.operation_key_ring_certificate_secret_arn] : []
-  audit_chain_key_secret_arns    = var.audit_chain_key_secret_arn != "" ? [var.audit_chain_key_secret_arn] : []
+  # the worker the database reference. Set
+  # gp_job_reads_server_secrets for environmentScope=server.
+  audit_chain_key_secret_arns = var.audit_chain_key_secret_arn != "" ? [var.audit_chain_key_secret_arn] : []
 
   server_secret_arns = concat(
     [
       aws_secretsmanager_secret.db_connection.arn,
       aws_secretsmanager_secret.admin_password.arn,
-      aws_secretsmanager_secret.master_key.arn,
     ],
-    aws_secretsmanager_secret.redis_connection[*].arn,
-    local.operation_key_ring_secret_arns,
     local.audit_chain_key_secret_arns,
   )
 
-  gp_job_secret_arns = var.gp_job_reads_server_secrets ? local.server_secret_arns : concat(
-    [
-      aws_secretsmanager_secret.db_connection.arn,
-      aws_secretsmanager_secret.master_key.arn,
-    ],
-    aws_secretsmanager_secret.redis_connection[*].arn,
-    local.operation_key_ring_secret_arns,
-  )
+  gp_job_secret_arns = var.gp_job_reads_server_secrets ? local.server_secret_arns : [aws_secretsmanager_secret.db_connection.arn]
 
   workload_secret_arns = {
     server = local.server_secret_arns
@@ -75,14 +63,10 @@ locals {
 
   server_kms_key_arns = distinct(concat(
     var.secrets_kms_key_arn != "" ? [var.secrets_kms_key_arn] : [],
-    var.redis_enabled && var.operation_key_ring_certificate_secret_kms_key_arn != "" ? [var.operation_key_ring_certificate_secret_kms_key_arn] : [],
     var.audit_chain_key_secret_arn != "" && var.audit_chain_key_secret_kms_key_arn != "" ? [var.audit_chain_key_secret_kms_key_arn] : [],
   ))
 
-  gp_job_kms_key_arns = var.gp_job_reads_server_secrets ? local.server_kms_key_arns : distinct(concat(
-    var.secrets_kms_key_arn != "" ? [var.secrets_kms_key_arn] : [],
-    var.redis_enabled && var.operation_key_ring_certificate_secret_kms_key_arn != "" ? [var.operation_key_ring_certificate_secret_kms_key_arn] : [],
-  ))
+  gp_job_kms_key_arns = var.gp_job_reads_server_secrets ? local.server_kms_key_arns : (var.secrets_kms_key_arn != "" ? [var.secrets_kms_key_arn] : [])
 
   workload_kms_key_arns = {
     server = local.server_kms_key_arns
@@ -139,10 +123,30 @@ resource "aws_iam_role" "workload" {
   assume_role_policy   = local.irsa_enabled ? local.irsa_trust_policies[each.key] : local.pod_identity_trust_policy
   permissions_boundary = var.permissions_boundary_arn != "" ? var.permissions_boundary_arn : null
   tags                 = local.tags
+
+  lifecycle {
+    precondition {
+      condition     = each.key != "gp-job" || each.value.service_account != var.server_service_account_name || each.value.namespace != var.kubernetes_namespace
+      error_message = "GP jobs must use a different namespace or service account name from the Honua Server."
+    }
+
+    precondition {
+      condition     = each.key != "gp-job" || var.gp_job_runtime_profile != "gdal" || can(regex("^[A-Za-z0-9][A-Za-z0-9._-]*(:[0-9]+)?(/[A-Za-z0-9._-]+)+@sha256:[0-9a-f]{64}$", var.gp_job_image))
+      error_message = "gp_job_runtime_profile=gdal requires an explicit digest-pinned Honua.Worker.Gdal image as gp_job_image."
+    }
+
+    precondition {
+      condition     = each.key != "gp-job" || var.gp_job_runtime_profile != "gdal" || var.gp_job_database_secret_ref != null
+      error_message = "Standalone GDAL requires gp_job_database_secret_ref to provide the Kubernetes Secret name and data key."
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "workload_secrets" {
-  for_each = local.workload_service_accounts
+  for_each = {
+    for key, workload in local.workload_service_accounts : key => workload
+    if key == "server" || var.gp_job_runtime_profile == "server"
+  }
 
   name = "${each.value.role_name}-secrets"
   role = aws_iam_role.workload[each.key].id

@@ -14,8 +14,6 @@ module "data" {
   postgis_readiness_max_attempts  = var.postgis_readiness_max_attempts
   postgis_readiness_sleep_seconds = var.postgis_readiness_sleep_seconds
   redis_enabled                   = var.redis_enabled
-  redis_node_type                 = var.redis_node_type
-  redis_num_cache_clusters        = var.redis_num_cache_clusters
   tags                            = var.tags
 }
 
@@ -42,10 +40,5 @@ output "db_endpoint" {
 
 output "db_connection_string" {
   value     = module.data.db_connection_string
-  sensitive = true
-}
-
-output "redis_connection_string" {
-  value     = module.data.redis_connection_string
   sensitive = true
 }

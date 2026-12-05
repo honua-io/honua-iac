@@ -1,6 +1,6 @@
 # AWS Lambda (Serverless) Module
 
-Deploys Honua Server to AWS Lambda (container image) behind an API Gateway HTTP API, with RDS PostgreSQL and optional ElastiCache Redis.
+Deploys Honua Server to AWS Lambda (container image) behind an API Gateway HTTP API, with RDS PostgreSQL. PostgreSQL stores durable Honua state and AWS KMS protects the key ring and saved connections.
 
 The opt-in migration function has its own role. Its database read is pinned to
 one secret version; ENI creation is limited to this deployment's subnets and
@@ -38,6 +38,16 @@ code signing does not support container images; deployment requires an immutable
 image digest and the matching packaged migration manifest. See AWS's
 [VPC execution-role guidance](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html)
 and [container-image signing limitation](https://docs.aws.amazon.com/lambda/latest/dg/configuration-codesigning-create.html).
+
+## Deploy a current Honua image
+
+Set `managed_key_custody` to the two immutable KMS key ARNs from the
+[retained key custody root](../../bootstrap/aws-honua-key-custody/README.md).
+Use this pair across the API, its trusted workers, and isolated restores of
+the database. The module grants each participating workload only
+`kms:Encrypt` and `kms:Decrypt` on each key with its own encryption context.
+Retain both keys and their grants for every database backup that depends on
+them.
 
 ## Pin to a release
 
@@ -104,12 +114,8 @@ module "honua" {
   enable_postgis       = true
   skip_migrations      = true   # Run migrations out-of-band
 
-  # Redis
-  redis_enabled            = true
-  redis_node_type          = "cache.r6g.large"
-  redis_num_cache_clusters = 2
-  # Required with Redis; see "Redis operation key-ring certificate".
-  operation_key_ring_certificate_secret_arn = var.operation_key_ring_certificate_secret_arn
+  # Managed key custody
+  managed_key_custody = var.managed_key_custody
 
   # Networking
   enable_nat_gateway = true  # Required for outbound access (OIDC, external APIs)
@@ -158,18 +164,13 @@ module "honua" {
 | `db_instance_class` | `db.t3.micro` | RDS instance class. |
 | `lambda_db_max_pool_size` / `control_plane_db_max_pool_size` / `gp_batch_db_max_pool_size` | derived (else `8`) / `2` / `4` | PostgreSQL pool cap per warm API Lambda instance, per warm control-plane Lambda instance and per running GP Batch job. The API cap is derived from `db_instance_class` and `lambda_reserved_concurrent_executions`; see [Database connection sizing](#database-connection-sizing). |
 | `db_max_connections_override` / `db_pools_per_process` / `db_connection_safety_fraction` | `null` / `2` / `0.85` | Inputs to the derived API pool; see [Database connection sizing](#database-connection-sizing). |
-| `redis_connect_timeout_ms` / `redis_sync_timeout_ms` / `redis_keep_alive_seconds` | `10000` / `10000` / `60` | Client timeouts appended to the module-built Redis string; see [Redis connections](#redis-connections). |
 | `db_connection_idle_lifetime_seconds` | `60` | Idle pooled connection lifetime (10-3600). |
 | `enable_rds_proxy` | `false` | Put RDS Proxy in front of the module-managed PostgreSQL and route the Lambda functions and GP Batch jobs through it; migrations keep the direct endpoint. See [Database connection budget](#database-connection-budget). |
 | `rds_proxy_max_connections_percent` / `rds_proxy_max_idle_connections_percent` | `90` / `50` | Proxy ceiling and idle connections, as a percentage of the instance's `max_connections`. |
 | `rds_proxy_connection_borrow_timeout_seconds` / `rds_proxy_idle_client_timeout_seconds` | `120` / `600` | How long a client waits for a connection at the ceiling, and how long an idle client connection (a frozen Lambda environment's) is kept. |
 | `rds_proxy_set_role_session_defaults` | `null` | With the proxy: run `ALTER ROLE <db_username> SET` for the server's session timeouts during apply (psql, like `enable_postgis`). Null follows `enable_postgis`. See [Database connection budget](#database-connection-budget), Pinning. |
 | `db_multi_az` | false | Enable Multi-AZ failover. |
-| `redis_enabled` | true | Provision ElastiCache Redis. |
-| `redis_connection_string` | `""` | Reuse an existing Redis connection string instead of provisioning ElastiCache. |
-| `redis_connection_cidrs` | `[]` | Trusted CIDRs for Redis egress when `redis_connection_string` points to an existing endpoint. |
-| `operation_key_ring_certificate_secret_arn` | `""` | **Required whenever Redis is configured.** ARN of an operator-owned Secrets Manager PKCS#12 bundle; see [Redis operation key-ring certificate](#redis-operation-key-ring-certificate). |
-| `operation_key_ring_certificate_secret_kms_key_arn` | `""` | Customer-managed KMS key encrypting that secret; empty for the AWS-managed key. |
+| `managed_key_custody` | Required | Two immutable AWS KMS key ARNs for the PostgreSQL operation key ring and saved connections. |
 | `audit_chain_key_secret_arn` | `""` | **Recommended.** ARN of an operator-owned Secrets Manager secret holding the base64 audit hash-chain key; see [Audit hash-chain key](#audit-hash-chain-key). |
 | `audit_chain_key_secret_kms_key_arn` | `""` | Customer-managed KMS key encrypting that secret; empty for the AWS-managed key. |
 | `enable_nat_gateway` | true | NAT gateways for outbound access. Required for OIDC. |
@@ -181,7 +182,8 @@ module "honua" {
 | `enable_pro_license` | false | Deliver a signed Pro license to the Lambda via Secrets Manager and set `Licensing__Mode=Enabled`. When off the deployment runs with licensing **disabled** (all entitlements active), not Community. |
 | `pro_license_content` | `""` | Signed Pro license envelope JSON (relabeled hyphen-free keyId). Stored in `<name>/license-pro` and referenced by `Licensing__LicenseContentSecretRef`. Required when `enable_pro_license`. |
 | `pro_license_key_id` | `honuademo2026q2` | Hyphen-free license keyId as relabeled in the envelope; used to build the legal env var name `Licensing__TrustedKeys__<keyId>`. |
-| `pro_license_trusted_public_key` | `""` | Ed25519 public key (`base64url:` prefixed) that verifies the license signature. Required when `enable_pro_license`. |
+| `pro_license_trusted_keys_secret_arn` | `""` | Operator-managed Secrets Manager ARN for the JSON map of trusted ML-DSA-65 keys. Set when providing a paid license. |
+| `pro_license_trusted_public_key` | `""` | Inline ML-DSA-65 public key (`base64url:` prefixed) for `pro_license_key_id`. An alternative to the secret ARN when all Lambda environments fit within their 4 KB limit. |
 | `enable_bedrock_ai` | false | Grant the Lambda role `bedrock:InvokeModel`/`InvokeModelWithResponseStream` for the configured Claude model and route the AI studio (WorkflowGeneration) flows to Amazon Bedrock. |
 | `bedrock_ai_model` | `us.anthropic.claude-sonnet-4-6` | Bedrock model id for the AI studio flows. Default is the shipped Claude Sonnet 4.6 profile. Opus 5.5, Sonnet 5.5, GPT-6.1 Sol and GPT-6.1 Terra use the same `us.` profile shape. |
 | `bedrock_ai_region` | `us-west-2` | Region the server invokes Bedrock in. |
@@ -198,71 +200,32 @@ module "honua" {
 
 See `variables.tf` for the complete list.
 
-## Redis operation key-ring certificate
-
-Whenever Redis is configured (`redis_enabled = true`, the default, or a
-caller-owned `redis_connection_string`), the server composes the durable
-operation secret channel and refuses to start without its key-ring certificate.
-Every Redis-backed deployment therefore requires
-`operation_key_ring_certificate_secret_arn`. Omission fails planning with an
-actionable error; Redis-off neither requires nor injects a certificate. The
-example stack forwards the same input and defaults to an empty ARN, so a new
-Redis-on cell fails closed until protected material is supplied. The module does
-not generate a private key in Terraform state or use a shared test key.
-
-The ARN must identify an existing operator-owned Secrets Manager secret. Its
-value must be standard base64 PKCS#12 with a private key, or a JSON bundle
-`{"pkcs12":"<base64>","password":"<PKCS#12 password>"}`. Retain the same
-certificate for the lifetime of the Redis key ring and across function versions
-and alias rollbacks; a new certificate cannot decrypt the old ring. Store and
-rotate it separately from Redis. Never put the bundle, its password, or a
-private key into tfvars or `additional_env` (the module rejects the
-`Operations__SecretChannel__KeyRingCertificate*` keys there).
+## Managed key custody
 
 ```hcl
-redis_enabled                             = true
-operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
+managed_key_custody = {
+  key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+  connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+}
 ```
 
-Lambda cannot resolve Secrets Manager into environment variables the way ECS
-task `secrets` do, so the function (and the control-plane event functions that
-share its environment) receives only a reference:
-`Operations__SecretChannel__KeyRingCertificatePkcs12 = "aws:secretsmanager:<name-or-arn>"`
-(the secret's name when it is in the function's account and region; see
-[Lambda environment budget](#lambda-environment-budget)).
-At startup the server resolves that reference with the function role, writes
-the bundle to a unique private temporary file (Unix mode 0600) and loads its
-certificate; the Redis data-protection ring still requires certificate
-encryption. Use a server image containing that resolution boundary (honua-server
-`StartupConfigurationHelpers.EnsureKeyRingCertificateMaterializedAsync`). No
-secret value is read or written by this module, and the value never appears in
-the Lambda configuration.
+Both ARNs must identify distinct symmetric customer-managed keys in the
+deployment account and Region. A KMS administrator authorizes the workload
+roles on the key policies. Keep the keys outside the workload stack. Use the
+same key ARNs for replacement workloads and isolated restores, and keep
+historical keys usable for the full lifetime of the backups they protect.
+The runtime verifies key access when starting.
 
-The module grants `secretsmanager:GetSecretValue` on exactly this secret to the
-API function role and, when `enable_control_plane_events = true`, to the event
-function role, only while Redis is configured. For a customer-managed
-encryption key, supply `operation_key_ring_certificate_secret_kms_key_arn`; the
-module grants `kms:Decrypt` and `kms:DescribeKey` on that exact key to the API
-function role and, when `enable_gp_batch` is on, the GP Batch job role (the
-event role already holds `kms:Decrypt`). The operator must
-also ensure the secret resource policy and KMS key policy permit these roles,
-and that any `permissions_boundary_arn` admits the secret: the release-cell
-boundary from `bootstrap/aws-release-cells` admits only cell-namespaced secrets
-unless its `runtime_operation_key_ring_certificate_secret_arns` (and
-`..._kms_key_arns`) name this one. A
-valid ARN alone does not prove the secret exists, is accessible, or contains
-valid PKCS#12: Terraform checks the input contract without reading the private
-key, and the server rejects missing, inaccessible or invalid content at startup
-(the function never reports ready). When `enable_gp_batch` is on, the GP Batch
-job definitions carry the same `ConnectionStrings__redis` and
-`Operations__SecretChannel__KeyRingCertificatePkcs12` references as the Lambda:
-the worker runs the same server image and reports job state through the same
-durable Redis job store, so without them a submitted job never leaves
-`running`. The job role is granted read on both secrets, the Batch security
-group gets Redis egress, and a module-managed Redis admits the Batch security
-group. The serverless root's deploy contract
-lists the ARN as `secret_refs.operation_key_ring_certificate` while Redis is
-configured (module output `operation_key_ring_certificate_secret_arn`).
+The API, enabled event functions and trusted GP Batch workers each receive the
+same key ARNs and a context-scoped KMS grant on their workload role. If you use
+the release-cell permissions boundary, set the same pair in
+`runtime_managed_key_custody` in
+[aws-release-cells](../../bootstrap/aws-release-cells/README.md). Custom-code
+workers and database migration functions receive no custody grants.
+
+A no-NAT deployment uses the KMS interface endpoint created by
+`enable_deploy_control_vpc_endpoints`. If you disable it, supply private
+connectivity to the regional KMS API for the participating workloads.
 
 ## Audit hash-chain key
 
@@ -435,33 +398,29 @@ deployment into licensing. Licensing hardening and metering return in 2026.2.
 
 ## Pro license (Secrets Manager delivery)
 
-Optional, **off by default**; this is the 2026.2 path. The signed Pro license envelope (~2KB) does not fit
-Lambda's 4KB total environment-variable budget, so when `enable_pro_license = true`
-the module stores the envelope in a dedicated Secrets Manager secret
-(`<name_prefix>-<environment>/license-pro`), grants the Lambda role
-`secretsmanager:GetSecretValue` on it, and injects:
+Optional and off by default. Paid licensing reads a signed version 2 Pro license
+and its trusted ML-DSA-65 keys from Secrets Manager. Stage the two values in
+separate secrets in the deployment account and Region with the default
+`aws/secretsmanager` KMS key. Configure their full secret ARNs so the Lambda
+execution role and, when enabled, the Batch job role can read exactly those
+resources. Lambda receives compact secret references to stay within its 4 KB
+environment limit. Batch receives the same license and trust references.
 
-- `Licensing__LicenseContentSecretRef = aws:secretsmanager:<secret-name-or-arn>` — the server
-  resolves and validates the envelope at startup (`Honua.Aws` Secrets Manager resolver).
-- `Licensing__TrustedKeys__<pro_license_key_id> = <pro_license_trusted_public_key>` — the
-  Ed25519 public key that verifies the signature.
-
-The envelope's `keyId` must be **hyphen-free** (e.g. `honuademo2026q2`) because it
-becomes part of the `Licensing__TrustedKeys__<keyId>` env var name; the license
-signature is over the payload only, so relabeling the envelope keyId is safe as long as
-the trusted key still matches. Supplying an envelope forces `Licensing__Mode=Enabled`,
-and a paid deployment that cannot resolve a valid license refuses to start — so
-leave the envelope off rather than relying on a fallback. Cost is effectively
-`$0` (one small secret; negligible reads at cold start).
+The envelope secret holds the signed license JSON. The trust-map secret holds
+a JSON object such as `{ "issuer-2026": "base64url:<encoded public key>" }`. Use the
+envelope's `keyId` as the property name and the base64url encoding of the raw,
+1,952-byte ML-DSA-65 public key as the value, with the `base64url:` prefix. Add a
+new property with a distinct key ID before issuing licenses with a new signer.
+The runtime receives `Licensing__LicenseContentSecretRef` and
+`Licensing__TrustedKeysSecretRef`. Paid startup requires a valid license.
 
 ```hcl
 module "honua" {
   source = "../../modules/aws-serverless"
   # ...
-  enable_pro_license             = true
-  pro_license_content            = file("license-pro.json") # relabeled hyphen-free keyId
-  pro_license_key_id             = "honuademo2026q2"
-  pro_license_trusted_public_key = "base64url:Y2XgDBncW5w6n7L3YG-T6HxX51DGybWazt0_gubk30k"
+  enable_pro_license                  = true
+  pro_license_secret_arn              = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua/license-pro-AbCdEf"
+  pro_license_trusted_keys_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua/license-trust-GhIjKl"
 }
 ```
 
@@ -478,7 +437,7 @@ defaults of us-west-2/4096/120) so the AI console routes to Bedrock. Optional
 `MaxRequestBytes`, `MaxEventBytes` and `MaxResponseBytes` in the runtime
 settings document for the fields that are set. A genuine-model turn exceeds
 the server's 128,000-character default, and the four values as Lambda
-environment variables push the Redis-on cell past 4096 bytes. The server
+environment variables exceeded the 4096-byte budget on an earlier release cell. The server
 loads that document as configuration underneath environment variables.
 Control-plane event functions still drop `StudioAiProxy__Max*` environment
 keys. The `WorkflowGeneration__*` settings are no longer emitted: honua-server removed the
@@ -627,8 +586,9 @@ module "honua" {
 
   # ... existing serverless inputs ...
 
-  enable_gp_batch = true
-  gp_batch_image  = var.gp_image_uri   # digest-pinned GENERIC (ECS) server image; see note below
+  enable_gp_batch          = true
+  gp_batch_runtime_profile = "server"
+  gp_batch_image           = var.gp_image_uri   # digest-pinned generic (ECS) server image
 
   # Substrate-level inputs only (defaults shown).
   gp_batch_cpu_architecture = "X86_64"  # or ARM64 (Graviton Spot is cheaper)
@@ -644,13 +604,22 @@ module "honua" {
 }
 ```
 
-> **Which image for `gp_batch_image`:** the job definitions set no `command` or
-> `entryPoint`, so the Batch container runs the image's own entrypoint. Pass the
-> digest-pinned generic server image (the ECS image, `dotnet Honua.Server.dll`,
-> x86_64 per the 2026.1 manifest), not the Lambda AOT image: the Lambda image's
-> entrypoint is built for the Lambda runtime. Leaving `gp_batch_image` empty
-> falls back to `image` (the Lambda image) and is only correct for images that
-> serve both roles. `gp_batch_cpu_architecture` must match the image.
+Batch runs the image's own entrypoint. For `gp_batch_runtime_profile = "server"`
+(default), pass the digest-pinned generic Honua.Server image used by ECS.
+An empty `gp_batch_image` uses `image`, which works only with images built to
+serve both workloads. The Lambda AOT artifact requires the Lambda runtime.
+
+For standalone GDAL, set `gp_batch_runtime_profile = "gdal"` and pass the
+signed, digest-pinned Honua.Worker.Gdal image. The catalog advertises a native
+GP executor. Keep a full Server executor for background imports and jobs that
+require the Server host. For either profile, use a matching
+`gp_batch_cpu_architecture`.
+
+Drain the old job definitions before switching profiles in a running cell.
+Pause submissions while changing the job definitions, role policies and
+invoking Lambda catalog. If you roll back, restore all three together. Retaining
+an old job-definition revision preserves its image and configuration but
+does not restore the IAM role's prior permissions.
 
 ### Durable substrate + a POOL of size tiers — NOT per-job terraform
 
@@ -690,8 +659,8 @@ runtime overrides. No terraform re-apply per job.
 What it creates:
 
 - A **Fargate Spot** Batch compute environment (`MANAGED`, scale-to-zero — no `min_vcpus`/`desired_vcpus`, so nothing stays warm), a **job queue**, and a **pool of 4 job definitions** (`gp-s`/`gp-m`/`gp-l`/`gp-xl`) for the GP container, differing only by ephemeral storage.
-- Optionally (`create_worker_gdal_repo = true`) a dedicated **`<name>-worker-gdal` ECR repository** for the GP/GDAL worker image — scan-on-push, KMS encryption, and a lifecycle policy that retains the most recent `worker_gdal_repo_max_image_count` images. Off by default; GP otherwise reuses the Lambda image via `HONUA_JOB_KIND`. The repo name is stable regardless of the flag, so an operator can pre-create + push, then enable.
-- IAM: the Lambda execution role gets scoped `batch:SubmitJob` / `batch:TerminateJob` / `batch:CancelJob` on the queue + every tier's job-definition (revision wildcard), plus account-wide `batch:DescribeJobs` / `batch:ListJobs` (these do not support resource scoping). The Batch execution role gets ECR pull + CloudWatch Logs; the job role gets the same DB, Redis and operation key-ring certificate secret access the Lambda has (and optional S3), and the job definitions carry the same Redis and key-ring certificate references.
+- Optionally (`create_worker_gdal_repo = true`) a dedicated **`<name>-worker-gdal` ECR repository** for the GP/GDAL worker image — scan-on-push, KMS encryption, and a lifecycle policy that retains the most recent `worker_gdal_repo_max_image_count` images. Off by default. The repository option is independent of the job definition's `gp_batch_image`. The repo name is stable regardless of the flag, so an operator can pre-create + push, then enable.
+- IAM: the Lambda execution role gets scoped `batch:SubmitJob` / `batch:TerminateJob` / `batch:CancelJob` on the queue + every tier's job-definition (revision wildcard), plus account-wide `batch:DescribeJobs` / `batch:ListJobs` (these do not support resource scoping). The Batch execution role gets ECR pull and CloudWatch Logs. For the full Server profile, the job role reads its configured database and security secrets and receives both context-scoped KMS wrapping grants. For standalone GDAL, the execution role reads the exact database connection secret so Fargate can inject the connection string. The GDAL job role receives only `kms:Decrypt` on the ring key scoped to `Honua.Server.DataProtectionKeyRing.v1`. It can also read the enabled license secrets, and both job profiles can be granted S3 access.
 - A `ControlPlane:ExecutionWorkloads` entry injected into the Lambda env (`Backend=honua-aws-batch`, `TargetKind=AwsBatch`, `Kind=Geoprocessing`) carrying `batch.job_queue_arn` and the per-tier `batch.job_definition_arn.{s,m,l,xl}` parameters the backend reads at submit time. To fit Lambda's 4 KB environment their values are the queue **name** and each job definition's **`name:revision`** (AWS Batch accepts both for same-account resources, and the server passes them to `SubmitJob`/`ListJobs` verbatim); `batch.region` is omitted because the backend then uses the function's own region. The `gp_job_*_arn(s)` outputs still carry full ARNs.
 
 > **Deploy identity:** enabling `enable_gp_batch` needs `batch:*` (scoped) + `iam:PassRole` for the Batch/ECS-tasks service roles. The `bootstrap/aws-serverless` deploy identity now grants these; an older bootstrap apply must be refreshed first or the Batch create calls fail.
@@ -748,7 +717,7 @@ was rendered and granted.
 
 Optional, **off by default**. When `enable_customcode_batch = true`, the module provisions a **SEPARATE, deliberately hardened** Batch substrate for running **untrusted user code** (the custom-code **python** and **dotnet** runtimes — honua-server #2196). It parallels the GP substrate (Fargate-Spot scale-to-zero) but **this family runs untrusted code, so it is locked down**. The **runtime selector** (`customcode.runtime = python | dotnet`) the server sends picks **only the image**: each runtime gets its own size-tier job-def family (`customcode-python-{s,m,l,xl}` and `customcode-dotnet-{s,m,l,xl}`, tiers differing only by ephemeral storage) sharing the **identical** provider execution role, security group, queue, compute environment, and credential-free hardening — **the security posture is defined once and reused, not duplicated per runtime**:
 
-- **Empty secrets/env on the job definition.** Unlike the GDAL job-def (which injects the DB connection string / admin password / master key from Secrets Manager), the custom-code job-def carries an **empty** `environment` and `secrets`. User code receives **only** the scoped runtime env the server adds at `SubmitJob` time (`HONUA_JOB_TOKEN`, `HONUA_API_ENDPOINT`, `customcode.output_prefix`, …).
+- **Empty secrets/env on the job definition.** Unlike the GDAL job-def (which injects Secrets Manager references and managed key ARNs), the custom-code job-def carries an **empty** `environment` and `secrets`. User code receives **only** the scoped runtime env the server adds at `SubmitJob` time (`HONUA_JOB_TOKEN`, `HONUA_API_ENDPOINT`, `customcode.output_prefix`, …).
 - **No task role or cloud credentials.** Untrusted code runs on Fargate with no `jobRoleArn`, no injected secrets, and user `1001:1001`. Fargate has no EC2 instance-profile metadata endpoint. The execution role is provider-only (image pull/logs). Output and diagnostics use the server's job/attempt-bound artifact broker; the runtime verifies the exact definition before dispatch. The legacy artifact-bucket/prefix inputs are ignored and `customcode_task_role_arn` is always null. Apply this change together with the credential-free worker images and broker-capable server; old S3-upload workers are incompatible. No live AWS qualification is implied by Terraform validation.
 - **Constrained egress allowlist.** The task security group is a CIDR **allowlist** (HTTPS 443 + DNS 53 to `customcode_egress_https_cidrs` / `customcode_egress_dns_cidrs`, each defaulting to the VPC CIDR only) — **not** an open `0.0.0.0/0`. Intended destinations: PyPI/GitHub (pip+clone), the Honua API endpoint, the artifact S3. Full **two-phase egress isolation** (deps-on then run-off) is a **Beta hardening (Phase 3)**; for MVP the **scoped token is the primary T1/T2 trust boundary** and the allowlist is defense-in-depth.
 - A **single, shared** compute environment + job queue for **both** runtimes (so untrusted jobs never share a queue with trusted GP jobs), `assignPublicIp = DISABLED`, private subnets. Reuses the Batch **service** role (orchestration only, no user-code trust). The Lambda role gets `batch:SubmitJob`/`TerminateJob`/`CancelJob` scoped to the **custom-code** queue + **all** runtime job definitions only.
@@ -758,7 +727,7 @@ Outputs (cross-repo contract the server consumes; opaque ARNs): `customcode_job_
 
 ## Control-plane event triggers (TriggerMode=Event)
 
-Optional, **off by default**. When `enable_control_plane_events = true`, the module wires the control plane to reconcile **event-driven** instead of on an in-process timer (which has no always-on host on Lambda). Set `ControlPlane__TriggerMode=Event` is injected automatically. Two extra Lambdas are created, both reusing the server image (`control_plane_events_image`, defaulting to `var.image`) and the API host's DI environment (same DB connection, Redis connection, admin/master-key secret refs, same VPC/subnets/security group so they reach Redis and Postgres):
+Optional, **off by default**. When `enable_control_plane_events = true`, the module wires the control plane to reconcile **event-driven** instead of on an in-process timer (which has no always-on host on Lambda). Set `ControlPlane__TriggerMode=Event` is injected automatically. Two extra Lambdas are created, both reusing the server image (`control_plane_events_image`, defaulting to `var.image`) and the API host's environment and network (database and admin secret references and the same managed key ARNs):
 
 - **Reconcile Lambda** (`HONUA_CONTROL_PLANE_LAMBDA_HANDLER=batch-event`) — fired by an `aws_cloudwatch_event_rule` matching `source = ["aws.batch"]` / `detail-type = ["Batch Job State Change"]`. The fast path: the moment a GP/import job transitions, the reconciler advances the control plane. EventBridge is granted `lambda:InvokeFunction` via an `aws_lambda_permission` scoped to the rule ARN.
 - **Backstop Lambda** (`HONUA_CONTROL_PLANE_LAMBDA_HANDLER=backstop`) — fired every ~2 minutes by an `aws_scheduler_schedule` (`rate(2 minutes)`, `flexible_time_window { mode = "OFF" }`) through a dedicated scheduler IAM role. Catches anything the event path missed (dropped events, jobs with no terminal transition, drift).
@@ -836,7 +805,7 @@ functions carry the API function's environment minus its HTTP-only settings
   endpoints), whatever their source, `additional_env` included.
 
 `tests/lambda_environment_budget.tftest.hcl` exercises realistic release cell
-names, account identifiers, Redis, GP Batch, shared file storage, RDS Proxy,
+names, account identifiers, GP Batch, shared file storage, RDS Proxy,
 optional AI services and Pro licensing. It checks the rendered environments
 against the existing hard limit and required headroom, and verifies that an
 oversized operator environment fails at plan time. The version-pinned registry
@@ -938,23 +907,16 @@ drop them when it moves to a module revision with this change, and set
 `lambda_db_max_pool_size` only to pin a value. honua-demo-infra pins module
 ref `e02ed05` deliberately; the bump is a separate demo-infra PR.
 
-## Redis connections
+## Existing deployments that use Redis
 
-Redis needs no pool formula: each server process holds one StackExchange.Redis
-multiplexer for infrastructure (events, coordination) and a second one for the
-distributed cache when that is enabled, about two sockets each, so roughly
-**4 connections per process** whatever the request concurrency. Budget
-`max processes x 4` against the Redis server's client limit. ElastiCache for Redis allows 65,000 client connections per node (`maxclients`, not configurable), so the connection count is not the constraint; on Lambda it is cold start: in a non-Development environment with Redis configured the server requires durable distributed events and refuses to start until the multiplexer connects (up to `connectTimeout` x `ConnectRetry` 3 on a cold environment, on top of the database preflight).
+The current module accepts only the disabled defaults for `redis_enabled`,
+`redis_connection_string` and `redis_connection_cidrs`. Supplying a Redis
+connection string through `additional_env` also fails validation.
 
-The server forces only `abortConnect=false`, `connectRetry>=3` and an
-exponential reconnect policy; timeouts come from the connection string. The
-string this module builds therefore ends with
-`,connectTimeout=10000,syncTimeout=10000,keepAlive=60`
-(`redis_connect_timeout_ms`, `redis_sync_timeout_ms`,
-`redis_keep_alive_seconds`); the 5000 ms `syncTimeout` default has timed out
-under load (honua-server PR #4967). It is stored in the connection secret, not
-in the process environment. A caller-supplied `redis_connection_string` is used
-unchanged. Existing deployments see an in-place update of that secret.
+For an existing Redis-backed stack, keep the exact Terraform revision, image,
+state and inputs that provisioned it for rollback or teardown. Use separate
+state for a fresh installation. Review the plan before applying any retained
+configuration so its changes match the intended rollback or teardown.
 
 ## Database connection budget
 
@@ -1175,7 +1137,7 @@ runs `PREPARE` on one pooled connection about 5 s after start, and
 environment keeps that pinned connection in its pool until the proxy reaps it
 (`rds_proxy_idle_client_timeout_seconds`), so the proxy can serve no more API
 environments than it has database connections. On honua-release e2e-cloud-aws
-run 40865466550 (aws-serverless/redis-on, db.t3.micro) the proxy's pinned
+historical run 40865466550 (aws-serverless/redis-on, db.t3.micro) the proxy's pinned
 count equalled its borrowed count all run; a demo burst took the API to 39
 concurrent environments, all 25 allowed database connections were pinned,
 `DatabaseConnectionsBorrowLatency` reached 29 s, API invocations and inits hit
@@ -1321,7 +1283,7 @@ Server settings behind the custom domain, compared with the ECS module's
   `Public__BaseUrl` or `PUBLIC_BASE_URL` already in `additional_env` is kept and
   wins; setting both fails the `public_base_url_single_source` check. The entry
   is about 30 bytes plus the host name against the 4 KB budget; the release
-  Redis-on cell on a 55-character customer domain keeps its 256-byte margin
+  fixture on a 55-character customer domain keeps its 256-byte margin
   (`tests/lambda_environment_budget.tftest.hcl`). If `public_base_url` names a
   host other than `domain_name` that reaches the Lambda with its own `Host`
   header, add it to `additional_allowed_hosts`.

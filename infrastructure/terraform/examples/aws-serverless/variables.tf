@@ -172,47 +172,45 @@ variable "audit_chain_key_secret_arn" {
   nullable    = false
 }
 
-variable "operation_key_ring_certificate_secret_kms_key_arn" {
-  description = "Customer-managed KMS key ARN encrypting the operation key-ring certificate secret. Leave empty for the AWS-managed aws/secretsmanager key. Granted to the Lambda roles only when Redis is configured."
-  type        = string
-  default     = ""
-  nullable    = false
-
-  validation {
-    condition     = var.operation_key_ring_certificate_secret_kms_key_arn == "" || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$", var.operation_key_ring_certificate_secret_kms_key_arn))
-    error_message = "operation_key_ring_certificate_secret_kms_key_arn must be an exact KMS key ARN or empty."
-  }
-}
-
-variable "operation_key_ring_certificate_secret_arn" {
-  description = "ARN of an existing operator-owned Secrets Manager secret containing base64 PKCS#12 or a JSON {pkcs12,password} bundle with a private key. Required for Redis, including an existing Redis connection. Only the ARN enters Terraform: the Lambda receives an aws:secretsmanager: reference that the server resolves at startup with the function role. Never pass certificate material in tfvars or environment values."
-  type        = string
-  default     = ""
-  nullable    = false
-
-  validation {
-    condition     = var.operation_key_ring_certificate_secret_arn == "" || can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", var.operation_key_ring_certificate_secret_arn))
-    error_message = "operation_key_ring_certificate_secret_arn must be a complete Secrets Manager secret ARN (including its six-character suffix), not PKCS#12 material, a wildcard, or a JSON-key selector."
-  }
-}
-
+# Keep retired inputs declared so Terraform can reject legacy Redis settings during planning.
+# tflint-ignore: terraform_unused_declarations
 variable "redis_enabled" {
-  description = "Provision ElastiCache Redis."
+  description = "Retired input. Omit this setting or leave it at its default."
   type        = bool
-  default     = true
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = var.redis_enabled == false
+    error_message = "Provisioning Redis is unsupported for AWS serverless. Use PostgreSQL for durable Honua state."
+  }
 }
 
+# tflint-ignore: terraform_unused_declarations
 variable "redis_connection_string" {
-  description = "Existing Redis connection string to reuse."
+  description = "Retired input. Omit this setting or leave it at its default."
   type        = string
-  sensitive   = true
   default     = ""
+  nullable    = false
+  sensitive   = true
+
+  validation {
+    condition     = var.redis_connection_string == ""
+    error_message = "An external Redis endpoint is unsupported for AWS serverless. Use PostgreSQL for durable Honua state."
+  }
 }
 
+# tflint-ignore: terraform_unused_declarations
 variable "redis_connection_cidrs" {
-  description = "Trusted CIDR ranges allowed for Redis egress when reusing an existing Redis endpoint."
+  description = "Retired input. Omit this setting or leave it at its default."
   type        = list(string)
   default     = []
+  nullable    = false
+
+  validation {
+    condition     = length(var.redis_connection_cidrs) == 0
+    error_message = "Redis egress CIDRs are unsupported for AWS serverless. Remove redis_connection_cidrs."
+  }
 }
 
 variable "migration_image" {
@@ -328,8 +326,25 @@ variable "pro_license_key_id" {
   default     = "honuademo2026q2"
 }
 
+variable "pro_license_secret_arn" {
+  description = "Exact ARN of an existing Secrets Manager secret holding the signed license envelope. Mutually exclusive with pro_license_content."
+  type        = string
+  default     = ""
+}
+
+variable "pro_license_trusted_keys_secret_arn" {
+  description = "Exact ARN of an existing Secrets Manager secret with a JSON object mapping license key IDs to raw ML-DSA-65 public keys (base64url: prefix or standard base64). Use the default Secrets Manager encryption key. Terraform reads no secret value. Mutually exclusive with pro_license_trusted_public_key."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = trimspace(var.pro_license_trusted_keys_secret_arn) == "" || can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", trimspace(var.pro_license_trusted_keys_secret_arn)))
+    error_message = "pro_license_trusted_keys_secret_arn must be an exact Secrets Manager secret ARN including its suffix, or empty."
+  }
+}
+
 variable "pro_license_trusted_public_key" {
-  description = "Ed25519 public key (base64url, with base64url: prefix) that verifies the Pro license signature. Required when enable_pro_license is true."
+  description = "Inline raw ML-DSA-65 public key with a base64url: prefix for pro_license_key_id. Prefer pro_license_trusted_keys_secret_arn to support key rotation and keep Lambda under its environment limit."
   type        = string
   default     = ""
 }
@@ -487,9 +502,16 @@ variable "gp_batch_retain_prior_definitions" {
 }
 
 variable "gp_batch_image" {
-  description = "Digest-pinned image (registry/repository@sha256:<64 hex>) for the GP Batch job. Use the generic (ECS) server image: the job definitions set no command or entryPoint, so the container runs the image's own entrypoint, and the Lambda AOT image's entrypoint is built for the Lambda runtime. Empty falls back to honua_image_uri, which is only correct for an image that serves both roles."
+  description = "Digest-pinned image (registry/repository@sha256:<64 hex>) for the GP Batch job. The container runs the image's own entrypoint. Use the generic ECS image for the Server profile and the standalone Honua.Worker.Gdal image for the GDAL profile. An empty Server image falls back to honua_image_uri."
   type        = string
   default     = ""
+}
+
+variable "gp_batch_runtime_profile" {
+  description = "Batch image entrypoint: server for Honua.Server, gdal for pinned standalone Honua.Worker.Gdal."
+  type        = string
+  default     = "server"
+  nullable    = false
 }
 
 variable "gp_batch_cpu_architecture" {

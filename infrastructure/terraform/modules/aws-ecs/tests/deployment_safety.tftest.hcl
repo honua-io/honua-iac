@@ -91,14 +91,15 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   # Recommended in Production; unset only plans with a check warning.
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
 
-  operation_key_ring_certificate_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
-  operation_key_ring_certificate_secret_arn         = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-  image                                             = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  admin_password                                    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  connection_encryption_master_key                  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  image          = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  admin_password = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
   existing_vpc_id             = "vpc-0123456789abcdef0"
   existing_vpc_cidr           = "10.0.0.0/16"
@@ -135,13 +136,6 @@ variables {
 run "native_safety_wires_bounded_runtime_and_retained_actuator" {
   command = apply
 
-  assert {
-    condition = (
-      contains(jsondecode(aws_iam_policy.secrets.policy).Statement[0].Resource, var.operation_key_ring_certificate_secret_arn) &&
-      length([for statement in jsondecode(aws_iam_policy.secrets.policy).Statement : statement if contains(statement.Action, "kms:Decrypt") && statement.Resource == [var.operation_key_ring_certificate_secret_kms_key_arn]]) == 1
-    )
-    error_message = "The execution role must read the operation key-ring certificate and decrypt its customer-managed key."
-  }
   assert {
     condition = (
       output.deployment_safety.status == "configured-unverified" &&
@@ -267,25 +261,5 @@ run "cold_canary_is_rejected" {
 run "single_service_cannot_enable_native_canary_backend" {
   command = plan
   variables { canary_enabled = false }
-  expect_failures = [aws_security_group.alb]
-}
-
-run "aws_managed_certificate_key_needs_no_extra_kms_grant" {
-  command = apply
-  variables { operation_key_ring_certificate_secret_kms_key_arn = "" }
-  assert {
-    condition = (
-      contains(jsondecode(aws_iam_policy.secrets.policy).Statement[0].Resource, var.operation_key_ring_certificate_secret_arn) &&
-      length(jsondecode(aws_iam_policy.secrets.policy).Statement) == 2
-    )
-    error_message = "The AWS-managed secret key must not add a customer-managed KMS grant."
-  }
-}
-
-run "missing_key_ring_certificate_is_rejected" {
-  command = plan
-  variables {
-    operation_key_ring_certificate_secret_arn = ""
-  }
   expect_failures = [aws_security_group.alb]
 }

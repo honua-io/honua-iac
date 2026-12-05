@@ -57,6 +57,10 @@ mock_provider "random" {}
 
 # The harness's base inputs (e2e/targets/aws_eks.py _tf_vars).
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+  }
   region                                   = "us-east-1"
   name_prefix                              = "honuaeksr123456"
   environment                              = "it"
@@ -70,45 +74,43 @@ variables {
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/audit-chain-key-RLtpME"
 }
 
-run "pre_ga_harness_inputs_still_plan" {
+run "postgresql_harness_inputs_plan" {
   command = plan
 
   assert {
-    condition     = output.workload_identity_mode == "pod_identity" && !output.redis_enabled && output.database_managed
-    error_message = "The pre-GA harness inputs alone must plan with Pod Identity, a managed database and Redis off."
+    condition     = output.workload_identity_mode == "pod_identity" && output.database_managed
+    error_message = "Release harness inputs must plan with Pod Identity and a managed PostgreSQL database."
   }
 }
 
-run "ga_cell_redis_on" {
+run "postgresql_cell_handoff" {
   command = plan
 
   variables {
-    honua_admin_password                      = "Honua-Cert-Admin-Aa1!xxxxxxxxxxxxxxxx"
-    enable_redis                              = true
-    operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/operation-key-ring-zDn618"
-    enable_postgis                            = true
-    db_publicly_accessible                    = true
-    db_additional_ingress_cidrs               = ["203.0.113.10/32"]
-    rds_deletion_protection                   = false
-    kubernetes_namespace                      = "honua-cert"
-    gp_job_image                              = "ghcr.io/honua-io/honua-server@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    honua_admin_password        = "Honua-Cert-Admin-Aa1!xxxxxxxxxxxxxxxx"
+    enable_postgis              = true
+    db_publicly_accessible      = true
+    db_additional_ingress_cidrs = ["203.0.113.10/32"]
+    rds_deletion_protection     = false
+    kubernetes_namespace        = "honua-cert"
+    gp_job_image                = "ghcr.io/honua-io/honua-server@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     operations_policy_rules = [
       { operation_id = "*", role = "scoped-admin-key", decision = "Allow", reason = "Release cell: scoped admin keys run typed operations" },
       { operation_id = "*", role = "admin", decision = "Allow", reason = "Release cell: bootstrap and full admins run typed operations" },
     ]
     cors_allowed_origins = ["http://127.0.0.1:18099"]
-    domain_name          = "run-aws-eks-redis-on.cert.demo.example.com"
+    domain_name          = "run-aws-eks-postgresql.cert.demo.example.com"
     route53_zone_id      = "Z0123456789ABCDEFGHIJ"
   }
 
   assert {
-    condition     = output.redis_enabled && output.postgis_enabled && output.operation_key_ring_certificate_secret_arn == "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/operation-key-ring-zDn618"
-    error_message = "Redis, PostGIS and the key ring must reach the module."
+    condition     = output.postgis_enabled && output.honua_server_environment["Operations__SecretChannel__AwsKmsKeyArn"] == var.managed_key_custody.key_ring_key_arn
+    error_message = "PostGIS and the key ring must reach the module."
   }
 
   assert {
     condition = (
-      output.honua_server_environment["Operations__SecretChannel__KeyRingCertificatePkcs12"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/operation-key-ring-zDn618" &&
+      output.honua_server_environment["Operations__SecretChannel__AwsKmsConnectionKeyArn"] == var.managed_key_custody.connection_key_arn &&
       output.honua_server_environment["AuditLog__ChainVerification__Key"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/audit-chain-key-RLtpME" &&
       output.honua_server_environment["Operations__Policy__Rules__1__Role"] == "admin" &&
       output.honua_server_environment["ControlPlane__Kubernetes__DefaultNamespace"] == "honua-cert" &&
@@ -122,7 +124,12 @@ run "ga_cell_redis_on" {
       output.chart_config_env["Cors__AllowedOrigins__0"] == "http://127.0.0.1:18099" &&
       output.chart_config_env["Operations__Policy__Rules__0__Role"] == "scoped-admin-key" &&
       output.chart_config_env["ControlPlane__Kubernetes__DefaultServiceAccount"] == "honua-gp-job" &&
-      output.chart_config_env["Operations__SecretChannel__KeyRingCertificatePkcs12"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/operation-key-ring-zDn618" &&
+      output.chart_managed_keys.provider == "AwsKms" &&
+      output.chart_managed_keys.aws.keyRingKeyArn == var.managed_key_custody.key_ring_key_arn &&
+      output.chart_managed_keys.aws.connectionKeyArn == var.managed_key_custody.connection_key_arn &&
+      !contains(keys(output.chart_config_env), "Operations__SecretChannel__KeyRingProvider") &&
+      !contains(keys(output.chart_config_env), "Operations__SecretChannel__AwsKmsKeyArn") &&
+      !contains(keys(output.chart_config_env), "Operations__SecretChannel__AwsKmsConnectionKeyArn") &&
       !contains(keys(output.chart_config_env), "ConnectionStrings__DefaultConnection") &&
       !contains(keys(output.chart_config_env), "HONUA_ADMIN_PASSWORD") &&
       !contains(keys(output.chart_config_env), "Security__ConnectionEncryption__MasterKey") &&
@@ -137,30 +144,50 @@ run "ga_cell_redis_on" {
   }
 
   assert {
-    condition     = output.domain_name == "run-aws-eks-redis-on.cert.demo.example.com" && !output.domain_record_managed && length(output.ingress_service_annotations) == 3
+    condition     = output.domain_name == "run-aws-eks-postgresql.cert.demo.example.com" && !output.domain_record_managed && length(output.ingress_service_annotations) == 3
     error_message = "The first apply issues the certificate and hands the chart its TLS annotations."
   }
 }
 
-run "ga_cell_redis_off_second_apply_with_load_balancer" {
+run "postgresql_cell_second_apply_with_load_balancer" {
   command = plan
 
   variables {
     enable_redis                   = false
-    domain_name                    = "run-aws-eks-redis-off.cert.demo.example.com"
+    domain_name                    = "run-aws-eks-postgresql.cert.demo.example.com"
     route53_zone_id                = "Z0123456789ABCDEFGHIJ"
     ingress_load_balancer_hostname = "a1b2c3-123456789.us-east-1.elb.amazonaws.com"
   }
 
   assert {
-    condition     = !output.redis_enabled && output.redis_connection_secret_arn == "" && !contains(keys(output.honua_server_environment), "ConnectionStrings__redis")
-    error_message = "A Redis-off cell carries no Redis."
+    condition     = !contains(keys(output.honua_server_environment), "ConnectionStrings__redis")
+    error_message = "An explicit retired false flag leaves the PostgreSQL environment unchanged."
   }
 
   assert {
-    condition     = output.domain_record_managed && output.honua_url == "https://run-aws-eks-redis-off.cert.demo.example.com"
+    condition     = output.domain_record_managed && output.honua_url == "https://run-aws-eks-postgresql.cert.demo.example.com"
     error_message = "The second apply points the cell domain at the chart's load balancer."
   }
+}
+
+run "rejects_redis_for_fresh_example" {
+  command = plan
+
+  variables {
+    enable_redis = true
+  }
+
+  expect_failures = [var.enable_redis]
+}
+
+run "rejects_retired_redis_node_type" {
+  command = plan
+
+  variables {
+    redis_node_type = "cache.t3.micro"
+  }
+
+  expect_failures = [var.redis_node_type]
 }
 
 run "bedrock_opus_reaches_the_server_environment" {
@@ -175,5 +202,30 @@ run "bedrock_opus_reaches_the_server_environment" {
   assert {
     condition     = output.chart_config_env["StudioAiProxy__Disclosure__Approvals__0__Model"] == "us.anthropic.claude-opus-5-5" && output.chart_config_env["StudioAiProxy__Providers__bedrock__Region"] == "us-east-1" && output.honua_server_environment["WorkflowGeneration__Providers__bedrock__Model"] == "us.anthropic.claude-opus-5-5"
     error_message = "The example root must pass Opus 5.5 and its region through to the server environment."
+  }
+}
+
+run "standalone_gdal_hands_pinned_image_and_database_secret_to_chart" {
+  command = plan
+
+  variables {
+    gp_job_runtime_profile = "gdal"
+    gp_job_image           = "ghcr.io/honua-io/honua-worker-gdal@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    gp_job_database_secret_ref = {
+      name = "gdal-database"
+      key  = "connection-string"
+    }
+  }
+
+  assert {
+    condition = (
+      output.chart_gp_job_values.workload.runtimeProfile == "native" &&
+      output.chart_gp_job_values.image.repository == "ghcr.io/honua-io/honua-worker-gdal" &&
+      output.chart_gp_job_values.image.digest == "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" &&
+      output.chart_gp_job_values.databaseSecretRef.name == var.gp_job_database_secret_ref.name &&
+      output.chart_gp_job_values.databaseSecretRef.key == var.gp_job_database_secret_ref.key &&
+      output.gp_job_image == var.gp_job_image
+    )
+    error_message = "The EKS root must pass the native runtime, pinned image and externally populated database Secret to the chart."
   }
 }

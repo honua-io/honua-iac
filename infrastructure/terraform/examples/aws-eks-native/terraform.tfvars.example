@@ -1,3 +1,4 @@
+# Archived runtime. Use the original Terraform source and exact image digest from an existing deployment receipt.
 # Copy to terraform.tfvars and replace every synthetic value with the exact
 # reviewed artifact and existing aws-eks infrastructure outputs for this cell.
 region       = "us-east-1"
@@ -21,7 +22,6 @@ gp_job_pod_identity_association_id = "a-gpsynthetic"
 
 db_connection_secret_arn    = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-prod-db-ABC123"
 admin_password_secret_arn   = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-prod-admin-ABC123"
-master_key_secret_arn       = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-prod-master-ABC123"
 redis_connection_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-prod-redis-ABC123"
 
 # Copy the existing aws-eks cell's policy and browser-origin settings here.

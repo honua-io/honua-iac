@@ -25,7 +25,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[5]
 MANIFEST_DIR = REPO / "infrastructure" / "terraform" / "bootstrap" / "aws-exec-identity" / "manifests"
 REQUIRED_RUNS = (
-    "ecs_with_redis",
+    "ecs_default",
     "ecs_without_redis",
     "eks",
     "lambda_without_redis",

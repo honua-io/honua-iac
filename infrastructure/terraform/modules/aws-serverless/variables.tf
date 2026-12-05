@@ -119,7 +119,7 @@ variable "enable_nat_gateway" {
 }
 
 variable "enable_deploy_control_vpc_endpoints" {
-  description = "Create interface VPC endpoints (Lambda control API, STS, CloudWatch metrics/logs) so the in-VPC deploy control plane can manage this function's alias for coordinated deploy/rollback and run the health-gated auto-rollback telemetry path. Only takes effect on the no-NAT path (enable_nat_gateway = false); a NAT gateway already provides this egress, so the endpoints are skipped when NAT is enabled. The lambda:GetAlias/UpdateAlias IAM grant on the execution role is always created regardless of this flag (see deploy-control.tf)."
+  description = "Create interface VPC endpoints (Lambda control API, STS, CloudWatch metrics/logs, and KMS) for the in-VPC deploy control plane and managed key custody. Supply private KMS connectivity yourself if NAT and these endpoints are both disabled. Only takes effect on the no-NAT path (enable_nat_gateway = false); a NAT gateway already provides this egress, so the endpoints are skipped when NAT is enabled. The lambda:GetAlias/UpdateAlias IAM grant on the execution role is always created regardless of this flag (see deploy-control.tf)."
   type        = bool
   default     = true
 }
@@ -210,7 +210,7 @@ variable "lambda_alias_version" {
   default     = null
 
   validation {
-    condition     = var.lambda_alias_version == null || (trimspace(var.lambda_alias_version) != "" && trimspace(var.lambda_alias_version) != "$LATEST")
+    condition     = var.lambda_alias_version == null ? true : !contains(["", "$LATEST"], trimspace(var.lambda_alias_version))
     error_message = "lambda_alias_version must be null or a published Lambda version number, never an empty string or $LATEST."
   }
 }
@@ -249,17 +249,6 @@ variable "admin_password" {
       can(regex("[^A-Za-z0-9]", var.admin_password))
     )
     error_message = "admin_password must contain uppercase, lowercase, digit, and special characters (the server's production policy)."
-  }
-}
-
-variable "connection_encryption_master_key" {
-  description = "Master key for Honua connection encryption (Security__ConnectionEncryption__MasterKey). Leave null to auto-generate an independent key; set it to pin/rotate the key out of band. Must not be the admin password."
-  type        = string
-  sensitive   = true
-  default     = null
-  validation {
-    condition     = var.connection_encryption_master_key == null ? true : length(var.connection_encryption_master_key) >= 32
-    error_message = "connection_encryption_master_key must be at least 32 characters when set."
   }
 }
 
@@ -436,13 +425,19 @@ variable "additional_env" {
 
   validation {
     condition = length(setintersection(toset([for name in keys(var.additional_env) : lower(replace(name, ":", "__"))]), toset([
-      "operations__secretchannel__keyringcertificatepath",
-      "operations__secretchannel__keyringcertificatepassword",
-      "operations__secretchannel__keyringcertificatepkcs12",
       "auditlog__chainverification__key",
       "oidc__tokenvalidation__symmetricsigningkey"
     ]))) == 0
-    error_message = "Set the operation key-ring certificate, audit-chain key and static OIDC signing key through operation_key_ring_certificate_secret_arn, audit_chain_key_secret_arn and oidc_static_jwt, not additional_env: a Lambda environment value is plaintext, so key material must stay in Secrets Manager."
+    error_message = "Set the audit-chain key and static OIDC signing key through audit_chain_key_secret_arn and oidc_static_jwt. Key material belongs in Secrets Manager."
+  }
+  validation {
+    condition = alltrue([
+      for name in keys(var.additional_env) : !can(regex(
+        "^((aspnetcore_|dotnet_)?connectionstrings__|[a-z]+connstr_)redis$",
+        lower(replace(name, ":", "__"))
+      ))
+    ])
+    error_message = "A Redis connection string cannot be supplied in additional_env. Use PostgreSQL for durable Honua state."
   }
 }
 
@@ -533,35 +528,27 @@ variable "file_storage_aws_s3_key_prefix" {
 }
 
 variable "redis_connection_string" {
-  description = "Redis connection string for multi-node mode. Leave empty to create Redis."
+  description = "Retired input. Omit this setting or leave it at its default."
   type        = string
   default     = ""
-  sensitive   = true
-}
-
-variable "redis_connection_cidrs" {
-  description = "Trusted CIDR ranges allowed for Redis egress when reusing an existing Redis endpoint."
-  type        = list(string)
-  default     = []
-}
-
-variable "redis_auth_token" {
-  description = "Redis auth token (used when creating Redis). Leave empty to auto-generate. Must be 16-128 characters using letters, digits, or ElastiCache-supported special characters (!&#$^<>-)."
-  type        = string
-  default     = ""
+  nullable    = false
   sensitive   = true
 
   validation {
-    condition = var.redis_auth_token == "" || (
-      length(var.redis_auth_token) >= 16 &&
-      length(var.redis_auth_token) <= 128 &&
-      can(regex("^[A-Za-z0-9!&#$^<>-]+$", var.redis_auth_token)) &&
-      length([
-        for pattern in ["[A-Z]", "[a-z]", "[0-9]", "[!&#$^<>-]"] : pattern
-        if can(regex(pattern, var.redis_auth_token))
-      ]) >= 3
-    )
-    error_message = "redis_auth_token must be 16-128 characters, contain only letters, digits, or !&#$^<>-, and use at least three character classes."
+    condition     = var.redis_connection_string == ""
+    error_message = "An external Redis endpoint is unsupported for AWS serverless. Use PostgreSQL for durable Honua state."
+  }
+}
+
+variable "redis_connection_cidrs" {
+  description = "Retired input. Omit this setting or leave it at its default."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = length(var.redis_connection_cidrs) == 0
+    error_message = "Redis egress CIDRs are unsupported for AWS serverless. Remove redis_connection_cidrs."
   }
 }
 
@@ -595,64 +582,16 @@ variable "audit_chain_key_secret_arn" {
   }
 }
 
-variable "operation_key_ring_certificate_secret_kms_key_arn" {
-  description = "Customer-managed KMS key ARN encrypting the operation key-ring certificate secret. Leave empty for the AWS-managed aws/secretsmanager key. Granted to the Lambda roles only when Redis is configured."
-  type        = string
-  default     = ""
-  nullable    = false
-
-  validation {
-    condition     = var.operation_key_ring_certificate_secret_kms_key_arn == "" || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$", var.operation_key_ring_certificate_secret_kms_key_arn))
-    error_message = "operation_key_ring_certificate_secret_kms_key_arn must be an exact KMS key ARN or empty."
-  }
-}
-
-variable "operation_key_ring_certificate_secret_arn" {
-  description = "ARN of an existing operator-owned Secrets Manager secret containing base64 PKCS#12 or a JSON {pkcs12,password} bundle with a private key. Required for Redis, including an existing Redis connection. Only the ARN enters Terraform: the Lambda receives an aws:secretsmanager: reference that the server resolves at startup with the function role, never the value. The module grants the Lambda roles read access; supply operation_key_ring_certificate_secret_kms_key_arn for a customer-managed key."
-  type        = string
-  default     = ""
-  nullable    = false
-
-  validation {
-    condition     = var.operation_key_ring_certificate_secret_arn == "" || can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", var.operation_key_ring_certificate_secret_arn))
-    error_message = "operation_key_ring_certificate_secret_arn must be a complete Secrets Manager secret ARN (including its six-character suffix), not PKCS#12 material, a wildcard, or a JSON-key selector."
-  }
-}
-
 variable "redis_enabled" {
-  description = "Provision Redis (ElastiCache) for multi-node mode."
+  description = "Retired input. Omit this setting or leave it at its default."
   type        = bool
-  default     = true
-}
+  default     = false
+  nullable    = false
 
-variable "redis_node_type" {
-  description = "ElastiCache node type."
-  type        = string
-  default     = "cache.t3.micro"
-}
-
-variable "redis_engine_version" {
-  description = "Redis engine version."
-  type        = string
-  default     = "7.0"
-}
-
-variable "redis_parameter_group_name" {
-  description = "Redis parameter group name."
-  type        = string
-  default     = "default.redis7"
-}
-
-variable "redis_num_cache_clusters" {
-  description = "Number of cache clusters in the replication group. Use 1 for lowest-cost validation; use >=2 for HA failover."
-  type        = number
-  default     = 1
-}
-
-variable "redis_port" {
-  description = "Redis port."
-  type        = number
-  default     = 6379
+  validation {
+    condition     = var.redis_enabled == false
+    error_message = "Provisioning Redis is unsupported for AWS serverless. Use PostgreSQL for durable Honua state."
+  }
 }
 
 variable "log_retention_days" {
@@ -846,12 +785,24 @@ variable "gp_batch_retain_prior_definitions" {
 }
 
 variable "gp_batch_image" {
-  description = "Container image URI (ECR) for the geoprocessing Batch job. Defaults to the same image as the Lambda when empty."
+  description = "Digest-pinned container image for the geoprocessing Batch job. The Server profile can fall back to the Lambda image when empty; GDAL requires a dedicated image."
   type        = string
   default     = ""
   validation {
     condition     = var.gp_batch_image == "" || can(regex("^[A-Za-z0-9][A-Za-z0-9._-]*(:[0-9]+)?(/[A-Za-z0-9._-]+)+@sha256:[0-9a-f]{64}$", var.gp_batch_image))
     error_message = "gp_batch_image must be registry/repository@sha256:<64 lowercase hex>; mutable tags are refused."
+  }
+}
+
+variable "gp_batch_runtime_profile" {
+  description = "Entrypoint of the configured GP Batch image: server for Honua.Server, gdal for the standalone Honua.Worker.Gdal."
+  type        = string
+  default     = "server"
+  nullable    = false
+
+  validation {
+    condition     = contains(["server", "gdal"], var.gp_batch_runtime_profile)
+    error_message = "gp_batch_runtime_profile must be server or gdal."
   }
 }
 
@@ -1289,8 +1240,19 @@ variable "pro_license_key_id" {
   }
 }
 
+variable "pro_license_trusted_keys_secret_arn" {
+  description = "Exact ARN of an existing Secrets Manager secret with a JSON object mapping license key IDs to raw ML-DSA-65 public keys (base64url: prefix or standard base64). Use the default Secrets Manager encryption key. Terraform reads no secret value. Mutually exclusive with pro_license_trusted_public_key."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = trimspace(var.pro_license_trusted_keys_secret_arn) == "" || can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", trimspace(var.pro_license_trusted_keys_secret_arn)))
+    error_message = "pro_license_trusted_keys_secret_arn must be an exact Secrets Manager secret ARN including its suffix, or empty."
+  }
+}
+
 variable "pro_license_trusted_public_key" {
-  description = "The Ed25519 public key (base64url, with the base64url: prefix) that verifies the Pro license signature. Injected as Licensing__TrustedKeys__<pro_license_key_id>. Required when enable_pro_license is true."
+  description = "Inline raw ML-DSA-65 public key with a base64url: prefix for pro_license_key_id. Prefer pro_license_trusted_keys_secret_arn to support key rotation and keep Lambda under its environment limit."
   type        = string
   default     = ""
 }
@@ -1334,7 +1296,7 @@ variable "bedrock_ai_timeout_seconds" {
 }
 
 variable "studio_ai_proxy_limits" {
-  description = "Optional Studio AI proxy size limits, published in the runtime settings document only when Bedrock is enabled. Null fields keep the server defaults (MaxPromptCharacters 128000, MaxRequestBytes/MaxEventBytes/MaxResponseBytes per StudioAiProxyConfiguration). The genuine-model canary raises all four; the release harness passes this object when the root declares it. The Lambda environment cannot hold the four variables on the Redis-on cell."
+  description = "Optional Studio AI proxy size limits, published in the runtime settings document only when Bedrock is enabled. Null fields keep the server defaults (MaxPromptCharacters 128000, MaxRequestBytes/MaxEventBytes/MaxResponseBytes per StudioAiProxyConfiguration). The genuine-model canary raises all four; the release harness passes this object when the root declares it."
   type = object({
     max_prompt_characters = optional(number)
     max_request_bytes     = optional(number)
@@ -1666,43 +1628,5 @@ variable "rds_proxy_idle_client_timeout_seconds" {
   validation {
     condition     = var.rds_proxy_idle_client_timeout_seconds >= 1 && var.rds_proxy_idle_client_timeout_seconds <= 28800 && floor(var.rds_proxy_idle_client_timeout_seconds) == var.rds_proxy_idle_client_timeout_seconds
     error_message = "rds_proxy_idle_client_timeout_seconds must be a whole number from 1 to 28800."
-  }
-}
-
-# --- Redis client timeouts (README: Redis connections) ---
-
-variable "redis_connect_timeout_ms" {
-  description = "connectTimeout (milliseconds) appended to the Redis connection string this module builds. Default 10000 ms: a cold Lambda instance opens its first TLS connection during startup, often in parallel with the database. Not applied to a caller-supplied redis_connection_string."
-  type        = number
-  default     = 10000
-  nullable    = false
-
-  validation {
-    condition     = var.redis_connect_timeout_ms >= 1000 && var.redis_connect_timeout_ms <= 60000 && floor(var.redis_connect_timeout_ms) == var.redis_connect_timeout_ms
-    error_message = "redis_connect_timeout_ms must be a whole number from 1000 to 60000."
-  }
-}
-
-variable "redis_sync_timeout_ms" {
-  description = "syncTimeout (milliseconds) appended to the Redis connection string this module builds. Default 10000, twice the StackExchange.Redis default of 5000, which has timed out under load (honua-server PR #4967). Not applied to a caller-supplied redis_connection_string."
-  type        = number
-  default     = 10000
-  nullable    = false
-
-  validation {
-    condition     = var.redis_sync_timeout_ms >= 1000 && var.redis_sync_timeout_ms <= 60000 && floor(var.redis_sync_timeout_ms) == var.redis_sync_timeout_ms
-    error_message = "redis_sync_timeout_ms must be a whole number from 1000 to 60000."
-  }
-}
-
-variable "redis_keep_alive_seconds" {
-  description = "keepAlive (seconds) appended to the Redis connection string this module builds, below the server-side idle timeout so idle connections are not dropped. Not applied to a caller-supplied redis_connection_string."
-  type        = number
-  default     = 60
-  nullable    = false
-
-  validation {
-    condition     = var.redis_keep_alive_seconds >= 1 && var.redis_keep_alive_seconds <= 300 && floor(var.redis_keep_alive_seconds) == var.redis_keep_alive_seconds
-    error_message = "redis_keep_alive_seconds must be a whole number from 1 to 300."
   }
 }

@@ -16,8 +16,13 @@ run "policies" {
       "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-4-6",
       "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-4-6"
     ]
-    enable_workload_role_passing = true
-    workload_vpc_arns            = ["arn:aws:ec2:us-east-1:123456789012:vpc/vpc-0123456789abcdef0"]
+    runtime_managed_key_custody = {
+      key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+      connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003"
+    }
+    runtime_transcript_signing_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000004"
+    enable_workload_role_passing       = true
+    workload_vpc_arns                  = ["arn:aws:ec2:us-east-1:123456789012:vpc/vpc-0123456789abcdef0"]
   }
   override_data {
     target = data.aws_vpc.workload["arn:aws:ec2:us-east-1:123456789012:vpc/vpc-0123456789abcdef0"]
@@ -32,7 +37,7 @@ run "policies" {
     error_message = "The inline grant policies must fit IAM role quotas."
   }
   assert {
-    condition     = length(output.runtime_boundary) <= 6144
+    condition     = length(output.runtime_boundary_iam) <= 6144
     error_message = "The workload boundary must fit the IAM managed policy quota."
   }
   assert {
@@ -86,50 +91,113 @@ run "reject_standing_network" {
   expect_failures = [aws_iam_policy.workload_boundary]
 }
 
-run "operation_key_ring_certificate_is_admitted_exactly" {
+run "managed_wrapping_keys_are_admitted_for_separate_purposes" {
   command = plan
   variables {
-    runtime_operation_key_ring_certificate_secret_arns  = ["arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"]
-    runtime_operation_key_ring_certificate_kms_key_arns = ["arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"]
+    runtime_managed_key_custody = {
+      key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+      connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003"
+    }
   }
   assert {
-    condition = (
-      one([for s in jsondecode(output.runtime_boundary).Statement : s.Resource if s.Sid == "ReadOperationKeyRingCertificate"]) == ["arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"] &&
-      one([for s in jsondecode(output.runtime_boundary).Statement : s.Resource if s.Sid == "DecryptOperationKeyRingCertificate"]) == ["arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"]
-    )
-    error_message = "The workload boundary must admit exactly the operator's key-ring certificate secret and key."
+    condition = alltrue([
+      for sid, grant in {
+        UseOperationKeyRingWrappingKey = {
+          arn     = var.runtime_managed_key_custody.key_ring_key_arn
+          purpose = "Honua.Server.DataProtectionKeyRing.v1"
+        }
+        UseSavedConnectionWrappingKey = {
+          arn     = var.runtime_managed_key_custody.connection_key_arn
+          purpose = "Honua.Server.SavedConnection.v1"
+        }
+        } : one([
+          for statement in jsondecode(output.runtime_boundary).Statement :
+          statement.Resource == [grant.arn] &&
+          statement.Action == ["kms:Encrypt", "kms:Decrypt"] &&
+          statement.Condition.StringEquals["kms:EncryptionContext:HonuaPurpose"] == grant.purpose
+          if statement.Sid == sid
+      ])
+    ])
+    error_message = "The boundary must allow each purpose only against its assigned wrapping key."
   }
   assert {
-    condition     = length(output.runtime_boundary) <= 6144
-    error_message = "The workload boundary must still fit the managed policy quota."
+    condition     = length(output.runtime_boundary_iam) <= 6144
+    error_message = "The workload boundary must fit the managed policy quota."
   }
+}
+
+run "transcript_signer_boundary_allows_only_the_configured_key_and_algorithm" {
+  command = plan
+  variables {
+    runtime_managed_key_custody = {
+      key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+      connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003"
+    }
+    runtime_bedrock_model_arns = [
+      "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-sonnet-4-6",
+      "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-sonnet-4-6",
+      "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-4-6",
+      "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-4-6",
+      "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.openai.gpt-6.1-terra",
+      "arn:aws:bedrock:us-east-1::foundation-model/openai.gpt-6.1-terra",
+      "arn:aws:bedrock:us-east-2::foundation-model/openai.gpt-6.1-terra",
+      "arn:aws:bedrock:us-west-2::foundation-model/openai.gpt-6.1-terra",
+    ]
+    runtime_audit_chain_key_secret_arns = ["arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/audit-chain-key-RLtpME"]
+    runtime_transcript_signing_key_arn  = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000004"
+  }
+  assert {
+    condition     = one(flatten([for s in jsondecode(output.runtime_boundary).Statement : s.Resource if try(contains(s.Action, "kms:GetPublicKey"), s.Action == "kms:GetPublicKey", false)])) == var.runtime_transcript_signing_key_arn
+    error_message = "The boundary must admit public-key reads only for the exact transcript signing key."
+  }
+  assert {
+    condition = one([for s in jsondecode(output.runtime_boundary).Statement :
+      s.Resource == [var.runtime_transcript_signing_key_arn] &&
+      s.Condition.StringEquals["kms:SigningAlgorithm"] == "ML_DSA_SHAKE_256"
+    if try(contains(s.Action, "kms:Sign"), s.Action == "kms:Sign", false)])
+    error_message = "The boundary must admit signing only on the configured key and with ML_DSA_SHAKE_256."
+  }
+  assert {
+    condition     = length(output.runtime_boundary_iam) <= 6144
+    error_message = "The documented two-model and audit-secret configuration must fit with both custody keys and the signer."
+  }
+}
+
+run "reject_transcript_signer_alias" {
+  command = plan
+  variables {
+    runtime_transcript_signing_key_arn = "arn:aws:kms:us-east-1:123456789012:alias/transcript-signer"
+  }
+  expect_failures = [var.runtime_transcript_signing_key_arn]
 }
 
 run "audit_chain_key_is_admitted_exactly" {
   command = plan
   variables {
-    runtime_audit_chain_key_secret_arns = ["arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"]
+    runtime_audit_chain_key_secret_arns  = ["arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"]
+    runtime_audit_chain_key_kms_key_arns = ["arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"]
   }
   assert {
-    condition     = one([for s in jsondecode(output.runtime_boundary).Statement : s.Resource if s.Sid == "ReadAuditChainKey"]) == ["arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"]
+    condition     = contains(one([for s in jsondecode(output.runtime_boundary).Statement : s.Resource if s.Sid == "CellRuntime"]), one(var.runtime_audit_chain_key_secret_arns))
     error_message = "The workload boundary must admit exactly the operator's audit-chain key secret."
   }
+  assert {
+    condition = one([for s in jsondecode(output.runtime_boundary).Statement :
+      s.Action == ["kms:Decrypt"] &&
+      s.Resource == ["arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"] &&
+      s.Condition.StringEquals["kms:ViaService"] == "secretsmanager.us-east-1.amazonaws.com" &&
+      s.Condition.StringEquals["kms:EncryptionContext:SecretARN"] == ["arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"]
+    if s.Sid == "DecryptAuditChainKey"])
+    error_message = "Audit-chain decryption must use the exact customer key via Secrets Manager for the approved secret."
+  }
 }
 
-run "no_operation_key_ring_certificate_by_default" {
+run "no_runtime_crypto_access_by_default" {
   command = plan
   assert {
-    condition     = length([for s in jsondecode(output.runtime_boundary).Statement : s if contains(["ReadOperationKeyRingCertificate", "DecryptOperationKeyRingCertificate"], s.Sid)]) == 0
-    error_message = "An empty certificate input must grant nothing."
+    condition     = length([for s in jsondecode(output.runtime_boundary).Statement : s if contains(["UseOperationKeyRingWrappingKey", "UseSavedConnectionWrappingKey", "ReadTranscriptSigningPublicKey", "SignTranscript"], s.Sid)]) == 0
+    error_message = "Absent custody and signing inputs must grant no wrapping or signing key access."
   }
-}
-
-run "reject_wildcard_operation_key_ring_certificate" {
-  command = plan
-  variables {
-    runtime_operation_key_ring_certificate_secret_arns = ["arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-*"]
-  }
-  expect_failures = [var.runtime_operation_key_ring_certificate_secret_arns]
 }
 
 run "latest_models_are_an_exact_boundary" {
@@ -155,7 +223,7 @@ run "latest_models_are_an_exact_boundary" {
     ]
   }
   assert {
-    condition     = toset(one([for statement in jsondecode(output.runtime_boundary).Statement : statement if statement.Sid == "InvokeApprovedBedrockModels"]).Resource) == var.runtime_bedrock_model_arns && length(output.runtime_boundary) <= 6144
+    condition     = toset(one([for statement in jsondecode(output.runtime_boundary).Statement : statement if statement.Sid == "InvokeApprovedBedrockModels"]).Resource) == var.runtime_bedrock_model_arns && length(output.runtime_boundary_iam) <= 6144
     error_message = "The workload boundary grants exactly the four latest-model ARN sets and still fits the managed policy quota."
   }
 }

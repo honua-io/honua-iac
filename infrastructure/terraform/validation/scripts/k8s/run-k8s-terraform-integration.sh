@@ -76,7 +76,7 @@ HONUA_DEPLOYMENT_NAME=""
 HONUA_SERVICE_NAME=""
 K8S_HELPER_DIR=""
 K8S_ADMIN_PASSWORD=""
-K8S_MASTER_KEY=""
+HONUA_KEY_CUSTODY_VALUES_FILE="${HONUA_KEY_CUSTODY_VALUES_FILE:-}"
 
 if [[ -n "${KUBECONFIG:-}" ]]; then
   KUBECONFIG_PATH="${KUBECONFIG%%:*}"
@@ -126,7 +126,7 @@ Optional environment variables:
   HONUA_K8S_PREVIOUS_IMAGE             Previous image for upgrade/rollback validation
   HONUA_KUBECONFORM_IMAGE              Kubeconform image override for Helm manifest validation
   HONUA_ADMIN_PASSWORD                 Admin password for Helm chart secret
-  SECURITY_MASTER_KEY                  Master key for app startup
+  HONUA_KEY_CUSTODY_VALUES_FILE        Helm values file for managed keys and workload identity
   HONUA_PLATFORM_VALIDATION_SCRIPT     Optional path to honua-server/scripts/cloud/run-cloud-post-apply-validation.sh
 USAGE
 }
@@ -152,9 +152,8 @@ resolve_helm_chart_path() {
   fi
 
   candidates+=(
-    "$REPO_ROOT/infrastructure/helm/honua"
-    "$REPO_ROOT/honua-server/infrastructure/helm/honua"
-    "$(dirname "$REPO_ROOT")/honua-server/infrastructure/helm/honua"
+    "$REPO_ROOT/honua-helm/honua"
+    "$(dirname "$REPO_ROOT")/honua-helm/honua"
   )
 
   for candidate in "${candidates[@]}"; do
@@ -164,7 +163,7 @@ resolve_helm_chart_path() {
     fi
   done
 
-  log_error "Could not resolve Helm chart path. Set HONUA_HELM_CHART_PATH or check out honua-server inside or next to honua-terraform."
+  log_error "Could not resolve Helm chart path. Set HONUA_HELM_CHART_PATH or check out honua-helm inside or next to honua-iac."
   return 1
 }
 
@@ -380,11 +379,11 @@ resolve_secret_values() {
     exit 1
   fi
 
-  K8S_MASTER_KEY="${SECURITY_MASTER_KEY:-$K8S_ADMIN_PASSWORD}"
-  if (( ${#K8S_MASTER_KEY} < 32 )); then
-    log_error "SECURITY_MASTER_KEY (or HONUA_ADMIN_PASSWORD fallback) must be at least 32 characters."
+  if [[ ! -f "$HONUA_KEY_CUSTODY_VALUES_FILE" || ! -r "$HONUA_KEY_CUSTODY_VALUES_FILE" ]]; then
+    log_error "HONUA_KEY_CUSTODY_VALUES_FILE must point to a readable Helm values file for managed keys and workload identity."
     exit 1
   fi
+  HONUA_KEY_CUSTODY_VALUES_FILE="$(realpath "$HONUA_KEY_CUSTODY_VALUES_FILE")"
 }
 
 assert_idempotent_plan() {
@@ -894,7 +893,7 @@ run_helm_static_validation() {
     --set postgresql.enabled=false \
     --set-string secret.env.ConnectionStrings__DefaultConnection='Host=honua-postgis;Port=5432;Database=honua;Username=honua;Password=honua' \
     --set secret.env.HONUA_ADMIN_PASSWORD="$K8S_ADMIN_PASSWORD" \
-    --set-string secret.env.Security__ConnectionEncryption__MasterKey="$K8S_MASTER_KEY" \
+    --values "$HONUA_KEY_CUSTODY_VALUES_FILE" \
     --set image.repository="$HONUA_IMAGE_REPOSITORY" \
     --set image.tag="$HONUA_IMAGE_TAG" \
     "${pull_secret_args[@]}" >/dev/null
@@ -909,7 +908,7 @@ run_helm_static_validation() {
     --set postgresql.enabled=false \
     --set-string secret.env.ConnectionStrings__DefaultConnection='Host=honua-postgis;Port=5432;Database=honua;Username=honua;Password=honua' \
     --set secret.env.HONUA_ADMIN_PASSWORD="$K8S_ADMIN_PASSWORD" \
-    --set-string secret.env.Security__ConnectionEncryption__MasterKey="$K8S_MASTER_KEY" \
+    --values "$HONUA_KEY_CUSTODY_VALUES_FILE" \
     --set image.repository="$HONUA_IMAGE_REPOSITORY" \
     --set image.tag="$HONUA_IMAGE_TAG" \
     "${pull_secret_args[@]}" > "$rendered"
@@ -1072,7 +1071,7 @@ deploy_honua_release() {
     POSTGRESQL_ENABLED="false" \
   DEFAULT_CONNECTION_STRING="Host=honua-postgis;Port=5432;Database=honua;Username=honua;Password=honua" \
   HONUA_ADMIN_PASSWORD="$K8S_ADMIN_PASSWORD" \
-  SECURITY_MASTER_KEY="$K8S_MASTER_KEY" \
+  HONUA_KEY_CUSTODY_VALUES_FILE="$HONUA_KEY_CUSTODY_VALUES_FILE" \
   HONUA_IMAGE_REPOSITORY="$image_repository" \
   HONUA_IMAGE_TAG="$image_tag" \
   HONUA_IMAGE_PULL_SECRET_NAME="$HONUA_IMAGE_PULL_SECRET_NAME" \
