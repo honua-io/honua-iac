@@ -161,3 +161,14 @@ variable "runner_min_free_disk_gib" {
     error_message = "runner_min_free_disk_gib must be between 10 and 200."
   }
 }
+
+variable "light_runner_heartbeat_parameter" {
+  description = "Heartbeat parameter of the light runner pool in this region; full CI runs read it to decide how many test shards the pool can take."
+  type        = string
+  default     = "/honua-light-runners/heartbeat"
+
+  validation {
+    condition     = can(regex("^/[A-Za-z0-9_./-]+$", var.light_runner_heartbeat_parameter))
+    error_message = "Give an absolute SSM parameter name starting with /."
+  }
+}

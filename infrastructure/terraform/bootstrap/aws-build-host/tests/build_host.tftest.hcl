@@ -169,6 +169,10 @@ run "gate_runner_enabled" {
     error_message = "The wake role may only read the group and heartbeat and set this group's capacity."
   }
   assert {
+    condition     = toset(flatten([for statement in jsondecode(aws_iam_role_policy.gate_runner_wake[0].policy).Statement : statement.Resource if statement.Action == "ssm:GetParameter"])) == toset([aws_ssm_parameter.gate_runner_heartbeat[0].arn, local.light_runner_heartbeat_arn]) && endswith(local.light_runner_heartbeat_arn, ":parameter/honua-light-runners/heartbeat")
+    error_message = "The wake role may read only the build host's heartbeat and the light pool's heartbeat."
+  }
+  assert {
     condition     = toset([for statement in jsondecode(aws_iam_role_policy.gate_runner_host[0].policy).Statement : "${statement.Action}=${statement.Resource}"]) == toset(["ssm:GetParameter=${aws_ssm_parameter.gate_runner_app[0].arn}", "ssm:PutParameter=${aws_ssm_parameter.gate_runner_heartbeat[0].arn}"])
     error_message = "The host may only read the App credential and write its heartbeat."
   }
