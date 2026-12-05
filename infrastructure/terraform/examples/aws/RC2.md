@@ -43,10 +43,10 @@ customer inputs in `terraform.tfvars`:
   (verified Console release version). Both certificates must be issued before
   deployment. `cdn` alone deploys the distribution without a Console. Set `route53_zone_id` for managed DNS or create an
   external alias/CNAME to the output distribution domain after bundle validation.
-- Strong admin credentials and an independent connection-encryption master key
-  (null generates one only for a new installation); customer-owned operation-key
-  ring certificate and audit-chain key Secrets Manager references, as explained
-  in `terraform.tfvars.example`. Retain keys across upgrades and replacements.
+- Strong admin credentials, an audit-chain key reference in Secrets Manager,
+  and two separate retained KMS keys for the operation key ring and saved
+  connections. Supply their immutable ARNs through `managed_key_custody` in
+  `terraform.tfvars.example`. Pin an image that supports this custody contract.
 - For an existing VPC, provide its ID/CIDR and at least two public and private
   subnets. Public subnets need internet routing for ALB; private subnets need
   outbound NAT or equivalent endpoints for image pulls, logging and secrets.
@@ -83,7 +83,7 @@ production backups retained seven days. Each Fargate task uses 0.5 vCPU/1 GiB.
 Shared uploads use a private versioned S3 bucket. The preset runs
 `deployment_mode = "MultiNode"`: the tasks share jobs, leases and sessions
 through PostgreSQL and files through S3. Every task requires
-`operation_key_ring_certificate_secret_arn`.
+the key ARNs from `managed_key_custody`.
 
 ## Shared cache
 

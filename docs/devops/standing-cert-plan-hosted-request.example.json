@@ -34,8 +34,11 @@
     "gp_batch_image": "REPLACE_WITH_APPROVED_GP_WORKER_DIGEST_URI"
   },
   "secretReferences": {
-    "audit_chain_key_secret_arn": "REPLACE_WITH_APPROVED_EXISTING_AUDIT_REFERENCE",
-    "operation_key_ring_certificate_secret_arn": "REPLACE_WITH_APPROVED_EXISTING_KEY_RING_REFERENCE"
+    "audit_chain_key_secret_arn": "REPLACE_WITH_APPROVED_EXISTING_AUDIT_REFERENCE"
+  },
+  "managedKeyCustody": {
+    "key_ring_key_arn": "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001",
+    "connection_key_arn": "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
   },
   "privateStaging": {
     "directory": "/home/runner/.local/state/honua/cert-plan-stage/private"

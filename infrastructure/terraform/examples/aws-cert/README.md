@@ -299,11 +299,10 @@ off).** The placeholder above certifies the control plane only; no HTTP request
 reaches Honua (honua-server#4414 defect 3). With `ecs_alb_serve_honua = true`,
 `ecs_alb_image` must be a digest-pinned Honua server image. The task then runs
 at 1 vCPU / 2 GB, listens on 8080, health-checks `/healthz/live`, and receives
-the cert PostGIS, Redis, admin-password, master-key and key-ring secrets the
-standing Lambda uses. The ECS agent injects them through an execution-role
-grant scoped to exactly those ARNs. The service also carries the module's
-Lambda security group, which the cert PostGIS and Redis already admit, so no
-module security group changes. `real-aws-certification.yml` runs on
+the same database and admin secret references as the standing Lambda. The ECS
+execution role reads those exact secrets. Its separate task role can use each
+retained KMS key only with the corresponding Honua encryption context. The
+service uses the Lambda security group for PostgreSQL access. `real-aws-certification.yml` runs on
 GitHub-hosted runners, which cannot reach an internal ALB. Set
 `ecs_alb_internet_facing = true` (with `ecs_alb_ingress_cidrs`) to move the ALB
 to the public subnets. That **replaces the ALB, listener and listener rule**.
@@ -523,10 +522,8 @@ IAM notation below contains no account identifiers: `F` =
 `L` = `arn:<partition>:logs:<region>:<account>:log-group:/aws/lambda/honua-certrun-lambda-*`;
 `E` = the certification repository ARN; `X` = the execution-role ARN; `S` = the
 standing certification function ARN (`module.honua.lambda_function_arn`); `K` =
-the certification stack's own secret ARNs (database connection, admin password,
-connection-encryption master key, Redis connection, the explicitly supplied
-operator key-ring certificate, configured audit-chain key (when supplied), and
-the optional Pro license (2026.2 only). `T` is the optional existing transcript
+the captured secret ARNs for the database connection, admin password, configured
+audit-chain key, and optional Pro license (2026.2 only). `T` is the optional existing transcript
 signing secret ARN, and `M` is its optional exact customer-managed KMS key ARN.
 T and M belong to the preview runtime only; neither joins K or the runner's
 capture permissions. Account, region, and partition are Terraform-derived. All
@@ -587,10 +584,9 @@ The runner and the Lambda execution role are different principals. The trusted
 producer resolves its bootstrap secret references before deployment so the
 capture receipt can bind them to immutable version IDs.
 `CaptureCertificationSecretVersions` grants the existing OIDC runner
-`secretsmanager:GetSecretValue` only on exact captured secret ARNs. For older
-images, this set can include the legacy operator-owned key-ring certificate.
-With `managed_key_custody` the pair of immutable KMS key ARNs are passed as
-configuration to the runtime, and do not need a Secrets Manager version bind.
+`secretsmanager:GetSecretValue` only on exact captured secret ARNs.
+The runtime receives the two immutable wrapping-key ARNs through
+`managed_key_custody`. AWS KMS retains the key versions used for decryption.
 Enable the [retained key custody root](../../bootstrap/aws-honua-key-custody/README.md)
 for the cert account and region. The optional transcript key is likewise
 managed by KMS. The runtime boundary permits operations for the configured key
@@ -638,8 +634,8 @@ from the maintained root **before rerunning certification**:
 4. Independently review the exact private packet for the standing function
    environment reconciliation and exact OIDC/runtime secret grants. Stop on
    demo license access, wildcard reads, trust changes, replacements, deletions
-   or unrelated resource drift. The expected captured set is cert DB, admin,
-   independent master key, Redis, declared key-ring and configured audit key.
+   or unrelated resource drift. The expected captured set for this profile is the cert database, admin
+   password and configured audit key.
 
    The later governed standing-cert actuator must verify trusted signed approval
    bound to these exact saved bytes and `plan_metadata_digest`, context/state,

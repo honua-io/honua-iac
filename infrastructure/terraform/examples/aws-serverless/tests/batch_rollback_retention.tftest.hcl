@@ -109,6 +109,10 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+  }
   enable_gp_batch = true
   gp_batch_image  = "ghcr.io/honua-io/honua-server@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   # Recommended in Production; unset only plans with a check warning.
@@ -117,11 +121,10 @@ variables {
   honua_image_uri      = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   honua_admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
   # checkov:skip=CKV_SECRET_6: Synthetic test-only database password for mocked providers, not a credential.
-  db_password                               = "Synthetic-Terraform-Test-Db-4721aA1"
-  redis_enabled                             = true
-  redis_auth_token                          = "aaaaAAAA1111&&&&aaaaAAAA1111&&&&"
-  operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-  enable_postgis                            = false
+  db_password      = "Synthetic-Terraform-Test-Db-4721aA1"
+  redis_enabled    = true
+  redis_auth_token = "aaaaAAAA1111&&&&aaaaAAAA1111&&&&"
+  enable_postgis   = false
 }
 
 

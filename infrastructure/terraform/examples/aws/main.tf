@@ -7,20 +7,18 @@ provider "aws" {
 }
 
 module "honua" {
-  cdn                                               = var.cdn
-  autoscaling_requests_per_target                   = var.autoscaling_requests_per_target
-  db_instance_class                                 = var.db_instance_class
-  static_console                                    = var.static_console
-  postgis_bootstrap_image                           = var.postgis_bootstrap_image
-  file_storage_aws_s3_create_bucket                 = var.file_storage_aws_s3_create_bucket
-  file_storage_aws_s3_force_destroy                 = var.file_storage_aws_s3_force_destroy
-  db_engine_version                                 = var.db_engine_version
-  managed_key_custody                               = var.managed_key_custody
-  transcript_signing                                = var.transcript_signing
-  operation_key_ring_certificate_secret_arn         = var.operation_key_ring_certificate_secret_arn
-  operation_key_ring_certificate_secret_kms_key_arn = var.operation_key_ring_certificate_secret_kms_key_arn
-  audit_chain_key_secret_arn                        = var.audit_chain_key_secret_arn
-  audit_chain_key_secret_kms_key_arn                = var.audit_chain_key_secret_kms_key_arn
+  cdn                                = var.cdn
+  autoscaling_requests_per_target    = var.autoscaling_requests_per_target
+  db_instance_class                  = var.db_instance_class
+  static_console                     = var.static_console
+  postgis_bootstrap_image            = var.postgis_bootstrap_image
+  file_storage_aws_s3_create_bucket  = var.file_storage_aws_s3_create_bucket
+  file_storage_aws_s3_force_destroy  = var.file_storage_aws_s3_force_destroy
+  db_engine_version                  = var.db_engine_version
+  managed_key_custody                = var.managed_key_custody
+  transcript_signing                 = var.transcript_signing
+  audit_chain_key_secret_arn         = var.audit_chain_key_secret_arn
+  audit_chain_key_secret_kms_key_arn = var.audit_chain_key_secret_kms_key_arn
 
   permissions_boundary_arn = var.permissions_boundary_arn
   source                   = "../../modules/aws-ecs"
@@ -68,7 +66,6 @@ module "honua" {
   pro_license_trusted_public_key           = var.pro_license_trusted_public_key
   task_cpu_architecture                    = var.task_cpu_architecture
   admin_password                           = var.honua_admin_password
-  connection_encryption_master_key         = var.honua_connection_encryption_master_key
   db_password                              = var.db_password
   existing_db_endpoint                     = local.install_db_host
   existing_db_connection_string            = var.existing_db_connection_string

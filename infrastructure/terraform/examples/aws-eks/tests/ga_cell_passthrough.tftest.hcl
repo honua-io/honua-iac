@@ -57,6 +57,10 @@ mock_provider "random" {}
 
 # The harness's base inputs (e2e/targets/aws_eks.py _tf_vars).
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+  }
   region                                   = "us-east-1"
   name_prefix                              = "honuaeksr123456"
   environment                              = "it"
@@ -83,15 +87,14 @@ run "ga_cell_redis_on" {
   command = plan
 
   variables {
-    honua_admin_password                      = "Honua-Cert-Admin-Aa1!xxxxxxxxxxxxxxxx"
-    enable_redis                              = true
-    operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/operation-key-ring-zDn618"
-    enable_postgis                            = true
-    db_publicly_accessible                    = true
-    db_additional_ingress_cidrs               = ["203.0.113.10/32"]
-    rds_deletion_protection                   = false
-    kubernetes_namespace                      = "honua-cert"
-    gp_job_image                              = "ghcr.io/honua-io/honua-server@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    honua_admin_password        = "Honua-Cert-Admin-Aa1!xxxxxxxxxxxxxxxx"
+    enable_redis                = true
+    enable_postgis              = true
+    db_publicly_accessible      = true
+    db_additional_ingress_cidrs = ["203.0.113.10/32"]
+    rds_deletion_protection     = false
+    kubernetes_namespace        = "honua-cert"
+    gp_job_image                = "ghcr.io/honua-io/honua-server@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     operations_policy_rules = [
       { operation_id = "*", role = "scoped-admin-key", decision = "Allow", reason = "Release cell: scoped admin keys run typed operations" },
       { operation_id = "*", role = "admin", decision = "Allow", reason = "Release cell: bootstrap and full admins run typed operations" },
@@ -102,13 +105,13 @@ run "ga_cell_redis_on" {
   }
 
   assert {
-    condition     = output.redis_enabled && output.postgis_enabled && output.operation_key_ring_certificate_secret_arn == "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/operation-key-ring-zDn618"
+    condition     = output.redis_enabled && output.postgis_enabled && output.honua_server_environment["Operations__SecretChannel__AwsKmsKeyArn"] == var.managed_key_custody.key_ring_key_arn
     error_message = "Redis, PostGIS and the key ring must reach the module."
   }
 
   assert {
     condition = (
-      output.honua_server_environment["Operations__SecretChannel__KeyRingCertificatePkcs12"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/operation-key-ring-zDn618" &&
+      output.honua_server_environment["Operations__SecretChannel__AwsKmsConnectionKeyArn"] == var.managed_key_custody.connection_key_arn &&
       output.honua_server_environment["AuditLog__ChainVerification__Key"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/audit-chain-key-RLtpME" &&
       output.honua_server_environment["Operations__Policy__Rules__1__Role"] == "admin" &&
       output.honua_server_environment["ControlPlane__Kubernetes__DefaultNamespace"] == "honua-cert" &&
@@ -122,7 +125,12 @@ run "ga_cell_redis_on" {
       output.chart_config_env["Cors__AllowedOrigins__0"] == "http://127.0.0.1:18099" &&
       output.chart_config_env["Operations__Policy__Rules__0__Role"] == "scoped-admin-key" &&
       output.chart_config_env["ControlPlane__Kubernetes__DefaultServiceAccount"] == "honua-gp-job" &&
-      output.chart_config_env["Operations__SecretChannel__KeyRingCertificatePkcs12"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/operation-key-ring-zDn618" &&
+      output.chart_managed_keys.provider == "AwsKms" &&
+      output.chart_managed_keys.aws.keyRingKeyArn == var.managed_key_custody.key_ring_key_arn &&
+      output.chart_managed_keys.aws.connectionKeyArn == var.managed_key_custody.connection_key_arn &&
+      !contains(keys(output.chart_config_env), "Operations__SecretChannel__KeyRingProvider") &&
+      !contains(keys(output.chart_config_env), "Operations__SecretChannel__AwsKmsKeyArn") &&
+      !contains(keys(output.chart_config_env), "Operations__SecretChannel__AwsKmsConnectionKeyArn") &&
       !contains(keys(output.chart_config_env), "ConnectionStrings__DefaultConnection") &&
       !contains(keys(output.chart_config_env), "HONUA_ADMIN_PASSWORD") &&
       !contains(keys(output.chart_config_env), "Security__ConnectionEncryption__MasterKey") &&

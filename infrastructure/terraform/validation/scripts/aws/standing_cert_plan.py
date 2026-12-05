@@ -845,10 +845,18 @@ def produce(request_path, repository):
     require(required_images <= images.keys() and images == request["imagePins"]
             and all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]+@sha256:" + SHA, v)
                     for v in images.values()), "image-input-invalid")
-    for key in ("audit_chain_key_secret_arn", "operation_key_ring_certificate_secret_arn"):
-        require(variables.get(key) == request["secretReferences"][key]
-                and re.fullmatch(rf"arn:aws:secretsmanager:{request['region']}:{request['accountId']}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{{6}}", variables[key]),
-                "secret-reference-invalid")
+    audit_arn = variables.get("audit_chain_key_secret_arn")
+    target = f"{request['region']}:{request['accountId']}"
+    require(isinstance(audit_arn, str) and request.get("secretReferences") == {"audit_chain_key_secret_arn": audit_arn}
+            and re.fullmatch(rf"arn:aws:secretsmanager:{target}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{{6}}", audit_arn),
+            "secret-reference-invalid")
+    custody = variables.get("managed_key_custody")
+    key_id = r"(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|mrk-[0-9a-f]{32})"
+    require(isinstance(custody, dict) and custody == request.get("managedKeyCustody")
+            and custody.keys() == {"key_ring_key_arn", "connection_key_arn"}
+            and all(isinstance(arn, str) and re.fullmatch(rf"arn:aws:kms:{target}:key/{key_id}", arn)
+                    for arn in custody.values())
+            and custody["key_ring_key_arn"] != custody["connection_key_arn"], "managed-key-custody-invalid")
     # Hidden auto inputs would undermine the explicitly approved proposal.
     auto = [*root.glob("*.auto.tfvars*"), root / "terraform.tfvars", root / "terraform.tfvars.json"]
     require(not any(p.exists() and p != var_file for p in auto), "implicit-input-refused")

@@ -179,7 +179,8 @@ MultiNode prerequisites:
 - `deployment_mode = "MultiNode"`;
 - shared cloud file storage: `AwsS3` with an existing bucket for ECS, or
   `AzureBlob` with an existing storage connection string and container for ACA.
-  The ECS module also requires an operator-owned operation key-ring certificate.
+  The ECS module requires two retained KMS keys. Supply immutable ARNs for
+  the operation key ring and saved connection secrets.
 
 Jobs, leases and sessions are rows in PostgreSQL. The ECS module does not
 provision a cache. The Azure Container Apps module may still take a Redis
@@ -202,8 +203,11 @@ Operators who template their own root module (instead of using the in-repo
 
 ```hcl
 module "honua" {
-  source = "git::https://github.com/honua-io/honua-iac.git//infrastructure/terraform/modules/aws-ecs?ref=v0.6.1"
-  connection_encryption_master_key = null # New deployments only; upgrades must supply the current key
+  source = "git::https://github.com/honua-io/honua-iac.git//infrastructure/terraform/modules/aws-ecs?ref=<reviewed-managed-key-release>"
+  managed_key_custody = {
+    key_ring_key_arn   = var.key_ring_key_arn
+    connection_key_arn = var.connection_key_arn
+  }
   # ...module inputs...
 }
 ```

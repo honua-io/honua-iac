@@ -30,8 +30,6 @@ ENVIRONMENT="${AWS_TF_ENVIRONMENT:-it}"
 NAME_PREFIX_BASE="${AWS_TF_NAME_PREFIX_BASE:-h$(date -u +%m%d%H%M)$((RANDOM % 10))}"
 USE_AOT="${HONUA_USE_AOT:-false}"
 ECS_IMAGE="${HONUA_AWS_ECS_IMAGE:-}"
-ECS_KEY_RING_CERTIFICATE_SECRET_ARN="${HONUA_AWS_OPERATION_KEY_RING_CERTIFICATE_SECRET_ARN:-}"
-ECS_KEY_RING_CERTIFICATE_SECRET_KMS_KEY_ARN="${HONUA_AWS_OPERATION_KEY_RING_CERTIFICATE_SECRET_KMS_KEY_ARN:-}"
 SERVERLESS_IMAGE="${HONUA_AWS_SERVERLESS_IMAGE:-}"
 ECS_PREVIOUS_IMAGE="${HONUA_AWS_ECS_PREVIOUS_IMAGE:-}"
 SERVERLESS_PREVIOUS_IMAGE="${HONUA_AWS_SERVERLESS_PREVIOUS_IMAGE:-}"
@@ -63,7 +61,6 @@ DB_INGRESS_CIDR="${HONUA_AWS_DB_INGRESS_CIDR:-}"
 HTTP_INGRESS_CIDR="${HONUA_AWS_HTTP_INGRESS_CIDR:-}"
 EXISTING_DB_ENDPOINT="${HONUA_AWS_EXISTING_DB_ENDPOINT:-}"
 EXISTING_DB_CONNECTION_STRING="${HONUA_AWS_EXISTING_DB_CONNECTION_STRING:-}"
-EXISTING_REDIS_CONNECTION_STRING="${HONUA_AWS_EXISTING_REDIS_CONNECTION_STRING:-}"
 EXISTING_VPC_ID="${HONUA_AWS_EXISTING_VPC_ID:-}"
 EXISTING_VPC_CIDR="${HONUA_AWS_EXISTING_VPC_CIDR:-}"
 EXISTING_PUBLIC_SUBNET_IDS="${HONUA_AWS_EXISTING_PUBLIC_SUBNET_IDS:-}"
@@ -127,7 +124,6 @@ Options:
   --http-ingress-cidr <cidr>           CIDR allowed to reach the ECS ALB over HTTP during validation
   --existing-db-endpoint <endpoint>    Reuse existing PostgreSQL endpoint
   --existing-db-connection <string>    Reuse existing PostgreSQL connection string
-  --existing-redis-connection <str>    Reuse existing Redis connection string
   --existing-vpc-id <vpc-id>           Reuse existing VPC ID
   --existing-vpc-cidr <cidr>           CIDR for existing VPC
   --existing-public-subnets <json>     JSON list of existing public subnet IDs
@@ -157,7 +153,8 @@ Required environment variables:
   HONUA_ADMIN_PASSWORD (at least 32 chars)
   HONUA_DB_PASSWORD
   HONUA_AWS_ECS_IMAGE (when --stack ecs|both)
-  HONUA_AWS_OPERATION_KEY_RING_CERTIFICATE_SECRET_ARN (when --stack ecs|serverless|both; separately provisioned PKCS#12 secret ARN)
+  HONUA_AWS_KEY_RING_KMS_KEY_ARN (retained key for the operation key ring, app stacks)
+  HONUA_AWS_CONNECTION_KMS_KEY_ARN (separate retained key for saved connections, app stacks)
   HONUA_AWS_ECS_CANARY_ENABLED
   HONUA_AWS_ECS_CANARY_IMAGE
   HONUA_AWS_ECS_CANARY_DESIRED_COUNT
@@ -168,10 +165,8 @@ Required environment variables:
 
 Optional environment variables:
   AWS_SESSION_TOKEN
-  HONUA_AWS_OPERATION_KEY_RING_CERTIFICATE_SECRET_KMS_KEY_ARN (customer-managed key ARN)
   HONUA_AWS_EXISTING_DB_ENDPOINT
   HONUA_AWS_EXISTING_DB_CONNECTION_STRING
-  HONUA_AWS_EXISTING_REDIS_CONNECTION_STRING
   HONUA_AWS_HTTP_INGRESS_CIDR
   HONUA_AWS_EXISTING_VPC_ID
   HONUA_AWS_EXISTING_VPC_CIDR
@@ -219,10 +214,32 @@ require_env() {
   done
 }
 
+validate_managed_key_custody() {
+  require_env HONUA_AWS_KEY_RING_KMS_KEY_ARN HONUA_AWS_CONNECTION_KMS_KEY_ARN
+  local key_id='([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})'
+  local arn_pattern="^arn:aws[a-z-]*:kms:${REGION}:[0-9]{12}:key/$key_id$"
+  local ring="$HONUA_AWS_KEY_RING_KMS_KEY_ARN" connection="$HONUA_AWS_CONNECTION_KMS_KEY_ARN"
+  if [[ ! "$ring" =~ $arn_pattern || ! "$connection" =~ $arn_pattern ||
+        "$ring" == "$connection" || "${ring%:key/*}" != "${connection%:key/*}" ]]; then
+    log_error "Provide two distinct immutable KMS key ARNs in the deployment account and region ($REGION)."
+    return 1
+  fi
+}
+
+set_managed_key_custody() {
+  validate_managed_key_custody || return 1
+  local custody
+  custody="$(jq -cn --arg ring "$HONUA_AWS_KEY_RING_KMS_KEY_ARN" --arg connection "$HONUA_AWS_CONNECTION_KMS_KEY_ARN" \
+    '{key_ring_key_arn:$ring,connection_key_arn:$connection}')" || return 1
+  export TF_VAR_managed_key_custody="$custody"
+}
+
 validate_requested_images() {
+  if [[ "$STACK" != "data" ]]; then
+    validate_managed_key_custody || exit 1
+  fi
   source "$SCRIPT_DIR/../shared/certification-images.sh"
   if [[ "$STACK" == "ecs" || "$STACK" == "both" ]]; then
-    require_env HONUA_AWS_OPERATION_KEY_RING_CERTIFICATE_SECRET_ARN
     require_digest_image ECS_IMAGE "$ECS_IMAGE" || exit 1
     [[ -z "$ECS_CANARY_IMAGE" ]] || require_digest_image ECS_CANARY_IMAGE "$ECS_CANARY_IMAGE" || exit 1
     if [[ "$RUN_UPGRADE_ROLLBACK" == "true" ]]; then
@@ -232,7 +249,6 @@ validate_requested_images() {
     fi
   fi
   if [[ "$STACK" == "serverless" || "$STACK" == "both" ]]; then
-    require_env HONUA_AWS_OPERATION_KEY_RING_CERTIFICATE_SECRET_ARN
     require_digest_image SERVERLESS_IMAGE "$SERVERLESS_IMAGE" || exit 1
     if [[ "$RUN_UPGRADE_ROLLBACK" == "true" ]]; then
       require_revision_pair "$SERVERLESS_PREVIOUS_IMAGE" "$SERVERLESS_IMAGE" || exit 1
@@ -388,36 +404,6 @@ ensure_existing_db_connection_string_shape() {
   fi
 }
 
-ensure_existing_redis_connection_string_shape() {
-  local normalized=""
-
-  if [[ -z "$EXISTING_REDIS_CONNECTION_STRING" ]]; then
-    return 0
-  fi
-
-  normalized="$(printf '%s' "$EXISTING_REDIS_CONNECTION_STRING" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-
-  if [[ "$normalized" == \"*\" && "$normalized" == *\" ]]; then
-    normalized="${normalized:1:${#normalized}-2}"
-  fi
-
-  if [[ "$normalized" == \'*\' && "$normalized" == *\' ]]; then
-    normalized="${normalized:1:${#normalized}-2}"
-  fi
-
-  if [[ "$normalized" != "$EXISTING_REDIS_CONNECTION_STRING" ]]; then
-    log_info "Normalized reused AWS Redis connection string before Terraform apply"
-    EXISTING_REDIS_CONNECTION_STRING="$normalized"
-  fi
-
-  if [[ "$EXISTING_REDIS_CONNECTION_STRING" == *","* && "$EXISTING_REDIS_CONNECTION_STRING" == *"password="* && "$EXISTING_REDIS_CONNECTION_STRING" != -* ]]; then
-    return 0
-  fi
-
-  log_error "Reused AWS Redis connection string is invalid. Expected '<host>:6379,password=...,ssl=true'."
-  exit 1
-}
-
 resolve_db_password_for_checks() {
   DB_PASSWORD_EFFECTIVE="$HONUA_DB_PASSWORD"
 
@@ -435,7 +421,6 @@ resolve_db_password_for_checks() {
 validate_admin_password() {
   if (( ${#HONUA_ADMIN_PASSWORD} < 32 )); then
     log_error "HONUA_ADMIN_PASSWORD must be at least 32 characters."
-    log_error "Reason: this value is used for both HONUA_ADMIN_PASSWORD and Security__ConnectionEncryption__MasterKey in Terraform app modules."
     exit 1
   fi
 }
@@ -554,10 +539,6 @@ parse_args() {
         ;;
       --existing-db-connection)
         EXISTING_DB_CONNECTION_STRING="$2"
-        shift 2
-        ;;
-      --existing-redis-connection)
-        EXISTING_REDIS_CONNECTION_STRING="$2"
         shift 2
         ;;
       --existing-vpc-id)
@@ -784,7 +765,7 @@ run_tf() {
       -e TF_VAR_environment \
       -e TF_VAR_name_prefix \
       -e TF_VAR_honua_admin_password \
-      -e TF_VAR_honua_connection_encryption_master_key \
+      -e TF_VAR_managed_key_custody \
       -e TF_VAR_db_password \
       -e TF_VAR_existing_db_endpoint \
       -e TF_VAR_existing_db_connection_string \
@@ -801,9 +782,6 @@ run_tf() {
       -e TF_VAR_honua_image_uri \
       -e TF_VAR_enable_postgis \
       -e TF_VAR_redis_enabled \
-      -e TF_VAR_redis_connection_string \
-      -e TF_VAR_operation_key_ring_certificate_secret_arn \
-      -e TF_VAR_operation_key_ring_certificate_secret_kms_key_arn \
       -e TF_VAR_db_publicly_accessible \
       -e TF_VAR_db_additional_ingress_cidrs \
       -e TF_VAR_desired_count \
@@ -1673,13 +1651,7 @@ run_quota_preflight() {
 
   required=0
   needs_data_stack=false
-  if [[ "$STACK" == "data" ]]; then
-    needs_data_stack=true
-  elif [[ "$STACK" == "ecs" ]]; then
-    if ! ecs_reuses_postgres_without_redis; then
-      needs_data_stack=true
-    fi
-  elif [[ -z "$EXISTING_DB_CONNECTION_STRING" || -z "$EXISTING_REDIS_CONNECTION_STRING" || -z "$EXISTING_VPC_ID" ]]; then
+  if [[ "$STACK" == "data" ]] || ! has_existing_data_inputs; then
     needs_data_stack=true
   fi
 
@@ -1706,7 +1678,7 @@ validate_existing_resource_inputs() {
   local any_existing
   any_existing=false
 
-  if [[ -n "$EXISTING_DB_ENDPOINT" || -n "$EXISTING_DB_CONNECTION_STRING" || -n "$EXISTING_REDIS_CONNECTION_STRING" || -n "$EXISTING_VPC_ID" || -n "$EXISTING_VPC_CIDR" || -n "$EXISTING_PUBLIC_SUBNET_IDS" || -n "$EXISTING_PRIVATE_SUBNET_IDS" ]]; then
+  if [[ -n "$EXISTING_DB_ENDPOINT" || -n "$EXISTING_DB_CONNECTION_STRING" || -n "$EXISTING_VPC_ID" || -n "$EXISTING_VPC_CIDR" || -n "$EXISTING_PUBLIC_SUBNET_IDS" || -n "$EXISTING_PRIVATE_SUBNET_IDS" ]]; then
     any_existing=true
   fi
 
@@ -1720,42 +1692,15 @@ validate_existing_resource_inputs() {
     exit 1
   fi
 
-  if [[ "$any_existing" == "true" ]]; then
-    local require_redis=true
-    if [[ "$STACK" == "ecs" ]]; then
-      require_redis=false
-    fi
-    if [[ -z "$EXISTING_DB_ENDPOINT" || -z "$EXISTING_DB_CONNECTION_STRING" || -z "$EXISTING_VPC_ID" || -z "$EXISTING_VPC_CIDR" || -z "$EXISTING_PUBLIC_SUBNET_IDS" || -z "$EXISTING_PRIVATE_SUBNET_IDS" ]] ||
-      { [[ "$require_redis" == "true" ]] && [[ -z "$EXISTING_REDIS_CONNECTION_STRING" ]]; }; then
-      if [[ "$STACK" == "ecs" ]]; then
-        log_error "When reusing AWS data for ECS, all values are required: DB endpoint/connection, VPC ID/CIDR, and public/private subnet lists"
-      else
-        log_error "When reusing AWS data, all values are required: DB endpoint/connection, Redis connection, VPC ID/CIDR, and public/private subnet lists"
-      fi
-      exit 1
-    fi
+  if [[ "$any_existing" == "true" ]] && ! has_existing_data_inputs; then
+    log_error "Reusing AWS data requires the DB endpoint and connection, VPC ID and CIDR, and public and private subnet lists."
+    exit 1
   fi
-}
-
-# ECS shared state is PostgreSQL. A caller can reuse an existing database and VPC
-# without a Redis connection. Data and serverless stacks still require one.
-ecs_reuses_postgres_without_redis() {
-  [[ "$STACK" == "ecs" &&
-    -n "$EXISTING_DB_ENDPOINT" &&
-    -n "$EXISTING_DB_CONNECTION_STRING" &&
-    -n "$EXISTING_VPC_ID" &&
-    -n "$EXISTING_VPC_CIDR" &&
-    -n "$EXISTING_PUBLIC_SUBNET_IDS" &&
-    -n "$EXISTING_PRIVATE_SUBNET_IDS" ]]
 }
 
 has_existing_data_inputs() {
-  if ecs_reuses_postgres_without_redis; then
-    return 0
-  fi
   [[ -n "$EXISTING_DB_ENDPOINT" &&
     -n "$EXISTING_DB_CONNECTION_STRING" &&
-    -n "$EXISTING_REDIS_CONNECTION_STRING" &&
     -n "$EXISTING_VPC_ID" &&
     -n "$EXISTING_VPC_CIDR" &&
     -n "$EXISTING_PUBLIC_SUBNET_IDS" &&
@@ -2068,7 +2013,7 @@ load_data_reuse_cache() {
         fi
         format_seen=true
         ;;
-      EXISTING_DB_ENDPOINT|EXISTING_DB_CONNECTION_STRING|EXISTING_REDIS_CONNECTION_STRING|EXISTING_VPC_ID|EXISTING_VPC_CIDR|EXISTING_PUBLIC_SUBNET_IDS|EXISTING_PRIVATE_SUBNET_IDS)
+      EXISTING_DB_ENDPOINT|EXISTING_DB_CONNECTION_STRING|EXISTING_VPC_ID|EXISTING_VPC_CIDR|EXISTING_PUBLIC_SUBNET_IDS|EXISTING_PRIVATE_SUBNET_IDS)
         if ! cache_decode_into_var "$key" "$value"; then
           log_warn "Failed decoding AWS data cache key '$key' in $DATA_CACHE_FILE"
           return
@@ -2109,7 +2054,6 @@ persist_data_reuse_cache() {
 HONUA_CACHE_FORMAT=$DATA_CACHE_FORMAT
 EXISTING_DB_ENDPOINT=$(cache_encode_value "$EXISTING_DB_ENDPOINT")
 EXISTING_DB_CONNECTION_STRING=$(cache_encode_value "$EXISTING_DB_CONNECTION_STRING")
-EXISTING_REDIS_CONNECTION_STRING=$(cache_encode_value "$EXISTING_REDIS_CONNECTION_STRING")
 EXISTING_VPC_ID=$(cache_encode_value "$EXISTING_VPC_ID")
 EXISTING_VPC_CIDR=$(cache_encode_value "$EXISTING_VPC_CIDR")
 EXISTING_PUBLIC_SUBNET_IDS=$(cache_encode_value "$EXISTING_PUBLIC_SUBNET_IDS")
@@ -2137,14 +2081,12 @@ set_common_tf_vars() {
   EXPIRES_AT_UTC="$(date -u -d "+${TTL_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)"
 
   ensure_existing_db_connection_string_shape
-  ensure_existing_redis_connection_string_shape
 
   export AWS_REGION="$REGION"
   export AWS_DEFAULT_REGION="$REGION"
   export TF_VAR_region="$REGION"
   export TF_VAR_environment="$ENVIRONMENT"
   export TF_VAR_honua_admin_password="$HONUA_ADMIN_PASSWORD"
-  export TF_VAR_honua_connection_encryption_master_key="$HONUA_ADMIN_PASSWORD"
   export TF_VAR_db_password="$HONUA_DB_PASSWORD"
   export TF_VAR_existing_db_endpoint="$EXISTING_DB_ENDPOINT"
   export TF_VAR_existing_db_connection_string="$EXISTING_DB_CONNECTION_STRING"
@@ -2155,13 +2097,6 @@ set_common_tf_vars() {
   export TF_VAR_enable_postgis="true"
   export TF_VAR_postgis_readiness_max_attempts="$POSTGIS_READINESS_MAX_ATTEMPTS"
   export TF_VAR_postgis_readiness_sleep_seconds="$POSTGIS_READINESS_SLEEP_SECONDS"
-  export TF_VAR_redis_enabled="true"
-  export TF_VAR_redis_connection_string="$EXISTING_REDIS_CONNECTION_STRING"
-  if [[ -n "$EXISTING_REDIS_CONNECTION_STRING" && -n "$EXISTING_VPC_CIDR" ]]; then
-    export TF_VAR_redis_connection_cidrs="[\"$EXISTING_VPC_CIDR\"]"
-  else
-    export TF_VAR_redis_connection_cidrs="[]"
-  fi
   export TF_VAR_db_publicly_accessible="true"
   export TF_VAR_allow_http_ingress_cidrs="[\"$HTTP_INGRESS_CIDR\"]"
   if [[ -n "$EXISTING_DB_CONNECTION_STRING" ]]; then
@@ -2177,8 +2112,7 @@ set_ecs_tf_vars() {
   set_common_tf_vars "ecs"
   export TF_VAR_name_prefix="$ECS_NAME_PREFIX"
   export TF_VAR_honua_image="$ECS_IMAGE"
-  export TF_VAR_operation_key_ring_certificate_secret_arn="$ECS_KEY_RING_CERTIFICATE_SECRET_ARN"
-  export TF_VAR_operation_key_ring_certificate_secret_kms_key_arn="$ECS_KEY_RING_CERTIFICATE_SECRET_KMS_KEY_ARN"
+  set_managed_key_custody || return 1
   export TF_VAR_desired_count="$ECS_DESIRED_COUNT"
   export TF_VAR_alb_deletion_protection="false"
   export TF_VAR_alb_access_logs_enabled="false"
@@ -2192,24 +2126,17 @@ set_ecs_tf_vars() {
 
   unset TF_VAR_honua_image_uri
   unset TF_VAR_skip_migrations
-  # The shared exporter sets Redis variables for the data and serverless stacks.
-  # The ECS root does not declare them, so clear them before its plan.
   unset TF_VAR_redis_enabled
-  unset TF_VAR_redis_connection_string
-  unset TF_VAR_redis_connection_cidrs
-  unset TF_VAR_shared_state_backend
-  unset TF_VAR_redis_node_type
 }
 
 set_serverless_tf_vars() {
   ensure_existing_vpc_private_egress
   set_common_tf_vars "serverless"
+  export TF_VAR_redis_enabled="false"
   export TF_VAR_name_prefix="$SERVERLESS_NAME_PREFIX"
   export TF_VAR_honua_image_uri="$SERVERLESS_IMAGE"
   export TF_VAR_skip_migrations="true"
-  # Redis-on Lambda carries only an aws:secretsmanager: reference to this secret.
-  export TF_VAR_operation_key_ring_certificate_secret_arn="$ECS_KEY_RING_CERTIFICATE_SECRET_ARN"
-  export TF_VAR_operation_key_ring_certificate_secret_kms_key_arn="$ECS_KEY_RING_CERTIFICATE_SECRET_KMS_KEY_ARN"
+  set_managed_key_custody || return 1
 
   unset TF_VAR_honua_image
   unset TF_VAR_desired_count
@@ -2233,7 +2160,8 @@ set_data_tf_vars() {
   export TF_VAR_existing_private_subnet_ids="[]"
   export TF_VAR_db_publicly_accessible="true"
   export TF_VAR_db_additional_ingress_cidrs="[\"$DB_INGRESS_CIDR\"]"
-  export TF_VAR_redis_enabled="true"
+  export TF_VAR_redis_enabled="false"
+  unset TF_VAR_managed_key_custody
 
   unset TF_VAR_honua_image
   unset TF_VAR_honua_image_uri
@@ -2248,7 +2176,7 @@ set_data_tf_vars() {
 }
 
 apply_data_stack() {
-  log_info "Applying AWS data stack (RDS + Redis)"
+  log_info "Applying AWS data stack (PostgreSQL)"
   set_data_tf_vars
 
   run_tf -chdir=examples/aws-data init -input=false -no-color
@@ -2256,14 +2184,13 @@ apply_data_stack() {
 
   EXISTING_DB_ENDPOINT="$(run_tf -chdir=examples/aws-data output -raw db_endpoint)"
   EXISTING_DB_CONNECTION_STRING="$(run_tf -chdir=examples/aws-data output -raw db_connection_string)"
-  EXISTING_REDIS_CONNECTION_STRING="$(run_tf -chdir=examples/aws-data output -raw redis_connection_string)"
   EXISTING_VPC_ID="$(run_tf -chdir=examples/aws-data output -raw vpc_id)"
   EXISTING_VPC_CIDR="$(run_tf -chdir=examples/aws-data output -raw vpc_cidr)"
   EXISTING_PUBLIC_SUBNET_IDS="$(run_tf -chdir=examples/aws-data output -json public_subnet_ids | tr -d '\n')"
   EXISTING_PRIVATE_SUBNET_IDS="$(run_tf -chdir=examples/aws-data output -json private_subnet_ids | tr -d '\n')"
 
-  if [[ -z "$EXISTING_DB_ENDPOINT" || -z "$EXISTING_DB_CONNECTION_STRING" || -z "$EXISTING_REDIS_CONNECTION_STRING" || -z "$EXISTING_VPC_ID" || -z "$EXISTING_VPC_CIDR" || -z "$EXISTING_PUBLIC_SUBNET_IDS" || -z "$EXISTING_PRIVATE_SUBNET_IDS" ]]; then
-    log_error "AWS data stack output validation failed (missing DB/Redis/VPC output)"
+  if [[ -z "$EXISTING_DB_ENDPOINT" || -z "$EXISTING_DB_CONNECTION_STRING" || -z "$EXISTING_VPC_ID" || -z "$EXISTING_VPC_CIDR" || -z "$EXISTING_PUBLIC_SUBNET_IDS" || -z "$EXISTING_PRIVATE_SUBNET_IDS" ]]; then
+    log_error "AWS data stack output validation failed (missing DB/VPC output)"
     return 1
   fi
 
@@ -2473,7 +2400,6 @@ apply_ecs_stack() {
 apply_serverless_stack() {
   local url
   local db_endpoint
-  local redis_connection
   local tf_output_json
   local previous_live_revision
   local desired_revision
@@ -2501,12 +2427,6 @@ apply_serverless_stack() {
 
     url="$(run_tf -chdir=examples/aws-serverless output -raw honua_url)"
     db_endpoint="$(run_tf -chdir=examples/aws-serverless output -raw db_endpoint)"
-    redis_connection="$(run_tf -chdir=examples/aws-serverless output -raw redis_connection_string)"
-
-    if [[ -z "$redis_connection" || "$redis_connection" == "null" ]]; then
-      log_error "Redis connection string was empty for serverless stack"
-      return 1
-    fi
 
     run_serverless_checks "$url" "$db_endpoint"
     previous_live_revision="$(run_tf -chdir=examples/aws-serverless output -raw control_plane_current_revision)"
@@ -2531,12 +2451,6 @@ apply_serverless_stack() {
 
     url="$(run_tf -chdir=examples/aws-serverless output -raw honua_url)"
     db_endpoint="$(run_tf -chdir=examples/aws-serverless output -raw db_endpoint)"
-    redis_connection="$(run_tf -chdir=examples/aws-serverless output -raw redis_connection_string)"
-
-    if [[ -z "$redis_connection" || "$redis_connection" == "null" ]]; then
-      log_error "Redis connection string was empty for serverless stack"
-      return 1
-    fi
 
     run_serverless_checks "$url" "$db_endpoint"
   fi
@@ -2765,7 +2679,7 @@ main() {
   fi
 
   if has_existing_data_inputs; then
-    log_info "Using caller-provided DB/Redis/VPC data stack inputs"
+    log_info "Using caller-provided DB/VPC data stack inputs"
     DATA_CREATED=false
   else
     apply_data_stack

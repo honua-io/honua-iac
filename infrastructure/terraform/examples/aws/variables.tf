@@ -46,13 +46,6 @@ variable "honua_admin_password" {
   sensitive   = true
 }
 
-variable "honua_connection_encryption_master_key" {
-  description = "Required connection-key decision. Set null only for a new deployment; existing deployments must set their current key before upgrading."
-  type        = string
-  sensitive   = true
-  nullable    = true
-}
-
 variable "db_password" {
   description = "PostgreSQL admin password used for deterministic integration tests."
   type        = string
@@ -284,29 +277,6 @@ variable "audit_chain_key_secret_arn" {
   nullable    = false
 }
 
-variable "operation_key_ring_certificate_secret_kms_key_arn" {
-  description = "Customer-managed KMS key ARN encrypting the operation key-ring certificate secret. Leave empty for the AWS-managed aws/secretsmanager key. Granted to the execution role when the certificate secret ARN is set."
-  type        = string
-  default     = ""
-  nullable    = false
-
-  validation {
-    condition     = var.operation_key_ring_certificate_secret_kms_key_arn == "" || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$", var.operation_key_ring_certificate_secret_kms_key_arn))
-    error_message = "operation_key_ring_certificate_secret_kms_key_arn must be an exact KMS key ARN or empty."
-  }
-}
-
-variable "operation_key_ring_certificate_secret_arn" {
-  description = "ARN of an existing operator-owned Secrets Manager secret containing base64 PKCS#12 or a JSON {pkcs12,password} bundle with a private key. Required. Production persists the operation key ring in PostgreSQL and refuses to start without this certificate. Only the ARN enters Terraform. The module grants the execution role read access."
-  type        = string
-  default     = ""
-  nullable    = false
-
-  validation {
-    condition     = var.operation_key_ring_certificate_secret_arn == "" || can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", var.operation_key_ring_certificate_secret_arn))
-    error_message = "operation_key_ring_certificate_secret_arn must be a complete Secrets Manager secret ARN (including its six-character suffix), not PKCS#12 material, a wildcard, or a JSON-key selector."
-  }
-}
 variable "desired_count" {
   description = "Minimum number of ECS tasks. Values greater than 1 require the safe MultiNode inputs."
   type        = number

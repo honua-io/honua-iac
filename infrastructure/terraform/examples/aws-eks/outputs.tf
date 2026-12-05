@@ -117,11 +117,6 @@ output "admin_password_secret_arn" {
   value       = module.eks.admin_password_secret_arn
 }
 
-output "master_key_secret_arn" {
-  description = "Secrets Manager ARN of the connection-encryption master key."
-  value       = module.eks.master_key_secret_arn
-}
-
 output "postgis_enabled" {
   description = "Whether apply ran the PostGIS bootstrap."
   value       = module.eks.postgis_enabled
@@ -140,11 +135,6 @@ output "redis_endpoint" {
 output "redis_connection_secret_arn" {
   description = "Secrets Manager ARN of the Redis connection string (empty when Redis is off)."
   value       = module.eks.redis_connection_secret_arn
-}
-
-output "operation_key_ring_certificate_secret_arn" {
-  description = "Key-ring certificate secret ARN the workload roles read (empty when Redis is off)."
-  value       = module.eks.operation_key_ring_certificate_secret_arn
 }
 
 output "audit_chain_key_secret_arn" {

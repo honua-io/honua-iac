@@ -35,14 +35,11 @@ module "eks" {
   permissions_boundary_arn                = var.permissions_boundary_arn
   infrastructure_permissions_boundary_arn = var.infrastructure_permissions_boundary_arn
 
-  admin_password                                    = var.honua_admin_password
-  managed_key_custody                               = var.managed_key_custody
-  connection_encryption_master_key                  = var.honua_connection_encryption_master_key
-  secrets_kms_key_arn                               = var.secrets_kms_key_arn
-  audit_chain_key_secret_arn                        = var.audit_chain_key_secret_arn
-  audit_chain_key_secret_kms_key_arn                = var.audit_chain_key_secret_kms_key_arn
-  operation_key_ring_certificate_secret_arn         = var.operation_key_ring_certificate_secret_arn
-  operation_key_ring_certificate_secret_kms_key_arn = var.operation_key_ring_certificate_secret_kms_key_arn
+  admin_password                     = var.honua_admin_password
+  managed_key_custody                = var.managed_key_custody
+  secrets_kms_key_arn                = var.secrets_kms_key_arn
+  audit_chain_key_secret_arn         = var.audit_chain_key_secret_arn
+  audit_chain_key_secret_kms_key_arn = var.audit_chain_key_secret_kms_key_arn
 
   db_password                     = var.db_password
   existing_db_endpoint            = var.existing_db_endpoint

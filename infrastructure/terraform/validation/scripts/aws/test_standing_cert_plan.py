@@ -140,7 +140,9 @@ class StandingCertPlan(unittest.TestCase):
         self.variables = {"licensing_mode": "Disabled", "enable_pro_license": False,
                           "honua_image": image, "gp_batch_image": image,
                           "audit_chain_key_secret_arn": f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:audit-ABC123",
-                          "operation_key_ring_certificate_secret_arn": f"arn:aws:secretsmanager:us-east-1:{ACCOUNT}:secret:keyring-DEF456",
+                          "managed_key_custody": {
+                              "key_ring_key_arn": f"arn:aws:kms:us-east-1:{ACCOUNT}:key/00000000-0000-0000-0000-000000000001",
+                              "connection_key_arn": f"arn:aws:kms:us-east-1:{ACCOUNT}:key/00000000-0000-0000-0000-000000000002"},
                           "honua_admin_password": SENTINEL}
         self.var_file = self.private / "approved.tfvars.json"
         save(self.var_file, self.variables)
@@ -156,6 +158,7 @@ class StandingCertPlan(unittest.TestCase):
                         "backendTokenFile": str(self.tokens), "varFile": str(self.var_file),
                         "varFileSha256": sha(self.var_file.read_bytes()),
                         "imagePins": {"honua_image": image, "gp_batch_image": image},
+                        "managedKeyCustody": self.variables["managed_key_custody"].copy(),
                         "secretReferences": {k: v for k, v in self.variables.items() if k.endswith("_secret_arn")},
                         "privateRetention": {"directory": str(self.private), "owner": "fixture custodian",
                                              "accessReference": "fixture independent reviewer ACL",
@@ -762,6 +765,25 @@ terraform {
         save(self.var_file, self.variables)
         self.request["varFileSha256"] = sha(self.var_file.read_bytes())
         self.refused("secret-reference-invalid")
+
+    def test_unapproved_key_custody_is_refused(self):
+        del self.request["managedKeyCustody"]
+        self.refused("managed-key-custody-invalid")
+
+    def test_invalid_or_rebound_custody_is_refused(self):
+        approved = self.request["managedKeyCustody"]
+        ring = approved["key_ring_key_arn"]
+        for arn in (approved["connection_key_arn"], ring.replace("us-east-1", "us-west-2"),
+                    ring.replace(ACCOUNT, "999999999999"), ring.replace("key/", "alias/"),
+                    ring[:-1], ring[:-1] + "3"):
+            with self.subTest(arn=arn):
+                self.variables["managed_key_custody"]["key_ring_key_arn"] = arn
+                self.request["managedKeyCustody"] = self.variables["managed_key_custody"].copy()
+                if arn == ring[:-1] + "3":
+                    self.request["managedKeyCustody"] = approved
+                save(self.var_file, self.variables)
+                self.request["varFileSha256"] = sha(self.var_file.read_bytes())
+                self.refused("managed-key-custody-invalid")
 
     def test_pro_license_inputs_are_refused(self):
         self.variables["enable_pro_license"] = True

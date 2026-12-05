@@ -101,17 +101,18 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+  }
   # A reachable cell: without an ingress list or certificate the root's
   # alb_reachable_from_outside_vpc check fails, which terraform test reports
   # as a failed run. 203.0.113.0/24 is TEST-NET-3 (RFC 5737).
   allow_http_ingress_cidrs = ["203.0.113.10/32"]
 
-  operation_key_ring_certificate_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
-  operation_key_ring_certificate_secret_arn         = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-  audit_chain_key_secret_arn                        = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
-  honua_image                                       = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  honua_admin_password                              = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  honua_connection_encryption_master_key            = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
+  honua_image                = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  honua_admin_password       = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
   existing_vpc_id             = "vpc-0123456789abcdef0"
   existing_vpc_cidr           = "10.0.0.0/16"
@@ -144,12 +145,10 @@ run "native_profile_is_projected_without_live_claims" {
   command = apply
   assert {
     condition = (
-      output.deployment_contract.secret_refs.operation_key_ring_certificate == var.operation_key_ring_certificate_secret_arn &&
-      output.operations_contract.secrets.references.operation_key_ring_certificate.id == var.operation_key_ring_certificate_secret_arn &&
-      output.operations_contract.secrets.references.operation_key_ring_certificate.managed_by == "operator" &&
-      output.operations_contract.secrets.references.operation_key_ring_certificate.kms_key_ref == var.operation_key_ring_certificate_secret_kms_key_arn
+      output.deployment_contract.key_custody.key_ring_key_arn == var.managed_key_custody.key_ring_key_arn &&
+      output.operations_contract.key_custody.connection_key_arn == var.managed_key_custody.connection_key_arn
     )
-    error_message = "Install and day-2 contracts must agree on the operator-owned certificate and its KMS reference."
+    error_message = "Install and day-2 contracts must agree on the operator-owned KMS references."
   }
   assert {
     condition = (
@@ -231,10 +230,10 @@ run "key_ring_certificate_is_on_both_contracts" {
   }
   assert {
     condition = (
-      output.deployment_contract.secret_refs.operation_key_ring_certificate == var.operation_key_ring_certificate_secret_arn &&
-      output.operations_contract.secrets.references.operation_key_ring_certificate.id == var.operation_key_ring_certificate_secret_arn &&
+      output.deployment_contract.key_custody.key_ring_key_arn == var.managed_key_custody.key_ring_key_arn &&
+      output.operations_contract.key_custody.connection_key_arn == var.managed_key_custody.connection_key_arn &&
       !output.operations_contract.resilience.cache_enabled
     )
-    error_message = "A single task still carries the operation key-ring certificate and reports no cache."
+    error_message = "A single task still carries the retained wrapping keys and reports no cache."
   }
 }

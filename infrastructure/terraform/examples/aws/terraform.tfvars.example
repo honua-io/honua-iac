@@ -25,9 +25,6 @@ honua_image = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaa
 # Generate: openssl rand -hex 32
 honua_admin_password = "REPLACE_WITH_STRONG_SECRET_MIN_32_CHARS"
 
-# Required nullable input for the ECS module. With managed_key_custody the
-# runtime uses KMS. Preserve the original value for existing legacy deployments.
-honua_connection_encryption_master_key = null
 
 # Leave unset (null) to let Terraform auto-generate the PostgreSQL password.
 # db_password = null

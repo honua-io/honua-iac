@@ -84,9 +84,9 @@ state contains infrastructure metadata and can contain sensitive values.
 ### Terraform version
 
 Use a Terraform version that satisfies the roots' declared constraint:
-`required_version = ">= 1.5, < 2.0"`. CI validates the primary operator roots
-and the optional connection-encryption master-key flow on Terraform 1.5 as well
-as on the current Terraform release.
+`required_version = ">= 1.5, < 2.0"`. AWS application roots require two distinct immutable KMS key ARNs in
+`managed_key_custody`. The bootstrap root retains the keys independently of
+the workload's Terraform state.
 
 ## Infrastructure size versus capability profile
 

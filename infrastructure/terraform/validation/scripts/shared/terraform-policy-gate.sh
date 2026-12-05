@@ -187,7 +187,7 @@ assert_regex_present() {
   exit 1
 }
 
-assert_required_nullable_variable() {
+assert_required_managed_variable() {
   local file="$1"
   local variable_name="$2"
   local label="$3"
@@ -204,19 +204,19 @@ assert_required_nullable_variable() {
       next
     }
     in_block && /^[[:space:]]*default[[:space:]]*=/ { has_default = 1 }
-    in_block && /^[[:space:]]*nullable[[:space:]]*=[[:space:]]*true[[:space:]]*$/ { nullable_true = 1 }
-    in_block && /^[[:space:]]*}[[:space:]]*$/ {
+    in_block && /^[[:space:]]*nullable[[:space:]]*=[[:space:]]*false[[:space:]]*$/ { nonnullable = 1 }
+    in_block && /^}[[:space:]]*$/ {
       closed = 1
       in_block = 0
     }
     END {
-      exit !(found && closed && nullable_true && !has_default)
+      exit !(found && closed && nonnullable && !has_default)
     }
   ' "$file"; then
     return 0
   fi
 
-  log_error "Policy check failed ($label): variable '$variable_name' must be required (no default) and explicitly nullable"
+  log_error "Policy check failed ($label): variable '$variable_name' must be required (no default) and non-nullable"
   exit 1
 }
 
@@ -661,26 +661,12 @@ run_custom_policy_checks() {
   assert_regex_present 'minimum_tls_version[[:space:]]*=[[:space:]]*"1\.2"' "$ROOT/modules/azure-data/main.tf" "azure-data-redis-tls12"
   assert_regex_present 'minimum_tls_version[[:space:]]*=[[:space:]]*"1\.2"' "$ROOT/modules/azure-functions/main.tf" "azure-functions-redis-tls12"
 
-  local connection_key_contract_files=(
-    "$ROOT/modules/aws-ecs/variables.tf:connection_encryption_master_key"
-    "$ROOT/modules/azure-aca/variables.tf:connection_encryption_master_key"
-    "$ROOT/modules/azure-functions/variables.tf:connection_encryption_master_key"
-    "$ROOT/examples/aws/variables.tf:honua_connection_encryption_master_key"
-    "$ROOT/examples/azure/variables.tf:honua_connection_encryption_master_key"
-    "$ROOT/examples/azure-functions/variables.tf:honua_connection_encryption_master_key"
-    "$ROOT/examples/registry-pin/variables.tf:honua_connection_encryption_master_key"
-  )
-  local contract_entry contract_file contract_variable
-  for contract_entry in "${connection_key_contract_files[@]}"; do
-    contract_file="${contract_entry%:*}"
-    contract_variable="${contract_entry##*:}"
-    assert_required_nullable_variable "$contract_file" "$contract_variable" "connection-encryption-key-required-input"
+  local contract_path
+  for contract_path in modules/aws-ecs modules/aws-serverless modules/aws-eks examples/aws examples/aws-cert examples/aws-eks examples/aws-serverless; do
+    assert_required_managed_variable "$ROOT/$contract_path/managed-key-custody.tf" "managed_key_custody" "managed-key-custody-required"
   done
-
-  assert_regex_present 'TF_VAR_honua_connection_encryption_master_key="\$HONUA_ADMIN_PASSWORD"' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-validation-connection-encryption-key"
-  assert_regex_present 'TF_VAR_honua_connection_encryption_master_key="\$HONUA_ADMIN_PASSWORD"' "$ROOT/validation/scripts/azure/lib/stacks.sh" "azure-validation-connection-encryption-key"
-  assert_regex_present '[[:space:]]-e TF_VAR_honua_connection_encryption_master_key' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-docker-connection-encryption-key"
-  assert_regex_present '[[:space:]]-e TF_VAR_honua_connection_encryption_master_key' "$ROOT/validation/scripts/azure/lib/runtime.sh" "azure-docker-connection-encryption-key"
+  assert_regex_present 'export TF_VAR_managed_key_custody=' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-validation-managed-key-custody"
+  assert_regex_present '[[:space:]]-e TF_VAR_managed_key_custody' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-docker-managed-key-custody"
 
   assert_regex_present 'multi_replica_enabled[[:space:]]*=[[:space:]]*var\.desired_count > 1 \|\| var\.max_capacity > 1' "$ROOT/modules/aws-ecs/main.tf" "aws-ecs-multinode-scale-detection"
   assert_regex_present 'condition[[:space:]]*=[[:space:]]*!local\.multi_replica_enabled \|\| local\.multi_node_topology_ready' "$ROOT/modules/aws-ecs/main.tf" "aws-ecs-multinode-precondition"

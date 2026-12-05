@@ -134,6 +134,10 @@ mock_provider "null" {}
 
 # Provider-mocked apply of the actual customer-facing root. No AWS calls.
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+  }
   region               = "us-east-1"
   name_prefix          = "honua-contract"
   environment          = "dev"

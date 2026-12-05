@@ -1,6 +1,5 @@
-# The serverless root forwards the operation key-ring certificate ARN to the
-# module. With Redis on (the root default) the module refuses to plan without
-# it, so a successful Redis-on plan proves the pass-through.
+# Verify the retained KMS keys and the independent audit-chain secret in the deployment contract.
+
 
 mock_provider "aws" {
   mock_data "aws_availability_zones" {
@@ -103,6 +102,10 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+  }
   # Recommended in Production; unset only plans with a check warning.
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
 
@@ -113,55 +116,54 @@ variables {
   enable_postgis = false
 }
 
-run "redis_on_root_forwards_the_certificate_arn" {
+run "custody_with_cache_disabled" {
   command = apply
-
-  variables {
-    redis_enabled                                     = true
-    operation_key_ring_certificate_secret_arn         = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-    operation_key_ring_certificate_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
-  }
-
+  variables { redis_enabled = false }
   assert {
-    condition     = output.deploy_contract.secret_refs["operation_key_ring_certificate"] == "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-    error_message = "The deploy contract must advertise the operator-owned certificate a Redis-on cell depends on."
+    condition = (
+      output.deploy_contract.key_custody.provider == "aws-kms" &&
+      output.deploy_contract.key_custody.key_ring_key_arn == var.managed_key_custody.key_ring_key_arn &&
+      output.deploy_contract.key_custody.connection_key_arn == var.managed_key_custody.connection_key_arn &&
+      !contains(keys(output.deploy_contract.secret_refs), "operation_key_ring_certificate")
+    )
+    error_message = "The deployed application requires both retained KMS wrapping keys."
   }
 }
 
-run "redis_off_deploy_contract_omits_the_certificate" {
+run "custody_with_cache_enabled" {
   command = apply
-
-  variables {
-    redis_enabled                             = false
-    operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-  }
-
+  variables { redis_enabled = true }
   assert {
-    condition     = !contains(keys(output.deploy_contract.secret_refs), "operation_key_ring_certificate")
-    error_message = "Redis-off must not advertise the unused certificate."
+    condition = (
+      output.deploy_contract.key_custody.provider == "aws-kms" &&
+      output.deploy_contract.key_custody.key_ring_key_arn == var.managed_key_custody.key_ring_key_arn &&
+      output.deploy_contract.key_custody.connection_key_arn == var.managed_key_custody.connection_key_arn &&
+      !contains(keys(output.deploy_contract.secret_refs), "operation_key_ring_certificate")
+    )
+    error_message = "The deployed application requires both retained KMS wrapping keys."
   }
 }
 
-run "root_rejects_certificate_material" {
+run "reject_alias" {
   command = plan
-
   variables {
-    operation_key_ring_certificate_secret_arn = "YWFh"
+    managed_key_custody = {
+      key_ring_key_arn   = "alias/replace"
+      connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+    }
   }
-
-  expect_failures = [var.operation_key_ring_certificate_secret_arn]
+  expect_failures = [var.managed_key_custody]
 }
 
-run "root_rejects_a_kms_alias" {
+run "reject_shared" {
   command = plan
-
   variables {
-    operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-    # checkov:skip=CKV_SECRET_6: The AWS-managed key alias name, not a credential.
-    operation_key_ring_certificate_secret_kms_key_arn = "alias/aws/secretsmanager"
+    managed_key_custody = {
+      key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+      connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+    }
   }
-
-  expect_failures = [var.operation_key_ring_certificate_secret_kms_key_arn]
+  expect_failures = [var.managed_key_custody]
 }
 
 run "deploy_contract_lists_the_audit_chain_key" {

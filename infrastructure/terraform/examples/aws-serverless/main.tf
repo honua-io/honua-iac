@@ -60,8 +60,6 @@ module "honua" {
   tags                                        = var.tags
 
   # Required with Redis: the Lambda receives only an aws:secretsmanager: reference.
-  operation_key_ring_certificate_secret_arn         = var.operation_key_ring_certificate_secret_arn
-  operation_key_ring_certificate_secret_kms_key_arn = var.operation_key_ring_certificate_secret_kms_key_arn
 
   # Recommended: audit rows are hash-chained under this key (reference only).
   audit_chain_key_secret_arn         = var.audit_chain_key_secret_arn
@@ -366,11 +364,6 @@ output "migrate_db_connection_secret_arn" {
 output "migrate_admin_password_secret_arn" {
   description = "Secrets Manager ARN of the admin password the server expects as HONUA_ADMIN_PASSWORD."
   value       = module.honua.admin_password_secret_arn
-}
-
-output "migrate_master_key_secret_arn" {
-  description = "Secrets Manager ARN of the connection-encryption master key the server expects as Security__ConnectionEncryption__MasterKey."
-  value       = module.honua.master_key_secret_arn
 }
 
 output "migrate_vpc_id" {

@@ -154,13 +154,7 @@ data "aws_iam_policy_document" "lambda_preview_execution_boundary" {
     resources = ["*"]
   }
 
-  # The candidate image boots with the standing function's environment, whose
-  # aws:secretsmanager: references (connection string, admin password,
-  # connection-encryption master key, key-ring certificate, optional Pro license)
-  # are resolved at
-  # startup; without this the server exits before serving (run 34078979087:
-  # "Failed to resolve the security setting 'HONUA_ADMIN_PASSWORD'"). Only the
-  # cert stack's own secrets, by ARN. KMS authorization is separate.
+  # The runtime resolves the same explicitly inventoried Secrets Manager references as the standing function.
   statement {
     sid       = "CertificationStackSecretsRead"
     actions   = ["secretsmanager:GetSecretValue"]
@@ -205,7 +199,7 @@ locals {
         conditions = { "kms:SigningAlgorithm" = "ML_DSA_SHAKE_256" }
       }
     },
-    var.managed_key_custody == null ? {} : {
+    {
       ProtectKeyRing = {
         actions    = ["kms:Encrypt", "kms:Decrypt"]
         arn        = var.managed_key_custody.key_ring_key_arn
@@ -221,15 +215,9 @@ locals {
   lambda_preview_secret_arns = compact([
     module.honua.db_connection_secret_arn,
     module.honua.admin_password_secret_arn,
-    module.honua.master_key_secret_arn,
-    module.honua.operation_key_ring_certificate_secret_arn,
     module.honua.audit_chain_key_secret_arn,
     module.honua.pro_license_secret_arn,
     module.honua.pro_license_trusted_keys_secret_arn,
-    # Redis connection (redis_enabled, 2026-09-08): the candidate boots with
-    # the standing environment's aws:secretsmanager: reference and must be
-    # allowed to resolve it, or it exits before the shared-key assertion.
-    module.honua.redis_connection_secret_arn,
   ])
 }
 
@@ -522,8 +510,8 @@ resource "aws_iam_role_policy" "lambda_preview_certification" {
 
   lifecycle {
     precondition {
-      condition     = (var.managed_key_custody != null && var.operation_key_ring_certificate_secret_arn == "") || startswith(var.operation_key_ring_certificate_secret_arn, "arn:${data.aws_partition.lambda_preview.partition}:secretsmanager:${var.region}:${data.aws_caller_identity.current.account_id}:secret:")
-      error_message = "The cert key-ring secret must belong to this certification account and region."
+      condition     = alltrue([for arn in values(var.managed_key_custody) : startswith(arn, "arn:${data.aws_partition.lambda_preview.partition}:kms:${var.region}:${data.aws_caller_identity.current.account_id}:key/")])
+      error_message = "Both custody keys must belong to the certification account and region."
     }
 
     precondition {

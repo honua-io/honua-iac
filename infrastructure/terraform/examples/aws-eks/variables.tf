@@ -184,13 +184,6 @@ variable "honua_admin_password" {
   default     = null
 }
 
-variable "honua_connection_encryption_master_key" {
-  description = "Connection-encryption master key. Null generates one for a new deployment; existing deployments must set their current key."
-  type        = string
-  sensitive   = true
-  default     = null
-}
-
 variable "secrets_kms_key_arn" {
   description = "Optional customer-managed KMS key for the module's Secrets Manager secrets. Empty uses aws/secretsmanager."
   type        = string
@@ -206,20 +199,6 @@ variable "audit_chain_key_secret_kms_key_arn" {
 
 variable "audit_chain_key_secret_arn" {
   description = "ARN of an existing operator-owned Secrets Manager secret holding the base64 audit hash-chain key (at least 32 decoded bytes). Recommended for Production; the module validates the ARN. Never pass the key itself in tfvars."
-  type        = string
-  default     = ""
-  nullable    = false
-}
-
-variable "operation_key_ring_certificate_secret_kms_key_arn" {
-  description = "Customer-managed KMS key ARN encrypting the operation key-ring certificate secret. Leave empty for the AWS-managed aws/secretsmanager key. Granted only when Redis is enabled."
-  type        = string
-  default     = ""
-  nullable    = false
-}
-
-variable "operation_key_ring_certificate_secret_arn" {
-  description = "ARN of an existing operator-owned Secrets Manager secret containing base64 PKCS#12 or a JSON {pkcs12,password} bundle with a private key. Required when redis_enabled is true. Only the ARN enters Terraform."
   type        = string
   default     = ""
   nullable    = false
@@ -292,7 +271,7 @@ variable "postgis_readiness_sleep_seconds" {
 # --- GA cell: Redis -------------------------------------------------------------
 
 variable "enable_redis" {
-  description = "Provision ElastiCache Redis (TLS + AUTH). Requires operation_key_ring_certificate_secret_arn. The ECS and Lambda roots spell this redis_enabled; the release harness passes whichever the pinned root declares."
+  description = "Provision ElastiCache Redis (TLS + AUTH). The ECS and Lambda roots spell this redis_enabled; the release harness passes whichever the pinned root declares."
   type        = bool
   default     = false
 }
