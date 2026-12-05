@@ -54,7 +54,9 @@ The ordinary Lambda root (`examples/aws-serverless`) emits the same three
 contracts as the ECS root. Its stack ID is `aws-lambda`, runtime is `lambda`,
 and actuator is `honua-gitops-aws-lambda`. It projects the actual alias and API
 Gateway/custom domain, runtime database secret (including RDS Proxy when
-enabled), external database ownership, Redis, and configured shared S3 storage.
+enabled), external database ownership and configured shared S3 storage.
+Fresh Honua installations use PostgreSQL for shared state. For historical
+installations, the cache fields also report any configured Redis secret reference.
 Certification-only ECS and scratch-bucket resources are not part of this root.
 
 When immutable identity is supplied, Terraform verifies that the configured

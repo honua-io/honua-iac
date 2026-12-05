@@ -37,7 +37,6 @@ variable "honua_admin_password" {
   sensitive   = true
 }
 
-# Redis requires managed key custody or an explicitly selected legacy key-ring certificate.
 variable "audit_chain_key_secret_arn" {
   description = "Optional complete ARN of the operator-owned audit hash-chain key secret in this cert account/region, encrypted with the AWS-managed Secrets Manager key. Supply it for a healthy audit verification check; preserve the existing key for a deployment with audit history. Only the ARN enters Terraform."
   type        = string
