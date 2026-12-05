@@ -205,83 +205,11 @@ locals {
   operator_contract_mcp_path    = local.operator_contract_mcp_enabled ? var.operator_contract_validation.mcp_path : null
   operator_contract_ttl_hours   = try(var.operator_contract_validation.ttl_hours, null)
 
-  operator_contract_redis_secret_arn = nonsensitive(module.honua.redis_connection_secret_arn)
+  operator_contract_secret_refs      = module.honua.operator_contract_facts.secret_refs
+  operator_contract_secret_registry  = module.honua.operator_contract_facts.secret_registry
+  operator_contract_redis_secret_arn = lookup(local.operator_contract_secret_refs, "redis_connection", null)
   operator_contract_cache_enabled    = local.operator_contract_redis_secret_arn != null
-
-  operator_contract_pro_license_secret_arn = module.honua.pro_license_secret_arn
-  operator_contract_pro_license_trust_arn  = module.honua.pro_license_trusted_keys_secret_arn
-
   operator_contract_database_managed = module.honua.operator_contract_facts.database_managed
-
-  operator_contract_deployment_secret_refs = { for name, arn in {
-    admin_password                   = module.honua.admin_password_secret_arn
-    connection_encryption_master_key = module.honua.master_key_secret_arn
-    db_connection                    = module.honua.runtime_db_connection_secret_arn
-    redis_connection                 = local.operator_contract_redis_secret_arn
-    operation_key_ring_certificate   = module.honua.operation_key_ring_certificate_secret_arn
-    audit_chain_key                  = module.honua.audit_chain_key_secret_arn
-    pro_license                      = local.operator_contract_pro_license_secret_arn
-    pro_license_trust                = local.operator_contract_pro_license_trust_arn
-  } : name => arn if arn != null }
-
-  operator_contract_secret_registry = { for name, ref in {
-    admin_password = {
-      kind        = "admin_password"
-      provider    = "aws-secretsmanager"
-      id          = module.honua.admin_password_secret_arn
-      kms_key_ref = null
-      managed_by  = "honua-iac"
-    }
-    connection_encryption_master_key = {
-      kind        = "connection_encryption_master_key"
-      provider    = "aws-secretsmanager"
-      id          = module.honua.master_key_secret_arn
-      kms_key_ref = null
-      managed_by  = "honua-iac"
-    }
-    operation_key_ring_certificate = module.honua.operation_key_ring_certificate_secret_arn == null ? null : {
-      kind        = "operation_key_ring_certificate"
-      provider    = "aws-secretsmanager"
-      id          = module.honua.operation_key_ring_certificate_secret_arn
-      kms_key_ref = var.operation_key_ring_certificate_secret_kms_key_arn != "" ? var.operation_key_ring_certificate_secret_kms_key_arn : null
-      managed_by  = "operator"
-    }
-    audit_chain_key = module.honua.audit_chain_key_secret_arn == null ? null : {
-      kind        = "audit_chain_key"
-      provider    = "aws-secretsmanager"
-      id          = module.honua.audit_chain_key_secret_arn
-      kms_key_ref = var.audit_chain_key_secret_kms_key_arn != "" ? var.audit_chain_key_secret_kms_key_arn : null
-      managed_by  = "operator"
-    }
-    db_connection = {
-      kind        = "db_connection"
-      provider    = "aws-secretsmanager"
-      id          = module.honua.runtime_db_connection_secret_arn
-      kms_key_ref = null
-      managed_by  = "honua-iac"
-    }
-    redis_connection = local.operator_contract_redis_secret_arn == null ? null : {
-      kind        = "redis_connection"
-      provider    = "aws-secretsmanager"
-      id          = local.operator_contract_redis_secret_arn
-      kms_key_ref = null
-      managed_by  = "honua-iac"
-    }
-    pro_license = local.operator_contract_pro_license_secret_arn == null ? null : {
-      kind        = "other"
-      provider    = "aws-secretsmanager"
-      id          = local.operator_contract_pro_license_secret_arn
-      kms_key_ref = null
-      managed_by  = module.honua.pro_license_secret_managed_by_terraform ? "honua-iac" : "operator"
-    }
-    pro_license_trust = local.operator_contract_pro_license_trust_arn == null ? null : {
-      kind        = "other"
-      provider    = "aws-secretsmanager"
-      id          = local.operator_contract_pro_license_trust_arn
-      kms_key_ref = null
-      managed_by  = "operator"
-    }
-  } : name => ref if ref != null }
 
   operator_contract_deployment_base = {
     schema_version = local.operator_contract_schema_version
@@ -353,7 +281,7 @@ locals {
       }
       object_storage = module.honua.operator_contract_facts.object_storage
     }
-    secret_refs = local.operator_contract_deployment_secret_refs
+    secret_refs = local.operator_contract_secret_refs
   }
 
   operator_contract_validation_base = {

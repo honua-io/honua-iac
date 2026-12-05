@@ -150,14 +150,20 @@ output "audit_chain_key_secret_arn" {
   value       = var.audit_chain_key_secret_arn != "" ? var.audit_chain_key_secret_arn : null
 }
 
+locals {
+  # The Redis connection value is sensitive; its presence and the secret ARN
+  # may be included in an operator contract.
+  operation_key_ring_certificate_secret_arn = nonsensitive(local.redis_enabled) && var.operation_key_ring_certificate_secret_arn != "" ? var.operation_key_ring_certificate_secret_arn : null
+  redis_connection_secret_arn               = local.redis_connection != "" ? aws_secretsmanager_secret.redis_connection[0].arn : null
+}
+
 output "operation_key_ring_certificate_secret_arn" {
   description = "Operator-owned key-ring certificate secret the Lambda references while Redis is configured; null when Redis is off."
-  # redis_enabled derives from the sensitive redis_connection_string; whether Redis is on is not secret.
-  value = nonsensitive(local.redis_enabled) && var.operation_key_ring_certificate_secret_arn != "" ? var.operation_key_ring_certificate_secret_arn : null
+  value       = local.operation_key_ring_certificate_secret_arn
 }
 
 output "redis_connection_secret_arn" {
-  value     = local.redis_connection != "" ? aws_secretsmanager_secret.redis_connection[0].arn : null
+  value     = local.redis_connection_secret_arn
   sensitive = true
 }
 
