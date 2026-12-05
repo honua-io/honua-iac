@@ -382,7 +382,7 @@ locals {
   # batch.region is not emitted: the backend treats it as optional and, when
   # absent, the SDK client uses the function's own AWS_REGION, which is the
   # region the queue was created in.
-  gp_batch_environment = local.gp_batch_enabled ? {
+  gp_batch_environment = local.gp_batch_enabled ? merge({
     ControlPlane__ExecutionWorkloads__0__WorkloadId                 = var.gp_batch_workload_id
     ControlPlane__ExecutionWorkloads__0__WorkloadName               = var.gp_batch_workload_name
     ControlPlane__ExecutionWorkloads__0__TargetKind                 = "AwsBatch"
@@ -399,7 +399,9 @@ locals {
     ControlPlane__ExecutionWorkloads__0__ParameterEntries__3__Value = "${aws_batch_job_definition.gp["l"].name}:${aws_batch_job_definition.gp["l"].revision}"
     ControlPlane__ExecutionWorkloads__0__ParameterEntries__4__Key   = "batch.job_definition_arn.xl"
     ControlPlane__ExecutionWorkloads__0__ParameterEntries__4__Value = "${aws_batch_job_definition.gp["xl"].name}:${aws_batch_job_definition.gp["xl"].revision}"
-  } : {}
+    }, local.gp_batch_uses_standalone_gdal ? {
+    ControlPlane__ExecutionWorkloads__0__RuntimeProfile = "native"
+  } : {}) : {}
   # Browser origins (honua-server cloud-deployments guide lists
   # Cors__AllowedOrigins__0 as required for Console/Studio). Indexed in list
   # order; an empty or null list renders nothing, so API-only cells keep the

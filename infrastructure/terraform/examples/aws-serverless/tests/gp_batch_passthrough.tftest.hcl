@@ -202,3 +202,18 @@ run "batch_without_a_generic_image_warns" {
 
   expect_failures = [check.gp_batch_image_is_generic]
 }
+
+run "standalone_gdal_profile_reaches_batch" {
+  command = plan
+
+  variables {
+    enable_gp_batch          = true
+    gp_batch_runtime_profile = "gdal"
+    gp_batch_image           = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-worker-gdal@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+
+  assert {
+    condition     = output.gp_batch_enabled && output.gp_batch_image == var.gp_batch_image
+    error_message = "The standalone profile and pinned GDAL worker image must plan through the serverless root."
+  }
+}

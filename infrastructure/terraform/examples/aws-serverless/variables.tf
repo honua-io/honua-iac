@@ -480,9 +480,16 @@ variable "gp_batch_retain_prior_definitions" {
 }
 
 variable "gp_batch_image" {
-  description = "Digest-pinned image (registry/repository@sha256:<64 hex>) for the GP Batch job. Use the generic (ECS) server image: the job definitions set no command or entryPoint, so the container runs the image's own entrypoint, and the Lambda AOT image's entrypoint is built for the Lambda runtime. Empty falls back to honua_image_uri, which is only correct for an image that serves both roles."
+  description = "Digest-pinned image (registry/repository@sha256:<64 hex>) for the GP Batch job. The container runs the image's own entrypoint. Use the generic ECS image for the Server profile and the standalone Honua.Worker.Gdal image for the GDAL profile. An empty Server image falls back to honua_image_uri."
   type        = string
   default     = ""
+}
+
+variable "gp_batch_runtime_profile" {
+  description = "Batch image entrypoint: server for Honua.Server, gdal for pinned standalone Honua.Worker.Gdal."
+  type        = string
+  default     = "server"
+  nullable    = false
 }
 
 variable "gp_batch_cpu_architecture" {

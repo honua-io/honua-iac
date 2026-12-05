@@ -590,8 +590,9 @@ module "honua" {
 
   # ... existing serverless inputs ...
 
-  enable_gp_batch = true
-  gp_batch_image  = var.gp_image_uri   # digest-pinned GENERIC (ECS) server image; see note below
+  enable_gp_batch          = true
+  gp_batch_runtime_profile = "server"
+  gp_batch_image           = var.gp_image_uri   # digest-pinned generic (ECS) server image
 
   # Substrate-level inputs only (defaults shown).
   gp_batch_cpu_architecture = "X86_64"  # or ARM64 (Graviton Spot is cheaper)
@@ -607,13 +608,22 @@ module "honua" {
 }
 ```
 
-> **Which image for `gp_batch_image`:** the job definitions set no `command` or
-> `entryPoint`, so the Batch container runs the image's own entrypoint. Pass the
-> digest-pinned generic server image (the ECS image, `dotnet Honua.Server.dll`,
-> x86_64 per the 2026.1 manifest), not the Lambda AOT image: the Lambda image's
-> entrypoint is built for the Lambda runtime. Leaving `gp_batch_image` empty
-> falls back to `image` (the Lambda image) and is only correct for images that
-> serve both roles. `gp_batch_cpu_architecture` must match the image.
+Batch runs the image's own entrypoint. For `gp_batch_runtime_profile = "server"`
+(default), pass the digest-pinned generic Honua.Server image used by ECS.
+An empty `gp_batch_image` uses `image`, which works only with images built to
+serve both workloads. The Lambda AOT artifact requires the Lambda runtime.
+
+For standalone GDAL, set `gp_batch_runtime_profile = "gdal"` and pass the
+signed, digest-pinned Honua.Worker.Gdal image. The catalog advertises a native
+GP executor. Keep a full Server executor for background imports and jobs that
+require the Server host. For either profile, use a matching
+`gp_batch_cpu_architecture`.
+
+Drain the old job definitions before switching profiles in a running cell.
+Pause submissions while changing the job definitions, role policies and
+invoking Lambda catalog. If you roll back, restore all three together. Retaining
+an old job-definition revision preserves its image and configuration but
+does not restore the IAM role's prior permissions.
 
 ### Durable substrate + a POOL of size tiers — NOT per-job terraform
 
@@ -653,8 +663,8 @@ runtime overrides. No terraform re-apply per job.
 What it creates:
 
 - A **Fargate Spot** Batch compute environment (`MANAGED`, scale-to-zero — no `min_vcpus`/`desired_vcpus`, so nothing stays warm), a **job queue**, and a **pool of 4 job definitions** (`gp-s`/`gp-m`/`gp-l`/`gp-xl`) for the GP container, differing only by ephemeral storage.
-- Optionally (`create_worker_gdal_repo = true`) a dedicated **`<name>-worker-gdal` ECR repository** for the GP/GDAL worker image — scan-on-push, KMS encryption, and a lifecycle policy that retains the most recent `worker_gdal_repo_max_image_count` images. Off by default; GP otherwise reuses the Lambda image via `HONUA_JOB_KIND`. The repo name is stable regardless of the flag, so an operator can pre-create + push, then enable.
-- IAM: the Lambda execution role gets scoped `batch:SubmitJob` / `batch:TerminateJob` / `batch:CancelJob` on the queue + every tier's job-definition (revision wildcard), plus account-wide `batch:DescribeJobs` / `batch:ListJobs` (these do not support resource scoping). The Batch execution role gets ECR pull + CloudWatch Logs; the job role gets database secret access, the same context-scoped KMS grants as the Lambda, and optional legacy Redis and S3 access. Jobs receive the same KMS key ARNs as the API.
+- Optionally (`create_worker_gdal_repo = true`) a dedicated **`<name>-worker-gdal` ECR repository** for the GP/GDAL worker image — scan-on-push, KMS encryption, and a lifecycle policy that retains the most recent `worker_gdal_repo_max_image_count` images. Off by default. The repository option is independent of the job definition's `gp_batch_image`. The repo name is stable regardless of the flag, so an operator can pre-create + push, then enable.
+- IAM: the Lambda execution role gets scoped `batch:SubmitJob` / `batch:TerminateJob` / `batch:CancelJob` on the queue + every tier's job-definition (revision wildcard), plus account-wide `batch:DescribeJobs` / `batch:ListJobs` (these do not support resource scoping). The Batch execution role gets ECR pull and CloudWatch Logs. For the full Server profile, the job role reads its configured database and security secrets and receives both context-scoped KMS wrapping grants. For standalone GDAL, the execution role reads the exact database connection secret so Fargate can inject the connection string. The GDAL job role receives only `kms:Decrypt` on the ring key scoped to `Honua.Server.DataProtectionKeyRing.v1`. It can also read the enabled license secrets, and both job profiles can be granted S3 access.
 - A `ControlPlane:ExecutionWorkloads` entry injected into the Lambda env (`Backend=honua-aws-batch`, `TargetKind=AwsBatch`, `Kind=Geoprocessing`) carrying `batch.job_queue_arn` and the per-tier `batch.job_definition_arn.{s,m,l,xl}` parameters the backend reads at submit time. To fit Lambda's 4 KB environment their values are the queue **name** and each job definition's **`name:revision`** (AWS Batch accepts both for same-account resources, and the server passes them to `SubmitJob`/`ListJobs` verbatim); `batch.region` is omitted because the backend then uses the function's own region. The `gp_job_*_arn(s)` outputs still carry full ARNs.
 
 > **Deploy identity:** enabling `enable_gp_batch` needs `batch:*` (scoped) + `iam:PassRole` for the Batch/ECS-tasks service roles. The `bootstrap/aws-serverless` deploy identity now grants these; an older bootstrap apply must be refreshed first or the Batch create calls fail.

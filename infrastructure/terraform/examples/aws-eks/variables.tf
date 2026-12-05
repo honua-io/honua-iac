@@ -144,6 +144,22 @@ variable "gp_job_image" {
   default     = ""
 }
 
+variable "gp_job_runtime_profile" {
+  description = "GP image entrypoint: server for Honua.Server, gdal for pinned standalone Honua.Worker.Gdal."
+  type        = string
+  default     = "server"
+  nullable    = false
+}
+
+variable "gp_job_database_secret_ref" {
+  description = "Kubernetes Secret name and key containing the database connection string in the GP job namespace. Required with gdal."
+  type = object({
+    name = string
+    key  = string
+  })
+  default = null
+}
+
 variable "gp_job_data_bucket_arn" {
   description = "Optional S3 bucket ARN the GP job and server roles may read and write. Only used when gp_job_data_bucket_enabled is true."
   type        = string

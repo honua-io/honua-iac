@@ -67,6 +67,11 @@ output "gp_job_image" {
   value       = module.eks.gp_job_image
 }
 
+output "chart_gp_job_values" {
+  description = "Merge under geoprocessing.kubernetesJobs in honua-helm."
+  value       = module.eks.chart_gp_job_values
+}
+
 output "gp_job_role_arn" {
   description = "IAM role GP Job pods assume."
   value       = module.eks.gp_job_role_arn

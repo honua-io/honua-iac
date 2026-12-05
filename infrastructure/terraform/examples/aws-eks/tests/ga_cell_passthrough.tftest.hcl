@@ -185,3 +185,28 @@ run "bedrock_opus_reaches_the_server_environment" {
     error_message = "The example root must pass Opus 5.5 and its region through to the server environment."
   }
 }
+
+run "standalone_gdal_hands_pinned_image_and_database_secret_to_chart" {
+  command = plan
+
+  variables {
+    gp_job_runtime_profile = "gdal"
+    gp_job_image           = "ghcr.io/honua-io/honua-worker-gdal@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    gp_job_database_secret_ref = {
+      name = "gdal-database"
+      key  = "connection-string"
+    }
+  }
+
+  assert {
+    condition = (
+      output.chart_gp_job_values.workload.runtimeProfile == "native" &&
+      output.chart_gp_job_values.image.repository == "ghcr.io/honua-io/honua-worker-gdal" &&
+      output.chart_gp_job_values.image.digest == "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" &&
+      output.chart_gp_job_values.databaseSecretRef.name == var.gp_job_database_secret_ref.name &&
+      output.chart_gp_job_values.databaseSecretRef.key == var.gp_job_database_secret_ref.key &&
+      output.gp_job_image == var.gp_job_image
+    )
+    error_message = "The EKS root must pass the native runtime, pinned image and externally populated database Secret to the chart."
+  }
+}

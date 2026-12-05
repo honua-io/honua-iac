@@ -196,6 +196,7 @@ module "honua" {
   # the isolation path. See modules/aws-serverless docs/customcode-egress-isolation.md.
   enable_customcode_egress_isolation = false
   gp_batch_image                     = var.gp_batch_image
+  gp_batch_runtime_profile           = var.gp_batch_runtime_profile
   gp_batch_cpu_architecture          = var.gp_batch_cpu_architecture
   gp_batch_workload_id               = var.gp_batch_workload_id
   gp_batch_workload_name             = var.gp_batch_workload_name

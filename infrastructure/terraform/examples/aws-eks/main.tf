@@ -29,6 +29,8 @@ module "eks" {
   gp_job_namespace                        = var.gp_job_namespace
   gp_job_service_account_name             = var.gp_job_service_account_name
   gp_job_image                            = var.gp_job_image
+  gp_job_runtime_profile                  = var.gp_job_runtime_profile
+  gp_job_database_secret_ref              = var.gp_job_database_secret_ref
   gp_job_data_bucket_arn                  = var.gp_job_data_bucket_arn
   gp_job_data_bucket_enabled              = var.gp_job_data_bucket_enabled
   gp_job_reads_server_secrets             = var.gp_job_reads_server_secrets

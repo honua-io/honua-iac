@@ -808,12 +808,32 @@ variable "gp_batch_retain_prior_definitions" {
 }
 
 variable "gp_batch_image" {
-  description = "Container image URI (ECR) for the geoprocessing Batch job. Defaults to the same image as the Lambda when empty."
+  description = "Digest-pinned container image for the geoprocessing Batch job. The Server profile can fall back to the Lambda image when empty; GDAL requires a dedicated image."
   type        = string
   default     = ""
   validation {
     condition     = var.gp_batch_image == "" || can(regex("^[A-Za-z0-9][A-Za-z0-9._-]*(:[0-9]+)?(/[A-Za-z0-9._-]+)+@sha256:[0-9a-f]{64}$", var.gp_batch_image))
     error_message = "gp_batch_image must be registry/repository@sha256:<64 lowercase hex>; mutable tags are refused."
+  }
+}
+
+variable "gp_batch_runtime_profile" {
+  description = "Entrypoint of the configured GP Batch image: server for Honua.Server, gdal for the standalone Honua.Worker.Gdal."
+  type        = string
+  default     = "server"
+  nullable    = false
+
+  validation {
+    condition     = contains(["server", "gdal"], var.gp_batch_runtime_profile)
+    error_message = "gp_batch_runtime_profile must be server or gdal."
+  }
+
+  validation {
+    condition = (
+      var.gp_batch_runtime_profile != "gdal" || !var.enable_gp_batch ||
+      (var.gp_batch_image != "" && var.gp_batch_image != var.image)
+    )
+    error_message = "gp_batch_runtime_profile=gdal requires an explicit digest-pinned Honua.Worker.Gdal image as gp_batch_image, distinct from the Lambda image."
   }
 }
 

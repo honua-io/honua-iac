@@ -135,8 +135,21 @@ output "gp_job_image" {
   value       = var.gp_job_image
 }
 
+output "chart_gp_job_values" {
+  description = "Merge under geoprocessing.kubernetesJobs in honua-helm. Standalone GDAL includes the pinned image and Kubernetes DB Secret reference."
+  value = merge({
+    workload = { runtimeProfile = var.gp_job_runtime_profile == "gdal" ? "native" : "managed" }
+    }, var.gp_job_runtime_profile == "gdal" ? {
+    image = {
+      repository = try(split("@", var.gp_job_image)[0], "")
+      digest     = try(split("@", var.gp_job_image)[1], "")
+    }
+    databaseSecretRef = var.gp_job_database_secret_ref
+  } : {})
+}
+
 output "gp_job_role_arn" {
-  description = "IAM role GP Job pods assume (same runtime secret reads as the server, plus the GP data bucket when enabled)."
+  description = "IAM role GP Job pods assume, with custody scoped to the selected runtime profile."
   value       = aws_iam_role.workload["gp-job"].arn
 }
 

@@ -171,6 +171,106 @@ run "irsa_mode_uses_the_oidc_provider" {
   }
 }
 
+run "gp_job_wrapping_policy_can_only_open_the_operation_key_ring" {
+  command = plan
+
+  variables {
+    gp_job_reads_server_secrets = true
+    gp_job_runtime_profile      = "gdal"
+    gp_job_image                = "ghcr.io/honua-io/honua-worker-gdal@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    gp_job_database_secret_ref  = { name = "honua-gdal-db", key = "connection-string" }
+  }
+
+  assert {
+    condition = (
+      !contains(keys(aws_iam_role_policy.workload_secrets), "gp-job") &&
+      output.chart_gp_job_values.workload.runtimeProfile == "native" &&
+      output.chart_gp_job_values.image.repository == "ghcr.io/honua-io/honua-worker-gdal" &&
+      output.chart_gp_job_values.image.digest == "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" &&
+      output.chart_gp_job_values.databaseSecretRef.name == "honua-gdal-db" &&
+      output.chart_gp_job_values.databaseSecretRef.key == "connection-string"
+    )
+    error_message = "Standalone GDAL must use the native Helm profile with a digest-pinned image and Kubernetes DB Secret, without server runtime secret access."
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role_policy.managed_key_custody["gp-job"].policy).Statement == jsondecode(jsonencode([{
+      Effect    = "Allow"
+      Action    = ["kms:Decrypt"]
+      Resource  = [var.managed_key_custody.key_ring_key_arn]
+      Condition = { StringEquals = { "kms:EncryptionContext:HonuaPurpose" = "Honua.Server.DataProtectionKeyRing.v1" } }
+    }]))
+    error_message = "The GP role must only decrypt the operation key ring, independent of Secrets Manager access."
+  }
+
+  assert {
+    condition = {
+      for statement in jsondecode(aws_iam_role_policy.managed_key_custody["server"].policy).Statement :
+      statement.Condition.StringEquals["kms:EncryptionContext:HonuaPurpose"] => {
+        actions = toset(statement.Action)
+        arn     = one(statement.Resource)
+      }
+      } == {
+      "Honua.Server.DataProtectionKeyRing.v1" = {
+        actions = toset(["kms:Encrypt", "kms:Decrypt"])
+        arn     = var.managed_key_custody.key_ring_key_arn
+      }
+      "Honua.Server.SavedConnection.v1" = {
+        actions = toset(["kms:Encrypt", "kms:Decrypt"])
+        arn     = var.managed_key_custody.connection_key_arn
+      }
+    }
+    error_message = "The Server role must retain both purpose-scoped wrapping keys."
+  }
+}
+
+run "server_gp_profile_retains_wrapping_keys" {
+  command = plan
+
+  assert {
+    condition = (
+      output.chart_gp_job_values.workload.runtimeProfile == "managed" &&
+      aws_iam_role_policy.managed_key_custody["gp-job"].policy == aws_iam_role_policy.managed_key_custody["server"].policy
+    )
+    error_message = "A full Server GP job must have both managed wrapping keys and use the managed Helm profile."
+  }
+}
+
+run "gp_job_cannot_share_server_pod_identity" {
+  command = plan
+  variables {
+    gp_job_service_account_name = "honua"
+  }
+  expect_failures = [var.gp_job_service_account_name]
+}
+
+run "gp_job_cannot_share_server_irsa_identity" {
+  command = plan
+  variables {
+    workload_identity_mode      = "irsa"
+    gp_job_namespace            = "honua"
+    gp_job_service_account_name = "honua"
+  }
+  expect_failures = [var.gp_job_service_account_name]
+}
+
+run "native_gp_job_requires_a_pinned_image" {
+  command = plan
+  variables {
+    gp_job_runtime_profile = "gdal"
+  }
+  expect_failures = [var.gp_job_runtime_profile]
+}
+
+run "native_gp_job_requires_a_database_secret" {
+  command = plan
+  variables {
+    gp_job_runtime_profile = "gdal"
+    gp_job_image           = "ghcr.io/honua-io/honua-worker-gdal@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+  expect_failures = [var.gp_job_database_secret_ref]
+}
+
 run "unknown_workload_identity_mode_is_rejected" {
   command = plan
 

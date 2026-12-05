@@ -24,11 +24,11 @@ managed_key_custody = {
 # activation guidance rather than selecting a replacement key arbitrarily.
 # audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:<account-id>:secret:<cert-audit-chain-name>-<suffix>"
 
-# GP Batch substrate. Leave gp_batch_image empty to reuse honua_image via
-# HONUA_JOB_KIND, or point at the dedicated worker-gdal image once pushed. The
-# module mints a fixed pool of job-def size tiers (gp-s/m/l/xl); per-job
-# vCPU/memory/timeout/retry are runtime SubmitJob overrides, not tfvars.
-# gp_batch_image            = "<account-id>.dkr.ecr.us-east-1.amazonaws.com/honua-cert-cert-worker-gdal@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+# GP Batch substrate. The module plans a fixed pool of job-definition size
+# tiers (gp-s/m/l/xl). SubmitJob supplies per-job vCPU, memory, timeout and retry.
+# For live standalone worker qualification, use the signed Honua.Worker.Gdal image.
+# gp_batch_runtime_profile = "gdal"
+# gp_batch_image = "<account-id>.dkr.ecr.us-east-1.amazonaws.com/honua-cert-cert-worker-gdal@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 gp_batch_cpu_architecture = "X86_64"
 # Certification substrate: job definitions must run a trivially-succeeding container.
 # The *-lambda-aot server image expects the Lambda runtime API and exits immediately in

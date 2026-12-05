@@ -99,6 +99,7 @@ module "honua" {
   gp_batch_retain_prior_definitions = var.gp_batch_retain_prior_definitions
   enable_gp_batch                   = var.enable_gp_batch
   gp_batch_image                    = var.gp_batch_image
+  gp_batch_runtime_profile          = var.gp_batch_runtime_profile
   gp_batch_cpu_architecture         = var.gp_batch_cpu_architecture
   gp_batch_max_vcpus                = var.gp_batch_max_vcpus
   gp_batch_data_bucket_arn          = var.gp_batch_data_bucket_arn
@@ -271,7 +272,7 @@ output "control_plane_batch_event_rule_arn" {
 check "gp_batch_image_is_generic" {
   assert {
     condition     = !var.enable_gp_batch || var.gp_batch_image != ""
-    error_message = "enable_gp_batch is true but gp_batch_image is empty, so the Batch job definitions fall back to honua_image_uri (the Lambda image). The job definitions run the image's own entrypoint; pass the digest-pinned generic (ECS) server image as gp_batch_image."
+    error_message = "enable_gp_batch is true but gp_batch_image is empty, so the Batch job definitions fall back to honua_image_uri (the Lambda image). The job definitions run the image's own entrypoint; pass a digest-pinned image matching gp_batch_runtime_profile as gp_batch_image."
   }
 }
 

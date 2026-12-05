@@ -22,9 +22,10 @@ locals {
     Operations__SecretChannel__AwsKmsConnectionKeyArn = var.managed_key_custody.connection_key_arn
   }
 
+  managed_key_ring_purpose = "Honua.Server.DataProtectionKeyRing.v1"
   managed_key_custody_resources = {
-    "Honua.Server.DataProtectionKeyRing.v1" = var.managed_key_custody.key_ring_key_arn
-    "Honua.Server.SavedConnection.v1"       = var.managed_key_custody.connection_key_arn
+    (local.managed_key_ring_purpose)  = var.managed_key_custody.key_ring_key_arn
+    "Honua.Server.SavedConnection.v1" = var.managed_key_custody.connection_key_arn
   }
 
   managed_key_custody_policy = jsonencode({
@@ -36,6 +37,16 @@ locals {
       Condition = { StringEquals = { "kms:EncryptionContext:HonuaPurpose" = purpose } }
     }]
   })
+
+  managed_key_ring_reader_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = ["kms:Decrypt"]
+      Resource  = [var.managed_key_custody.key_ring_key_arn]
+      Condition = { StringEquals = { "kms:EncryptionContext:HonuaPurpose" = local.managed_key_ring_purpose } }
+    }]
+  })
 }
 
 resource "aws_iam_role_policy" "managed_key_custody" {
@@ -43,7 +54,7 @@ resource "aws_iam_role_policy" "managed_key_custody" {
 
   name   = "${each.value.role_name}-managed-key-custody"
   role   = aws_iam_role.workload[each.key].id
-  policy = local.managed_key_custody_policy
+  policy = each.key == "gp-job" && var.gp_job_runtime_profile == "gdal" ? local.managed_key_ring_reader_policy : local.managed_key_custody_policy
 }
 
 output "chart_managed_keys" {

@@ -68,6 +68,13 @@ variable "gp_batch_image" {
   default     = ""
 }
 
+variable "gp_batch_runtime_profile" {
+  description = "Batch image entrypoint: server for Honua.Server, gdal for pinned standalone Honua.Worker.Gdal."
+  type        = string
+  default     = "server"
+  nullable    = false
+}
+
 variable "gp_batch_cpu_architecture" {
   description = "CPU architecture for the cert GP Fargate task (X86_64 or ARM64). Must match the GP image build."
   type        = string

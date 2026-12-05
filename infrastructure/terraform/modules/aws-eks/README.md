@@ -22,11 +22,12 @@ accounts, Job RBAC and configured public route without a chart write step.
 
 Set `managed_key_custody` to the two immutable KMS key ARNs from the
 [retained key custody root](../../bootstrap/aws-honua-key-custody/README.md).
-Use this pair across the API, its trusted workers, and isolated restores of
-the database. The module grants each participating workload only
-`kms:Encrypt` and `kms:Decrypt` on each key with its own encryption context.
-Retain both keys and their grants for every database backup that depends on
-them.
+Use this pair across the API, full Server runners, and isolated database
+restores. The module grants these workloads `kms:Encrypt` and `kms:Decrypt`
+on each key with its own encryption context. Standalone GDAL workers receive
+`kms:Decrypt` on the ring key only with the ring encryption context.
+Retain both keys and the grants required to restore every database backup
+that depends on them.
 
 ## What it provisions
 
@@ -61,16 +62,20 @@ an EKS cell. The other half was the node-group role: the upstream default name
 is now named under `<name_prefix>-<environment>`. Both workload roles are too.
 
 The server role reads the database, admin password, optional legacy Redis and audit-chain
-secrets. The GP Job role reads the database and optional legacy Redis secrets by default
-(`geoprocessing.kubernetesJobs.environmentScope=worker`). Both roles use the two
-managed keys with the same context-scoped grants.
+secrets. GP Jobs using the full Server host read the database and optional
+legacy Redis secrets by default
+(`geoprocessing.kubernetesJobs.environmentScope=worker`) and use both managed
+keys. Standalone GDAL GP Jobs receive the database connection from a Kubernetes
+Secret and read the KMS-wrapped operation ring. The API and worker roles must use
+different service account identities. An identity is the namespace and service
+account name together.
 
 honua-server resolves every `aws:secretsmanager:` security reference in its
 environment at startup, so a reference the worker cannot read fails the Job
 before it runs (honua-release#1059). A chart before honua-helm#110, or
 `environmentScope=server`, imports the server's whole runtime Secret and config
 ConfigMap into each worker. For those, set `gp_job_reads_server_secrets = true`
-so the GP Job role reads the server's secret set and CMKs again.
+so the full Server GP Job role reads the server's secret set and CMKs again.
 
 Customer-managed KMS decrypt grants are scoped to
 the role's matching secret ARNs through the Secrets Manager encryption context. With
@@ -90,6 +95,25 @@ GP Kubernetes Job runners are configured on the server through
 
 The job service account itself and the RBAC that lets the server create Jobs
 belong to the chart (honua-helm#77); the IAM role behind it is `gp_job_role_arn`.
+
+Use `gp_job_runtime_profile = "server"` (default) for the full Honua.Server
+container. To run the standalone Honua.Worker.Gdal image, set
+`gp_job_runtime_profile = "gdal"` and provide the signed, digest-pinned
+`gp_job_image`. Create or synchronize a Kubernetes Secret in the GP job
+namespace with the Npgsql connection string and set
+`gp_job_database_secret_ref = { name = "honua-gdal-db", key = "connection-string" }`.
+Terraform owns the IAM role and emits the Secret reference without reading the
+credential. Grant any Secrets Manager access needed to synchronize it to the
+synchronization identity.
+
+Merge `chart_gp_job_values` under `geoprocessing.kubernetesJobs` in the chart
+installation, alongside the worker namespace, service account name and
+annotations from the Terraform outputs. It sets `workload.runtimeProfile` to
+`native` for standalone GDAL and `managed` for the full Server host. The native
+values include the pinned image and its database Secret reference. Configure
+any native GP execution workloads to select that profile. Before changing
+profiles on an existing cell, pause submissions and drain its jobs, then
+update the worker IAM and Helm workload together before resuming.
 
 ## Server environment
 
@@ -138,7 +162,9 @@ the names and semantics of `modules/aws-ecs` and `modules/aws-serverless`:
 | `server_service_account_name` | `honua` | Chart `serviceAccount.name`. |
 | `gp_job_namespace` | `""` | Empty uses `kubernetes_namespace`. |
 | `gp_job_service_account_name` | `honua-gp-job` | GP Job service account. |
-| `gp_job_image` | `""` | GP Job image, pinned by digest. |
+| `gp_job_image` | `""` | GP Job image, pinned by digest. Required for standalone GDAL. |
+| `gp_job_runtime_profile` | `server` | `server` for Honua.Server or `gdal` for the standalone Honua.Worker.Gdal image. |
+| `gp_job_database_secret_ref` | `null` | Kubernetes Secret name and data key in the GP job namespace. Required for standalone GDAL. |
 | `gp_job_data_bucket_arn` / `gp_job_data_bucket_enabled` | `""` / `false` | S3 bucket both workload roles may use; set together (the flag is plan-time known). |
 | `permissions_boundary_arn` | `""` | Boundary for the workload roles. |
 | `infrastructure_permissions_boundary_arn` | `""` | Boundary for the EKS cluster and managed node-group roles (required when deploying as the `bootstrap/aws-eks` user). |
@@ -317,7 +343,7 @@ GA cell handoff:
 | --- | --- |
 | `aws_region`, `private_subnet_ids`, `public_subnet_ids` | harness |
 | `workload_identity_mode`, `kubernetes_namespace`, `server_service_account_name`, `server_role_arn`, `server_service_account_annotations` | chart server service account |
-| `gp_job_namespace`, `gp_job_service_account_name`, `gp_job_image`, `gp_job_role_arn`, `gp_job_service_account_annotations`, `gp_job_data_bucket_arn` | chart GP Job service account / RBAC |
+| `gp_job_namespace`, `gp_job_service_account_name`, `gp_job_image`, `gp_job_role_arn`, `gp_job_service_account_annotations`, `gp_job_data_bucket_arn`, `chart_gp_job_values` | chart GP Job workload values, service account and RBAC |
 | `control_plane_kubernetes_environment`, `operations_policy_environment`, `honua_server_environment` | deployment diagnostics |
 | `database_managed`, `db_endpoint`, `db_connection_secret_arn`, `admin_password_secret_arn`, `postgis_enabled` | harness / operator |
 | `redis_enabled`, `redis_endpoint`, `redis_connection_secret_arn`, `audit_chain_key_secret_arn` | harness / operator |

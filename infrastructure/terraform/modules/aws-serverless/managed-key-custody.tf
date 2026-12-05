@@ -16,15 +16,18 @@ variable "managed_key_custody" {
 }
 
 locals {
-  managed_key_custody_environment = {
-    Operations__SecretChannel__KeyRingProvider        = "AwsKms"
-    Operations__SecretChannel__AwsKmsKeyArn           = var.managed_key_custody.key_ring_key_arn
-    Operations__SecretChannel__AwsKmsConnectionKeyArn = var.managed_key_custody.connection_key_arn
+  managed_key_ring_reader_environment = {
+    Operations__SecretChannel__KeyRingProvider = "AwsKms"
+    Operations__SecretChannel__AwsKmsKeyArn    = var.managed_key_custody.key_ring_key_arn
   }
+  managed_key_custody_environment = merge(local.managed_key_ring_reader_environment, {
+    Operations__SecretChannel__AwsKmsConnectionKeyArn = var.managed_key_custody.connection_key_arn
+  })
 
+  managed_key_ring_purpose = "Honua.Server.DataProtectionKeyRing.v1"
   managed_key_custody_resources = {
-    "Honua.Server.DataProtectionKeyRing.v1" = var.managed_key_custody.key_ring_key_arn
-    "Honua.Server.SavedConnection.v1"       = var.managed_key_custody.connection_key_arn
+    (local.managed_key_ring_purpose)  = var.managed_key_custody.key_ring_key_arn
+    "Honua.Server.SavedConnection.v1" = var.managed_key_custody.connection_key_arn
   }
 
   managed_key_custody_policy = jsonencode({
@@ -34,6 +37,16 @@ locals {
       Action    = ["kms:Encrypt", "kms:Decrypt"]
       Resource  = [arn]
       Condition = { StringEquals = { "kms:EncryptionContext:HonuaPurpose" = purpose } }
+    }]
+  })
+
+  managed_key_ring_reader_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = ["kms:Decrypt"]
+      Resource  = [var.managed_key_custody.key_ring_key_arn]
+      Condition = { StringEquals = { "kms:EncryptionContext:HonuaPurpose" = local.managed_key_ring_purpose } }
     }]
   })
 }
@@ -79,7 +92,7 @@ resource "aws_iam_role_policy" "managed_key_custody_batch" {
   count  = local.gp_batch_enabled ? 1 : 0
   name   = "${local.name}-managed-key-custody"
   role   = aws_iam_role.batch_job[0].id
-  policy = local.managed_key_custody_policy
+  policy = local.gp_batch_uses_standalone_gdal ? local.managed_key_ring_reader_policy : local.managed_key_custody_policy
 }
 
 output "managed_key_custody_policy" {

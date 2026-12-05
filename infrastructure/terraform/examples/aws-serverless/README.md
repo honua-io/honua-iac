@@ -56,7 +56,8 @@ it.
 | Variable | Default | Notes |
 |----------|---------|-------|
 | `enable_gp_batch` | `false` | Provisions the Batch compute environment, queue and job-definition pool and wires them into the server's ControlPlane execution-workload catalog. |
-| `gp_batch_image` | `""` | Digest-pinned **generic (ECS) server image**. The job definitions set no `command` or `entryPoint`, so the container runs the image's own entrypoint; the Lambda AOT image's entrypoint is built for the Lambda runtime. Empty falls back to `honua_image_uri`, and a plan check warns. |
+| `gp_batch_runtime_profile` | `server` | `server` for the full Honua.Server host or `gdal` for the standalone native GP executor with read-only operation-ring custody. |
+| `gp_batch_image` | `""` | Digest-pinned image matching the profile. Use the generic ECS artifact for `server` and the signed Honua.Worker.Gdal artifact for `gdal`. An empty image with the Server profile falls back to `honua_image_uri` and emits a plan warning. |
 | `gp_batch_cpu_architecture` | `X86_64` | Must match `gp_batch_image`. |
 | `gp_batch_max_vcpus` | `16` | Caps concurrent jobs and cost; scales to zero between jobs. |
 | `gp_batch_data_bucket_arn` / `gp_batch_data_bucket_enabled` | `""` / `false` | Optional S3 read/write grant for the job role; set both together. |

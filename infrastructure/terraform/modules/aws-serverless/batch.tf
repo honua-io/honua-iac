@@ -23,7 +23,9 @@
 ###############################################################################
 
 locals {
-  gp_batch_enabled = var.enable_gp_batch
+  gp_batch_enabled              = var.enable_gp_batch
+  gp_batch_uses_standalone_gdal = var.gp_batch_runtime_profile == "gdal"
+  gp_batch_custody_environment  = local.gp_batch_uses_standalone_gdal ? local.managed_key_ring_reader_environment : local.managed_key_custody_environment
 
   # AWS Batch on Fargate requires a vCPU/memory pairing from the supported
   # Fargate task-size matrix. The job-def DEFAULT (1 vCPU / 2048 MiB) is a valid
@@ -33,9 +35,8 @@ locals {
   gp_batch_default_vcpus  = 1
   gp_batch_default_memory = 2048
 
-  # GP container image defaults to the same image the Lambda runs (a single
-  # Honua image that branches to the GP worker via HONUA_JOB_KIND env), unless
-  # the operator supplies a dedicated GP image.
+  # The server profile preserves the historical Lambda image fallback for
+  # dual-purpose images. The GDAL profile requires its own pinned image.
   gp_batch_image = var.gp_batch_image != "" ? var.gp_batch_image : var.image
 
   # Job-definition size POOL (contract v1). A fixed set of job definitions that
@@ -128,6 +129,22 @@ resource "aws_iam_role_policy_attachment" "batch_execution_ecs" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
 }
 
+# The standalone GDAL host expects an Npgsql connection string. ECS injects it
+# from the exact runtime database secret without exposing it in the job definition.
+resource "aws_iam_role_policy" "batch_execution_database_secret" {
+  count = local.gp_batch_enabled && local.gp_batch_uses_standalone_gdal ? 1 : 0
+  name  = "${local.gp_batch_name}-database-secret"
+  role  = aws_iam_role.batch_execution[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue"]
+      Resource = [local.runtime_connection_secret.arn]
+    }]
+  })
+}
+
 # IAM — Job (task) role: the running GP container's own permissions.
 # Mirrors how the Lambda reaches the DB (Secrets Manager connection string)
 # and, when FileStorage is on S3, the data bucket. Scoped least-privilege.
@@ -157,30 +174,29 @@ resource "aws_iam_role" "batch_job" {
   tags                 = local.tags
 }
 
-# Same runtime secrets the Lambda reads (database, admin password, optional
-# Redis, and the license envelope and trust map).
+# Standalone GDAL reads only the optional license envelope and trust map.
+# The full Server also resolves the database, admin, Redis and audit references.
 resource "aws_iam_role_policy" "batch_job_secrets" {
-  count = local.gp_batch_enabled ? 1 : 0
+  count = local.gp_batch_enabled && (!local.gp_batch_uses_standalone_gdal || local.pro_license_enabled) ? 1 : 0
   name  = "${local.gp_batch_name}-job-secrets"
   role  = aws_iam_role.batch_job[0].id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = concat([
-      {
-        Effect = "Allow"
-        Action = ["secretsmanager:GetSecretValue"]
-        Resource = concat(compact([
+    Statement = concat([{
+      Effect = "Allow"
+      Action = ["secretsmanager:GetSecretValue"]
+      Resource = concat(
+        compact([local.pro_license_effective_secret_arn, local.pro_license_trusted_keys_secret_arn]),
+        local.gp_batch_uses_standalone_gdal ? [] : concat(compact([
           local.runtime_connection_secret.arn,
           aws_secretsmanager_secret.admin_password.arn,
-          local.redis_enabled ? aws_secretsmanager_secret.redis_connection[0].arn : null,
-          local.pro_license_effective_secret_arn,
-          local.pro_license_trusted_keys_secret_arn
+          local.redis_enabled ? aws_secretsmanager_secret.redis_connection[0].arn : null
         ]), local.audit_chain_key_secret_arns)
-      }
-      ], length(local.audit_chain_key_kms_key_arns) > 0 ? [{
-        Effect   = "Allow"
-        Action   = ["kms:Decrypt", "kms:DescribeKey"]
-        Resource = local.audit_chain_key_kms_key_arns
+      )
+      }], !local.gp_batch_uses_standalone_gdal && length(local.audit_chain_key_kms_key_arns) > 0 ? [{
+      Effect   = "Allow"
+      Action   = ["kms:Decrypt", "kms:DescribeKey"]
+      Resource = local.audit_chain_key_kms_key_arns
     }] : [])
   })
 }
@@ -188,7 +204,7 @@ resource "aws_iam_role_policy" "batch_job_secrets" {
 # The geoprocessing job runs the same server and resolves allowlisted request-
 # supplied references with the job role, so it gets the same grant as the Lambda.
 resource "aws_iam_role_policy" "batch_job_request_secret_references" {
-  count = local.gp_batch_enabled && length(var.request_secret_reference_secret_arns) > 0 ? 1 : 0
+  count = local.gp_batch_enabled && !local.gp_batch_uses_standalone_gdal && length(var.request_secret_reference_secret_arns) > 0 ? 1 : 0
   name  = "${local.gp_batch_name}-request-secret-references"
   role  = aws_iam_role.batch_job[0].id
 
@@ -370,7 +386,7 @@ resource "aws_batch_job_queue" "gp" {
 resource "aws_batch_job_definition" "gp" {
   for_each = local.gp_batch_tiers
 
-  depends_on = [aws_iam_role_policy.batch_job_secrets, aws_iam_role_policy.managed_key_custody_batch, aws_vpc_endpoint.kms, terraform_data.managed_key_custody_validation, terraform_data.pro_license_validation]
+  depends_on = [aws_iam_role_policy.batch_execution_database_secret, aws_iam_role_policy.batch_job_secrets, aws_iam_role_policy.managed_key_custody_batch, aws_vpc_endpoint.kms, terraform_data.managed_key_custody_validation, terraform_data.pro_license_validation]
 
   name                  = "${local.gp_batch_name}-${each.key}"
   type                  = "container"
@@ -405,81 +421,28 @@ resource "aws_batch_job_definition" "gp" {
       operatingSystemFamily = "LINUX"
     }
 
-    # Baseline environment so the GP container can resolve the database the same
-    # way the Lambda does. Per-job env (HONUA_OPERATION_ID, workload name, and
-    # any env.* spec parameters) is injected by the backend as container
-    # overrides at submit time.
-    #
-    # Licensing__Mode travels with it: the GP container runs the SAME server
-    # image and evaluates the same entitlement gates, so a job-def left on the
-    # server default (Enabled with no license source -> Community) would refuse
-    # geoprocessing on a licensing-disabled 2026.1 deployment whose Lambda runs
-    # fine. Per-tier job-defs all inherit this baseline.
-    #
-    # The allowlist for request-supplied secret references travels with it for
-    # the same reason: a job that reads through a secure connection resolves
-    # that connection's stored reference under the same server policy. Empty
-    # lists add no entries.
-    #
-    # The worker and API use the same managed wrapping keys. An optional Redis
-    # reference is shared independently.
-    environment = concat([
-      {
-        name  = "ConnectionStrings__DefaultConnection"
-        value = "aws:secretsmanager:${local.runtime_connection_secret.arn}"
-      },
-      {
-        name  = "HONUA_ADMIN_PASSWORD"
-        value = "aws:secretsmanager:${aws_secretsmanager_secret.admin_password.arn}"
-      }
-      ], [
-      for name, value in merge(local.licensing_environment, local.pro_license_batch_environment) : {
-        name  = name
-        value = value
-      }
-      ], [
-      # A GP job that appends audit rows without the key would break the chain.
-      for name, value in local.audit_chain_key_environment : {
-        name  = name
-        value = value
-      }
-      ], [
-      # Each running job opens its own database pools; cap them
-      # (gp_batch_db_max_pool_size) so concurrent jobs cannot exhaust RDS.
-      for name, value in local.db_pool_environment.gp_batch : {
-        name  = name
-        value = value
-      }
-      ], [
-      # The worker runs the same Production server, so it evaluates operations
-      # under the same policy rules as the Lambda.
-      for name, value in local.operations_policy_environment : {
-        name  = name
-        value = value
-      }
-      ], [
-      for name, value in local.request_secret_reference_environment : {
-        name  = name
-        value = value
-      }
-      ], [
-      for name, value in local.request_secret_reference_batch_values : {
-        name  = name
-        value = value
-      }
-      ], [
-      for name, value in merge(local.redis_secret_environment, local.managed_key_custody_environment) : {
-        name  = name
-        value = value
-      }
-      ], [
-      # Shared file storage (file-storage.tf): a background import the API
-      # Lambda staged in S3 is read back here by the worker. Empty with Local.
-      for name, value in local.file_storage_environment : {
-        name  = name
-        value = value
-      }
-    ])
+    # The backend adds the assignment and per-job overrides at SubmitJob.
+    # The standalone worker gets its database connection through ECS secrets.
+    environment = [
+      for name, value in merge(
+        local.licensing_environment,
+        local.pro_license_batch_environment,
+        local.db_pool_environment.gp_batch,
+        local.gp_batch_uses_standalone_gdal ? {} : merge(
+          {
+            ConnectionStrings__DefaultConnection = "aws:secretsmanager:${local.runtime_connection_secret.arn}"
+            HONUA_ADMIN_PASSWORD                 = "aws:secretsmanager:${aws_secretsmanager_secret.admin_password.arn}"
+          },
+          local.audit_chain_key_environment,
+          local.operations_policy_environment,
+          local.request_secret_reference_environment,
+          local.request_secret_reference_batch_values,
+          local.redis_secret_environment,
+        ),
+        local.gp_batch_custody_environment,
+        local.file_storage_environment,
+      ) : { name = name, value = value }
+    ]
 
     logConfiguration = {
       logDriver = "awslogs"
@@ -490,6 +453,12 @@ resource "aws_batch_job_definition" "gp" {
       }
     }
     },
+    local.gp_batch_uses_standalone_gdal ? {
+      secrets = [{
+        name      = "ConnectionStrings__DefaultConnection"
+        valueFrom = local.runtime_connection_secret.arn
+      }]
+    } : {},
     # Ephemeral storage is the ONLY per-tier difference and the only knob
     # SubmitJob cannot override. The "s" tier (each.value == null) omits the
     # block to inherit the Fargate 20 GiB default; m/l/xl pin 50/100/200 GiB.

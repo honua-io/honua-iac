@@ -210,7 +210,7 @@ run "no_request_secret_references_grants_nothing" {
   }
 }
 
-run "gp_batch_uses_managed_keys_with_redis_off" {
+run "gp_batch_server_uses_both_managed_keys_with_redis_off" {
   command = apply
   variables { redis_enabled = false }
 
@@ -223,8 +223,72 @@ run "gp_batch_uses_managed_keys_with_redis_off" {
       ]) &&
       aws_iam_role_policy.managed_key_custody_batch[0].policy == aws_iam_role_policy.managed_key_custody.policy
     )
-    error_message = "Every GP worker tier must use the API wrapping keys and context-scoped KMS grants, even with Redis off."
+    error_message = "Every full Server Batch tier must retain the API wrapping keys and context-scoped KMS grants with Redis off."
   }
+}
+
+run "gp_batch_gdal_only_reads_the_operation_key_ring" {
+  command = apply
+  variables {
+    redis_enabled            = false
+    gp_batch_runtime_profile = "gdal"
+    gp_batch_image           = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-worker-gdal@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+
+  assert {
+    condition = (
+      aws_lambda_function.this.environment[0].variables["ControlPlane__ExecutionWorkloads__0__RuntimeProfile"] == "native" &&
+      length(aws_iam_role_policy.batch_job_secrets) == 0 &&
+      length(aws_iam_role_policy.batch_job_request_secret_references) == 0 &&
+      alltrue([
+        for job in aws_batch_job_definition.gp :
+        jsondecode(job.container_properties).image == var.gp_batch_image &&
+        jsondecode(job.container_properties).secrets[0].name == "ConnectionStrings__DefaultConnection" &&
+        jsondecode(job.container_properties).secrets[0].valueFrom == aws_secretsmanager_secret.connection_string.arn &&
+        !contains([for entry in jsondecode(job.container_properties).environment : entry.name], "ConnectionStrings__DefaultConnection") &&
+        !contains([for entry in jsondecode(job.container_properties).environment : entry.name], "HONUA_ADMIN_PASSWORD")
+      ])
+    )
+    error_message = "The native workload must use the standalone image and database secret injection, without full Server secret access."
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role_policy.batch_execution_database_secret[0].policy).Statement == jsondecode(jsonencode([{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue"]
+      Resource = [aws_secretsmanager_secret.connection_string.arn]
+    }]))
+    error_message = "The native job execution role must receive only the exact database secret injection grant."
+  }
+
+  assert {
+    condition = alltrue([
+      for job in aws_batch_job_definition.gp : {
+        for entry in jsondecode(job.container_properties).environment :
+        entry.name => entry.value if startswith(entry.name, "Operations__SecretChannel__")
+        } == {
+        Operations__SecretChannel__KeyRingProvider = "AwsKms"
+        Operations__SecretChannel__AwsKmsKeyArn    = var.managed_key_custody.key_ring_key_arn
+      }
+    ])
+    error_message = "Each standalone GDAL tier must receive only the key provider and operation key-ring ARN."
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role_policy.managed_key_custody_batch[0].policy).Statement == jsondecode(jsonencode([{
+      Effect    = "Allow"
+      Action    = ["kms:Decrypt"]
+      Resource  = [var.managed_key_custody.key_ring_key_arn]
+      Condition = { StringEquals = { "kms:EncryptionContext:HonuaPurpose" = "Honua.Server.DataProtectionKeyRing.v1" } }
+    }]))
+    error_message = "The standalone GDAL role must only decrypt the operation key ring."
+  }
+}
+
+run "gp_batch_gdal_rejects_a_missing_worker_image" {
+  command = plan
+  variables { gp_batch_runtime_profile = "gdal" }
+  expect_failures = [var.gp_batch_runtime_profile]
 }
 
 run "required_keys_are_reachable_without_nat" {

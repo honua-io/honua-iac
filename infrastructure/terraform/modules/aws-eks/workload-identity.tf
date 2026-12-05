@@ -10,7 +10,8 @@
 #     the worker environment to them (honua-helm#110,
 #     geoprocessing.kubernetesJobs.environmentScope=worker). The admin password
 #     and audit-chain key stay with the server unless
-#     gp_job_reads_server_secrets is true.
+#     gp_job_reads_server_secrets is true. Standalone GDAL instead receives
+#     its connection string from a Kubernetes Secret.
 #
 # pod_identity (default): EKS Pod Identity associations, made through the EKS
 # API — no IAM OIDC provider, no service-account annotation. irsa: the cluster's
@@ -131,7 +132,10 @@ resource "aws_iam_role" "workload" {
 }
 
 resource "aws_iam_role_policy" "workload_secrets" {
-  for_each = local.workload_service_accounts
+  for_each = {
+    for key, workload in local.workload_service_accounts : key => workload
+    if key == "server" || var.gp_job_runtime_profile == "server"
+  }
 
   name = "${each.value.role_name}-secrets"
   role = aws_iam_role.workload[each.key].id
