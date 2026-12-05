@@ -8,7 +8,7 @@ negotiated key exchange group. [ALB TLS policies](https://docs.aws.amazon.com/el
 
 | Hop | Configuration and evidence required |
 | --- | --- |
-| Client → ECS ALB, including a direct origin connection | TLS when configured with ACM. Run the two client probes against the listener using its certificate name. Match the connection log's TLS version and final key exchange group when logging is enabled. |
+| Client → ECS ALB, including a direct origin connection | TLS when configured with ACM. Run the probe against the listener using its certificate name. Match the connection log's TLS version and final key exchange group when logging is enabled. |
 | Client → AWS CloudFront | AWS terminates viewer TLS. Test the distribution hostname and each published custom hostname that has a separate viewer policy. |
 | CloudFront → AWS ECS ALB | CloudFront initiates a new origin connection. This repository's HTTPS custom origin configuration uses TLS 1.2, which has no hybrid TLS 1.3 exchange. Confirm the deployed origin policy and inspect the ALB origin connection logs. A direct probe from an operator to ALB only measures that operator's connection. |
 | ECS ALB → server, canary or console | Default target groups use HTTP. Record the target group protocol and each routed target. A custom TLS target is independently qualified from the initiating proxy. |
@@ -37,10 +37,19 @@ python3 scripts/probe-tls-hybrid.py \
   --server-name honua.example.com > viewer-to-alb.json
 ```
 
-The probe requires independently certificate-verified TLS 1.3 handshakes with
-an offered group of only `X25519MLKEM768` and only `X25519`, respectively.
-It records the observed group and protocol and exits nonzero when either
-check fails. Save the timestamp, deploy revision, DNS/SNI, initiator, listener
-policy and a redacted sample of connection logs with the result. Origin logs
+The receipt records three independently certificate-verified TLS 1.3 handshakes.
+
+| Receipt entry | Initial key shares in offer order | Required negotiated group |
+| --- | --- | --- |
+| `hybrid` | `X25519MLKEM768` | `X25519MLKEM768` |
+| `hybrid_preference` | `X25519MLKEM768`, `X25519` | `X25519MLKEM768` |
+| `classical_compatibility` | `X25519` | `X25519` |
+
+The mixed offer measures the endpoint's selection for this client offer.
+Each entry records the protocol and the group OpenSSL reports. The probe
+exits nonzero if any check fails, including when the mixed offer negotiates
+`X25519` despite successful hybrid-only and classical-only handshakes.
+Save the timestamp, deploy revision, DNS/SNI, initiator, listener policy
+and a redacted sample of connection logs with the receipt. Origin logs
 should be tied to the initiating service and test window before claiming an
 upstream hop. Record unknown hops as unverified.
