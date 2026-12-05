@@ -211,12 +211,21 @@ The admin-password secret ARN appears in both: as
 `operations_contract.secrets.references.admin_password`. Both are required by
 the schema.
 
-When `operation_key_ring_certificate_secret_arn` is set, the operator-owned
-protected operation key-ring certificate appears in both surfaces as
-`operation_key_ring_certificate` (`kind = "operation_key_ring_certificate"`,
-`managed_by = "operator"`). The ECS module requires that ARN on every task and
-omits the reference only when the ARN is empty, which fails planning. Older v1
-producers never emit this additive kind.
+### Managed wrapping keys
+
+First-release AWS contracts put the same `key_custody` object in both
+`deployment_contract` and `operations_contract`. Its `provider` is `aws-kms`.
+The `key_ring_key_arn` field identifies the immutable key for
+`Honua.Server.DataProtectionKeyRing.v1`. The `connection_key_arn` field
+identifies a different immutable key for `Honua.Server.SavedConnection.v1`.
+Both fields are covered by the contract digest. KMS aliases and secret material
+are invalid in these fields.
+
+Validate fresh contracts with `--require-managed-key-custody` and the schema
+from the exact IaC revision that generated the deployment. Historical v2 handoffs
+remain valid under ordinary validation. Those can have
+`operation_key_ring_certificate` or `connection_encryption_master_key` in the
+secret registry, which are excluded from the managed custody handoff.
 
 When `audit_chain_key_secret_arn` is set, the operator-owned audit hash-chain
 key appears in both surfaces as `audit_chain_key` (`kind = "audit_chain_key"`,
@@ -363,7 +372,7 @@ supplies `backend_config_digest`, `state_lineage`, `state_serial`, and
 ```bash
 # Capture and validate a real deployment's contract.
 terraform -chdir=infrastructure/terraform/examples/aws output -json > contract.json
-./scripts/validate-operator-contract.sh --require-qualified contract.json
+./scripts/validate-operator-contract.sh --require-qualified --require-managed-key-custody contract.json
 
 # Run the fixture corpus and the negative tests (what CI runs).
 ./scripts/test-operator-contract.sh
@@ -381,6 +390,7 @@ are ignored) or a bare `{schema_version, deployment_contract, ...}` envelope.
 | `E_SCHEMA` | A field violates the schema (type, pattern, enum, unknown property). |
 | `E_MUTABLE_PIN` | An immutable field holds a mutable or mismatched value. |
 | `E_SECRET_VALUE` | A secret value, connection string, or credential shape appears where a reference belongs. |
+| `E_MANAGED_KEY_CUSTODY` | Fresh AWS key custody is missing, disagrees between the contracts, shares one wrapping key, or includes retired key custody secret references. |
 | `E_SECRET_REF_MISMATCH` | `deployment_contract.secret_refs` disagrees with the authoritative registry. |
 | `E_DIGEST_MISMATCH` | `contract_digest` does not match the canonical bytes. |
 | `E_IDENTITY_MISMATCH` | The three contracts do not carry the same identity block. |

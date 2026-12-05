@@ -15,9 +15,10 @@
 //   validate-operator-contract.mjs [options] <file|->
 //
 // Options:
-//   --schema <path>       Schema file. Defaults to the checked-in v1 schema.
+//   --schema <path>       Schema file. Defaults to the checked-in v2 schema.
 //   --require-qualified   Fail when identity.status is not "qualified".
 //                         This is the certified-consumer posture.
+//   --require-managed-key-custody  Require both purpose-scoped managed key references.
 //   --expect-code <CODE>  Require that CODE is among the findings (and that
 //                         the document is invalid). Used by the fixture suite.
 //   --expect-valid        Require that the document has no findings.
@@ -77,7 +78,7 @@ function canonicalString(value, path) {
     .replaceAll('&', '\\u0026');
 }
 
-function canonicalize(value, path = '$') {
+export function canonicalize(value, path = '$') {
   if (value === null) return 'null';
   if (typeof value === 'boolean') return value ? 'true' : 'false';
   if (typeof value === 'number') {
@@ -568,6 +569,49 @@ function checkSecretRefAgreement(envelope, findings) {
   }
 }
 
+const RETIRED_KEY_CUSTODY_SECRET_KINDS = new Set([
+  'connection_encryption_master_key',
+  'operation_key_ring_certificate',
+]);
+
+function checkManagedKeyCustody(envelope, findings, required) {
+  const deployment = envelope.deployment_contract;
+  const operations = envelope.operations_contract;
+  const custody = deployment?.key_custody;
+  const operationsCustody = operations?.key_custody;
+  if (!required && custody === undefined && operationsCustody === undefined) return;
+
+  if (typeOf(custody) !== 'object' || typeOf(operationsCustody) !== 'object' || !deepEqual(custody, operationsCustody)) {
+    findings.push({
+      code: 'E_MANAGED_KEY_CUSTODY',
+      path: '$.operations_contract.key_custody',
+      message: 'deployment and operations must declare the same managed key custody',
+    });
+    return;
+  }
+
+  if (typeof custody.key_ring_key_arn === 'string' &&
+      typeof custody.connection_key_arn === 'string' &&
+      custody.key_ring_key_arn.toLowerCase() === custody.connection_key_arn.toLowerCase()) {
+    findings.push({
+      code: 'E_MANAGED_KEY_CUSTODY',
+      path: '$.operations_contract.key_custody',
+      message: 'the key ring and saved connections must use distinct KMS keys',
+    });
+  }
+
+  const refs = Object.keys(deployment.secret_refs ?? {});
+  const registry = Object.entries(operations.secrets?.references ?? {});
+  if (refs.some(name => RETIRED_KEY_CUSTODY_SECRET_KINDS.has(name)) ||
+      registry.some(([name, ref]) => RETIRED_KEY_CUSTODY_SECRET_KINDS.has(name) || RETIRED_KEY_CUSTODY_SECRET_KINDS.has(ref?.kind))) {
+    findings.push({
+      code: 'E_MANAGED_KEY_CUSTODY',
+      path: '$.operations_contract.secrets.references',
+      message: 'a managed key custody contract cannot contain retired key custody secret references',
+    });
+  }
+}
+
 function checkQualified(envelope, findings) {
   const status = envelope.deployment_contract?.identity?.status;
   if (status !== 'qualified') {
@@ -713,7 +757,7 @@ function checkProtectionProfile(envelope, findings) {
 // Entry point
 // --------------------------------------------------------------------------
 
-export function validateDocument(raw, { schema, requireQualified = false } = {}) {
+export function validateDocument(raw, { schema, requireQualified = false, requireManagedKeyCustody = false } = {}) {
   const findings = [];
   const envelope = normalize(raw, findings);
   if (!envelope) return findings;
@@ -744,6 +788,7 @@ export function validateDocument(raw, { schema, requireQualified = false } = {})
   checkPlatformAgreement(envelope, findings);
   checkEndpointAgreement(envelope, findings);
   checkSecretRefAgreement(envelope, findings);
+  checkManagedKeyCustody(envelope, findings, requireManagedKeyCustody);
   checkProtectionProfile(envelope, findings);
   if (requireQualified) checkQualified(envelope, findings);
 
@@ -754,6 +799,7 @@ function parseArgs(argv) {
   const options = {
     schema: DEFAULT_SCHEMA,
     requireQualified: false,
+    requireManagedKeyCustody: false,
     expectCode: null,
     expectValid: false,
     json: false,
@@ -768,6 +814,9 @@ function parseArgs(argv) {
         break;
       case '--require-qualified':
         options.requireQualified = true;
+        break;
+      case '--require-managed-key-custody':
+        options.requireManagedKeyCustody = true;
         break;
       case '--expect-code':
         options.expectCode = argv[++i];
@@ -807,6 +856,7 @@ function main(argv) {
   if (options.help || !options.input) {
     process.stderr.write(
       'usage: validate-operator-contract.mjs [--schema PATH] [--require-qualified]\n' +
+        '                                     [--require-managed-key-custody]\n' +
         '                                     [--expect-code CODE] [--expect-valid]\n' +
         '                                     [--json] [--quiet] <file|->\n',
     );
@@ -833,6 +883,7 @@ function main(argv) {
   const findings = validateDocument(raw, {
     schema,
     requireQualified: options.requireQualified,
+    requireManagedKeyCustody: options.requireManagedKeyCustody,
   });
 
   if (options.json) {

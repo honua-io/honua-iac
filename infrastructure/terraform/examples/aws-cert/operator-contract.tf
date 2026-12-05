@@ -293,7 +293,11 @@ locals {
     github_oidc_role_arn = module.github_oidc.role_arn
   }
 
-  operator_contract_deployment_base = {
+  operator_contract_key_custody_projection = var.managed_key_custody == null ? {} : {
+    key_custody = merge(var.managed_key_custody, { provider = "aws-kms" })
+  }
+
+  operator_contract_deployment_base = merge({
     schema_version = local.operator_contract_schema_version
     kind           = "deployment"
     identity       = local.operator_contract_identity_base
@@ -390,7 +394,7 @@ locals {
       }
     }
     secret_refs = local.operator_contract_secret_refs
-  }
+  }, local.operator_contract_key_custody_projection)
 
   operator_contract_validation_base = {
     schema_version = local.operator_contract_schema_version
@@ -456,7 +460,7 @@ locals {
     }
   }
 
-  operator_contract_operations_base = {
+  operator_contract_operations_base = merge({
     schema_version = local.operator_contract_schema_version
     kind           = "operations"
     identity       = local.operator_contract_identity_base
@@ -507,7 +511,7 @@ locals {
       lineage               = try(local.operator_contract_identity_input.state_lineage, null)
       serial                = try(local.operator_contract_identity_input.state_serial, null)
     }
-  }
+  }, local.operator_contract_key_custody_projection)
 
   # Canonical digest input. jsonencode() sorts object keys and emits compact
   # JSON, which is byte-identical to the canonical form documented in
