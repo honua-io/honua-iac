@@ -1,3 +1,8 @@
+---
+type: guide
+title: "Qualify post-quantum TLS by hop"
+description: "Measure hybrid TLS 1.3 preference and classical client compatibility at each deployed connection hop."
+---
 # Qualify post-quantum TLS by hop
 
 Honua's AWS ECS application load balancer uses the AWS recommended compatible policy
