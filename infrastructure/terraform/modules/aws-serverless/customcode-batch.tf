@@ -8,7 +8,7 @@
 # repo at a pinned SHA, resolves its dependencies (pip for python / `dotnet
 # build` for dotnet), runs the user's entrypoint against per-job artifact
 # inputs, and writes outputs through the job-scoped Honua artifact broker. The user's code
-# must NEVER see the platform's database, admin password, master key, or any
+# must NEVER see the platform's database, admin password, wrapping keys, or any
 # Secrets Manager material.
 #
 # RUNTIMES (the image is the ONLY per-runtime variation; the security posture is
@@ -24,7 +24,7 @@
 #
 # Hardening — the deliberate deltas from the GP family (batch.tf):
 #   - NO Secrets Manager env refs on the job definition. The GDAL job-def injects
-#     DB connection string / admin password / master key (batch.tf "environment"
+#     database/admin references and wrapping key ARNs (batch.tf "environment"
 #     block); the custom-code job-def carries an EMPTY secrets/env set. User code
 #     gets ONLY the scoped, server-injected runtime env (HONUA_JOB_TOKEN,
 #     HONUA_API_ENDPOINT, customcode.output_prefix, etc.) as SubmitJob container
@@ -288,7 +288,7 @@ resource "aws_batch_job_definition" "customcode" {
 
     # HARDENING: EMPTY environment/secrets set. Unlike the GDAL job-def, the
     # custom-code job-def injects NO secretsmanager:* refs (no DB conn string,
-    # no admin password, no master key). User code receives ONLY the scoped
+    # no admin password, no wrapping key access). User code receives ONLY the scoped
     # runtime env (HONUA_JOB_TOKEN, HONUA_API_ENDPOINT, customcode.output_prefix,
     # ...) that the server adds as SubmitJob container overrides.
     environment = []

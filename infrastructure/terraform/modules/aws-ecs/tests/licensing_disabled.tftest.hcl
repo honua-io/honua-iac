@@ -95,13 +95,15 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
-  operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-licensing-disabled.tftest-AbC123"
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   # Recommended in Production; unset only plans with a check warning.
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
 
-  image                            = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  admin_password                   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  connection_encryption_master_key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  image          = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  admin_password = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
   existing_vpc_id             = "vpc-0123456789abcdef0"
   existing_vpc_cidr           = "10.0.0.0/16"
@@ -178,15 +180,14 @@ run "canary_task_shares_the_declared_licensing_mode" {
   command = apply
 
   variables {
-    operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-    canary_enabled                            = true
-    canary_desired_count                      = 1
-    canary_weight_percentage                  = 10
-    desired_count                             = 2
-    max_capacity                              = 4
-    deployment_mode                           = "MultiNode"
-    file_storage_provider                     = "AwsS3"
-    file_storage_aws_s3_bucket_name           = "honua-test-files"
+    canary_enabled                  = true
+    canary_desired_count            = 1
+    canary_weight_percentage        = 10
+    desired_count                   = 2
+    max_capacity                    = 4
+    deployment_mode                 = "MultiNode"
+    file_storage_provider           = "AwsS3"
+    file_storage_aws_s3_bucket_name = "honua-test-files"
   }
 
   # A canary running a different licensing mode than the primary would serve
@@ -230,11 +231,10 @@ run "supplying_an_envelope_enables_licensing_and_scopes_access" {
   command = apply
 
   variables {
-    pro_license_secret_arn         = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-pro-AbCdEf"
-    pro_license_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
-    pro_license_key_id             = "honuademo2026q2"
-    pro_license_trusted_public_key = "base64url:Y2XgDBncW5w6n7L3YG-T6HxX51DGybWazt0_gubk30k"
-    licensing_edition              = "Enterprise"
+    pro_license_secret_arn              = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-pro-AbCdEf"
+    pro_license_secret_kms_key_arn      = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+    pro_license_trusted_keys_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-trust-DeFgHi"
+    licensing_edition                   = "Enterprise"
   }
 
   assert {
@@ -253,9 +253,9 @@ run "supplying_an_envelope_enables_licensing_and_scopes_access" {
   assert {
     condition = length([
       for entry in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment :
-      entry if entry.name == "Licensing__TrustedKeys__honuademo2026q2" && entry.value == "base64url:Y2XgDBncW5w6n7L3YG-T6HxX51DGybWazt0_gubk30k"
+      entry if entry.name == "Licensing__TrustedKeysSecretRef" && entry.value == "aws:secretsmanager:${var.pro_license_trusted_keys_secret_arn}"
     ]) == 1
-    error_message = "The verification key must be published under the relabeled, hyphen-free keyId."
+    error_message = "The application task must resolve the operator-managed verification trust map at runtime."
   }
 
   assert {
@@ -269,6 +269,14 @@ run "supplying_an_envelope_enables_licensing_and_scopes_access" {
   assert {
     condition     = strcontains(aws_iam_policy.secrets.policy, var.pro_license_secret_arn) && strcontains(aws_iam_policy.secrets.policy, var.pro_license_secret_kms_key_arn)
     error_message = "The execution-role policy must scope access to the supplied license secret and its customer-managed KMS key."
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_iam_role_policy.task_license_trust[0].policy).Statement[0].Resource == [var.pro_license_trusted_keys_secret_arn] &&
+      !strcontains(aws_iam_policy.secrets.policy, var.pro_license_trusted_keys_secret_arn)
+    )
+    error_message = "Only the runtime task role must be granted access to the exact trust-map ARN."
   }
 
   assert {

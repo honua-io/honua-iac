@@ -134,6 +134,10 @@ mock_provider "null" {}
 
 # Provider-mocked apply of the actual customer-facing root. No AWS calls.
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+  }
   region               = "us-east-1"
   name_prefix          = "honua-contract"
   environment          = "dev"
@@ -200,6 +204,13 @@ run "qualified_lambda_contract" {
       output.deployment_contract.rollout.canary.enabled == false
     )
     error_message = "The ordinary root must project its actual Lambda workload, with no ECS/canary fixture."
+  }
+  assert {
+    condition = (
+      output.deployment_contract.key_custody == merge(var.managed_key_custody, { provider = "aws-kms" }) &&
+      output.operations_contract.key_custody == output.deployment_contract.key_custody
+    )
+    error_message = "Both operator handoffs must identify the configured ring and connection wrapping keys."
   }
   assert {
     condition = (

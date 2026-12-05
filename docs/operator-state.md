@@ -236,7 +236,7 @@ protections, and (in DynamoDB mode) point-in-time recovery on the lock table. It
 not prove application state lineage. The certified executor must still record
 state lineage and serial before and after the exact saved-plan operation.
 
-## Azure backend pattern
+## Azure backend pattern for historical installations
 
 Use Azure Storage:
 

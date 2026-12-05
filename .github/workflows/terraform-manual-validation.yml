@@ -34,13 +34,11 @@ on:
         type: string
         default: ""
       cloud:
-        description: "Cloud target"
+        description: "Qualified cloud target"
         required: true
         type: choice
-        default: both
+        default: aws
         options:
-          - both
-          - azure
           - aws
       deployment_profile:
         description: "Deployment profile"
@@ -61,7 +59,7 @@ on:
         type: boolean
         default: false
       reuse_data_stack:
-        description: "Reuse shared PostGIS/Redis data stacks across workflow runs when possible"
+        description: "Reuse shared PostGIS data stacks across workflow runs when possible"
         required: true
         type: boolean
         default: true
@@ -70,11 +68,6 @@ on:
         required: true
         type: boolean
         default: true
-      run_aks:
-        description: "Run AKS validation (Terraform cluster + Kubernetes checks)"
-        required: true
-        type: boolean
-        default: false
       run_eks:
         description: "Run EKS validation (Terraform cluster + Kubernetes checks)"
         required: true
@@ -131,10 +124,8 @@ env:
   HONUA_AZURE_EXISTING_DB_FQDN: ${{ vars.HONUA_AZURE_EXISTING_DB_FQDN || '' }}
   HONUA_AZURE_EXISTING_DB_RESOURCE_GROUP: ${{ vars.HONUA_AZURE_EXISTING_DB_RESOURCE_GROUP || '' }}
   HONUA_AZURE_EXISTING_DB_CONNECTION_STRING: ${{ secrets.HONUA_AZURE_EXISTING_DB_CONNECTION_STRING || vars.HONUA_AZURE_EXISTING_DB_CONNECTION_STRING || '' }}
-  HONUA_AZURE_EXISTING_REDIS_CONNECTION_STRING: ${{ secrets.HONUA_AZURE_EXISTING_REDIS_CONNECTION_STRING || vars.HONUA_AZURE_EXISTING_REDIS_CONNECTION_STRING || '' }}
   HONUA_AWS_EXISTING_DB_ENDPOINT: ${{ vars.HONUA_AWS_EXISTING_DB_ENDPOINT || '' }}
   HONUA_AWS_EXISTING_DB_CONNECTION_STRING: ${{ secrets.HONUA_AWS_EXISTING_DB_CONNECTION_STRING || vars.HONUA_AWS_EXISTING_DB_CONNECTION_STRING || '' }}
-  HONUA_AWS_EXISTING_REDIS_CONNECTION_STRING: ${{ secrets.HONUA_AWS_EXISTING_REDIS_CONNECTION_STRING || vars.HONUA_AWS_EXISTING_REDIS_CONNECTION_STRING || '' }}
   HONUA_AWS_EXISTING_VPC_ID: ${{ vars.HONUA_AWS_EXISTING_VPC_ID || '' }}
   HONUA_AWS_EXISTING_VPC_CIDR: ${{ vars.HONUA_AWS_EXISTING_VPC_CIDR || '' }}
   HONUA_AWS_EXISTING_PUBLIC_SUBNET_IDS: ${{ vars.HONUA_AWS_EXISTING_PUBLIC_SUBNET_IDS || '' }}
@@ -293,384 +284,10 @@ jobs:
           HONUA_TERRAFORM_POLICY_STRICT: "true"
         run: ./infrastructure/terraform/validation/scripts/shared/terraform-policy-gate.sh
 
-  azure-live:
-    name: Azure Live Validation
-    needs: [resolve-candidate, policy-gates]
-    if: ${{ inputs.run_live && (inputs.cloud == 'both' || inputs.cloud == 'azure') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 240
-    environment: ${{ inputs.deployment_profile == 'persistent' && 'terraform-live-approval' || 'terraform-ephemeral' }}
-    env:
-      BOOTSTRAP_ARM_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
-      BOOTSTRAP_ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
-      BOOTSTRAP_ARM_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
-      BOOTSTRAP_ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
-      HONUA_ADMIN_PASSWORD: ${{ secrets.HONUA_ADMIN_PASSWORD }}
-      HONUA_DB_PASSWORD: ${{ secrets.HONUA_DB_PASSWORD }}
-      HONUA_ACA_IMAGE: ${{ vars.HONUA_ACA_IMAGE || '' }}
-      HONUA_ACA_PREVIOUS_IMAGE: ${{ vars.HONUA_ACA_PREVIOUS_IMAGE || '' }}
-      HONUA_FUNCTIONS_IMAGE: ${{ vars.HONUA_FUNCTIONS_IMAGE || '' }}
-      HONUA_FUNCTIONS_PREVIOUS_IMAGE: ${{ vars.HONUA_FUNCTIONS_PREVIOUS_IMAGE || '' }}
-      HONUA_AZURE_REGISTRY_USERNAME: ${{ secrets.HONUA_AZURE_REGISTRY_USERNAME || '' }}
-      HONUA_AZURE_REGISTRY_PASSWORD: ${{ secrets.HONUA_AZURE_REGISTRY_PASSWORD || '' }}
-      HONUA_AZURE_DATA_CACHE_FILE: ${{ github.workspace }}/.gha-cache/azure-data-reuse.env
-      HONUA_PLATFORM_VALIDATION_SCRIPT: ${{ github.workspace }}/honua-server/scripts/cloud/run-cloud-post-apply-validation.sh
-      HONUA_PLATFORM_VALIDATION_IMPORT_TABLE_PREFIX: ${{ inputs.deployment_profile == 'ephemeral' && inputs.no_destroy == false && format('cloud{0}{1}', github.run_id, github.run_attempt) || '' }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.resolve-candidate.outputs.candidate_sha }}
-
-      - name: Checkout honua-server platform validation suite
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: honua-io/honua-server
-          ref: ${{ inputs.honua_server_ref || 'trunk' }}
-          path: honua-server
-
-      - name: Verify honua-server candidate checkout
-        if: ${{ inputs.honua_server_ref != '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ ! "$HONUA_SERVER_REF" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "honua_server_ref must be an exact 40-character commit SHA"
-            exit 1
-          fi
-          actual="$(git -C honua-server rev-parse HEAD)"
-          if [[ "$actual" != "$HONUA_SERVER_REF" ]]; then
-            echo "honua-server checkout mismatch: expected $HONUA_SERVER_REF, got $actual"
-            exit 1
-          fi
-          echo "honua-server exact checkout: $actual"
-
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: '10.0.200'
-
-      - name: Restore Azure data reuse cache
-        if: ${{ inputs.reuse_data_stack && inputs.run_live }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ github.workspace }}/.gha-cache/azure-data-reuse.env
-          key: terraform-manual-validation-azure-data-${{ needs.resolve-candidate.outputs.candidate_sha }}-${{ env.AZURE_VALIDATION_REGION }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            terraform-manual-validation-azure-data-${{ needs.resolve-candidate.outputs.candidate_sha }}-${{ env.AZURE_VALIDATION_REGION }}-
-
-      - name: Validate required credentials (Azure)
-        shell: bash
-        run: |
-          set -euo pipefail
-          required=(
-            BOOTSTRAP_ARM_CLIENT_ID
-            BOOTSTRAP_ARM_CLIENT_SECRET
-            BOOTSTRAP_ARM_TENANT_ID
-            BOOTSTRAP_ARM_SUBSCRIPTION_ID
-            HONUA_ADMIN_PASSWORD
-            HONUA_DB_PASSWORD
-          )
-
-          for name in "${required[@]}"; do
-            if [[ -z "${!name:-}" ]]; then
-              echo "Missing required secret for Azure live validation: $name"
-              exit 1
-            fi
-          done
-
-          if [[ "$AZURE_VALIDATION_STACK" == "aca" || "$AZURE_VALIDATION_STACK" == "both" ]]; then
-            [[ -n "${HONUA_ACA_IMAGE:-}" ]] || { echo "Missing required Azure image configuration: HONUA_ACA_IMAGE"; exit 1; }
-            if [[ "$HONUA_RUN_UPGRADE_ROLLBACK" == "true" ]]; then
-              [[ -n "${HONUA_ACA_PREVIOUS_IMAGE:-}" ]] || { echo "Missing required Azure image configuration: HONUA_ACA_PREVIOUS_IMAGE"; exit 1; }
-            fi
-          fi
-
-          if [[ "$AZURE_VALIDATION_STACK" == "functions" || "$AZURE_VALIDATION_STACK" == "both" ]]; then
-            [[ -n "${HONUA_FUNCTIONS_IMAGE:-}" ]] || { echo "Missing required Azure image configuration: HONUA_FUNCTIONS_IMAGE"; exit 1; }
-            if [[ "$HONUA_RUN_UPGRADE_ROLLBACK" == "true" ]]; then
-              [[ -n "${HONUA_FUNCTIONS_PREVIOUS_IMAGE:-}" ]] || { echo "Missing required Azure image configuration: HONUA_FUNCTIONS_PREVIOUS_IMAGE"; exit 1; }
-            fi
-          fi
-
-      - name: Enforce persistent apply confirmation
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "${{ inputs.deployment_profile }}" != "ephemeral" && "${{ inputs.apply_confirmation }}" != "APPROVED" ]]; then
-            echo "Persistent profile requires apply_confirmation=APPROVED"
-            exit 1
-          fi
-
-      - name: Bootstrap least-privilege identities and run Azure validation
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          bootstrap_root="$RUNNER_TEMP/bootstrap/azure"
-          plan_root="$RUNNER_TEMP/plans/azure"
-          mkdir -p "$bootstrap_root" "$plan_root"
-
-          requested_stack="$AZURE_VALIDATION_STACK"
-          case "$requested_stack" in
-            aca|functions|both) ;;
-            *)
-              echo "Unsupported AZURE_VALIDATION_STACK: $requested_stack"
-              exit 1
-              ;;
-          esac
-
-          cleanup_bootstrap_stack() {
-            local stack="$1"
-            local dir="$bootstrap_root/$stack"
-            if [[ ! -f "$dir/terraform.tfstate" ]]; then
-              return 0
-            fi
-            echo "Destroying Azure bootstrap identity for stack '$stack'"
-            if ! ARM_CLIENT_ID="$BOOTSTRAP_ARM_CLIENT_ID" \
-              ARM_CLIENT_SECRET="$BOOTSTRAP_ARM_CLIENT_SECRET" \
-              ARM_TENANT_ID="$BOOTSTRAP_ARM_TENANT_ID" \
-              ARM_SUBSCRIPTION_ID="$BOOTSTRAP_ARM_SUBSCRIPTION_ID" \
-              terraform -chdir="$dir" destroy -input=false -auto-approve -no-color; then
-              echo "Failed to destroy Azure bootstrap '$stack'" >&2
-              return 1
-            fi
-          }
-
-          cleanup_bootstrap() {
-            local exit_code=$?
-            local cleanup_failed=0
-
-            cleanup_bootstrap_stack "aca" || cleanup_failed=1
-            cleanup_bootstrap_stack "functions" || cleanup_failed=1
-
-            if [[ "$cleanup_failed" -ne 0 && "$exit_code" -eq 0 ]]; then
-              echo "Azure bootstrap cleanup failed" >&2
-              exit_code=1
-            fi
-
-            exit "$exit_code"
-          }
-          trap cleanup_bootstrap EXIT
-
-          bootstrap_azure_stack() {
-            local stack="$1"
-            local source_dir=""
-            local app_name=""
-            local role_name=""
-            local target_dir="$bootstrap_root/$stack"
-
-            case "$stack" in
-              aca)
-                source_dir="infrastructure/terraform/bootstrap/azure-aca"
-                app_name="honua-tf-aca-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-                role_name="Honua TF ACA ${GITHUB_RUN_ID} ${GITHUB_RUN_ATTEMPT}"
-                ;;
-              functions)
-                source_dir="infrastructure/terraform/bootstrap/azure-functions"
-                app_name="honua-tf-fn-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-                role_name="Honua TF Functions ${GITHUB_RUN_ID} ${GITHUB_RUN_ATTEMPT}"
-                ;;
-              *)
-                echo "Unsupported bootstrap stack: $stack"
-                exit 1
-                ;;
-            esac
-
-            mkdir -p "$target_dir"
-            cp "$source_dir"/*.tf "$target_dir"/
-
-            ARM_CLIENT_ID="$BOOTSTRAP_ARM_CLIENT_ID" \
-            ARM_CLIENT_SECRET="$BOOTSTRAP_ARM_CLIENT_SECRET" \
-            ARM_TENANT_ID="$BOOTSTRAP_ARM_TENANT_ID" \
-            ARM_SUBSCRIPTION_ID="$BOOTSTRAP_ARM_SUBSCRIPTION_ID" \
-            terraform -chdir="$target_dir" init -input=false -no-color
-
-            ARM_CLIENT_ID="$BOOTSTRAP_ARM_CLIENT_ID" \
-            ARM_CLIENT_SECRET="$BOOTSTRAP_ARM_CLIENT_SECRET" \
-            ARM_TENANT_ID="$BOOTSTRAP_ARM_TENANT_ID" \
-            ARM_SUBSCRIPTION_ID="$BOOTSTRAP_ARM_SUBSCRIPTION_ID" \
-            terraform -chdir="$target_dir" apply -input=false -auto-approve -no-color \
-              -var "app_name=${app_name}" \
-              -var "role_name=${role_name}"
-          }
-
-          read_bootstrap_output() {
-            local stack="$1"
-            local output_name="$2"
-            terraform -chdir="$bootstrap_root/$stack" output -raw "$output_name"
-          }
-
-          run_validation_for_stack() {
-            local stack="$1"
-            local arm_client_id="$2"
-            local arm_client_secret="$3"
-            local arm_tenant_id="$4"
-            local arm_subscription_id="$5"
-            local stack_plan_dir="$plan_root/$stack"
-
-            mkdir -p "$stack_plan_dir"
-
-            args=(
-              --stack "$stack"
-              --location "$AZURE_VALIDATION_REGION"
-              --plan-artifact-dir "$stack_plan_dir"
-              --max-run-cost-usd "$HONUA_MAX_RUN_COST_USD"
-              --max-ready-seconds "$HONUA_READY_SLO_SECONDS"
-              --max-load-error-rate "$HONUA_MAX_LOAD_ERROR_RATE_PERCENT"
-              --ttl-hours "$HONUA_TTL_HOURS"
-            )
-
-            if [[ -n "$HONUA_AZURE_NAME_PREFIX_BASE" ]]; then
-              args+=(--name-prefix-base "$HONUA_AZURE_NAME_PREFIX_BASE")
-            fi
-
-            if [[ "$stack" == "aca" ]]; then
-              if [[ -n "${HONUA_ACA_IMAGE:-}" ]]; then
-                args+=(--aca-image "$HONUA_ACA_IMAGE")
-              fi
-              if [[ "$HONUA_RUN_UPGRADE_ROLLBACK" == "true" ]]; then
-                args+=(--upgrade-rollback)
-                if [[ -n "${HONUA_ACA_PREVIOUS_IMAGE:-}" ]]; then
-                  args+=(--aca-previous-image "$HONUA_ACA_PREVIOUS_IMAGE")
-                fi
-              fi
-            fi
-
-            if [[ "$stack" == "functions" ]]; then
-              if [[ -n "${HONUA_FUNCTIONS_IMAGE:-}" ]]; then
-                args+=(--functions-image "$HONUA_FUNCTIONS_IMAGE")
-              fi
-              if [[ "$HONUA_RUN_UPGRADE_ROLLBACK" == "true" ]]; then
-                args+=(--upgrade-rollback)
-                if [[ -n "${HONUA_FUNCTIONS_PREVIOUS_IMAGE:-}" ]]; then
-                  args+=(--functions-previous-image "$HONUA_FUNCTIONS_PREVIOUS_IMAGE")
-                fi
-              fi
-            fi
-
-            if [[ "$HONUA_SKIP_DB_RESILIENCE" == "true" ]]; then
-              args+=(--skip-db-resilience)
-            fi
-
-            if [[ "$HONUA_SKIP_QUOTA_PREFLIGHT" == "true" ]]; then
-              args+=(--skip-quota-preflight)
-            fi
-
-            if [[ "${{ inputs.allow_destroy_plan }}" == "true" ]]; then
-              args+=(--allow-destroy-plan)
-            fi
-
-            if [[ "${{ inputs.no_destroy }}" == "true" ]]; then
-              args+=(--no-destroy)
-            elif [[ "${{ inputs.deployment_profile }}" == "ephemeral" && "${{ inputs.reuse_data_stack }}" != "true" ]]; then
-              args+=(--destroy-data)
-            fi
-
-            if [[ "$HONUA_SKIP_SCALE_CHECK" == "true" ]]; then
-              args+=(--no-scale-check)
-            fi
-
-            if [[ "$HONUA_SKIP_IDEMPOTENCY" == "true" ]]; then
-              args+=(--skip-idempotency)
-            fi
-
-            if [[ "$HONUA_SKIP_PROTOCOL_CHECKS" == "true" ]]; then
-              args+=(--skip-protocol-checks)
-            fi
-
-            ARM_CLIENT_ID="$arm_client_id" \
-            ARM_CLIENT_SECRET="$arm_client_secret" \
-            ARM_TENANT_ID="$arm_tenant_id" \
-            ARM_SUBSCRIPTION_ID="$arm_subscription_id" \
-            HONUA_VALIDATION_RUN_ID="gha-${{ github.run_id }}-azure-${stack}" \
-            ./infrastructure/terraform/validation/scripts/azure/run-azure-terraform-integration.sh "${args[@]}"
-          }
-
-          ACA_ARM_CLIENT_ID=""
-          ACA_ARM_CLIENT_SECRET=""
-          ACA_ARM_TENANT_ID=""
-          ACA_ARM_SUBSCRIPTION_ID=""
-          FUNCTIONS_ARM_CLIENT_ID=""
-          FUNCTIONS_ARM_CLIENT_SECRET=""
-          FUNCTIONS_ARM_TENANT_ID=""
-          FUNCTIONS_ARM_SUBSCRIPTION_ID=""
-
-          if [[ "$requested_stack" == "aca" || "$requested_stack" == "both" ]]; then
-            bootstrap_azure_stack "aca"
-            ACA_ARM_CLIENT_ID="$(read_bootstrap_output aca client_id)"
-            ACA_ARM_CLIENT_SECRET="$(read_bootstrap_output aca client_secret)"
-            ACA_ARM_TENANT_ID="$(read_bootstrap_output aca tenant_id)"
-            ACA_ARM_SUBSCRIPTION_ID="$(read_bootstrap_output aca subscription_id)"
-          fi
-
-          if [[ "$requested_stack" == "functions" || "$requested_stack" == "both" ]]; then
-            bootstrap_azure_stack "functions"
-            FUNCTIONS_ARM_CLIENT_ID="$(read_bootstrap_output functions client_id)"
-            FUNCTIONS_ARM_CLIENT_SECRET="$(read_bootstrap_output functions client_secret)"
-            FUNCTIONS_ARM_TENANT_ID="$(read_bootstrap_output functions tenant_id)"
-            FUNCTIONS_ARM_SUBSCRIPTION_ID="$(read_bootstrap_output functions subscription_id)"
-          fi
-
-          if [[ "$requested_stack" == "aca" || "$requested_stack" == "both" ]]; then
-            run_validation_for_stack "aca" \
-              "$ACA_ARM_CLIENT_ID" \
-              "$ACA_ARM_CLIENT_SECRET" \
-              "$ACA_ARM_TENANT_ID" \
-              "$ACA_ARM_SUBSCRIPTION_ID"
-          fi
-
-          if [[ "$requested_stack" == "functions" || "$requested_stack" == "both" ]]; then
-            run_validation_for_stack "functions" \
-              "$FUNCTIONS_ARM_CLIENT_ID" \
-              "$FUNCTIONS_ARM_CLIENT_SECRET" \
-              "$FUNCTIONS_ARM_TENANT_ID" \
-              "$FUNCTIONS_ARM_SUBSCRIPTION_ID"
-          fi
-
-      - name: Upload Azure post-apply evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: platform-post-apply-azure-${{ github.run_id }}-${{ github.run_attempt }}
-          path: honua-server/tests/TestResults/post-apply/**/*.trx
-          if-no-files-found: ignore
-      - name: Upload Azure plan artifacts
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: azure-plan-artifacts-${{ github.run_id }}
-          path: ${{ runner.temp }}/plans/azure
-          if-no-files-found: ignore
-
-      - name: Detect Azure data reuse cache file
-        if: ${{ always() && inputs.reuse_data_stack && inputs.run_live }}
-        id: azure-data-cache
-        shell: bash
-        run: |
-          set -euo pipefail
-          cache_file="${{ github.workspace }}/.gha-cache/azure-data-reuse.env"
-          if [[ -f "$cache_file" ]]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "Azure data reuse cache file not present; skipping save."
-          fi
-
-      - name: Save Azure data reuse cache
-        if: ${{ always() && inputs.reuse_data_stack && inputs.run_live && steps.azure-data-cache.outputs.exists == 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ github.workspace }}/.gha-cache/azure-data-reuse.env
-          key: terraform-manual-validation-azure-data-${{ needs.resolve-candidate.outputs.candidate_sha }}-${{ env.AZURE_VALIDATION_REGION }}-${{ github.run_id }}-${{ github.run_attempt }}
-
   aws-live:
     name: AWS Live Validation
     needs: [resolve-candidate, policy-gates]
-    if: ${{ inputs.run_live && (inputs.cloud == 'both' || inputs.cloud == 'aws') }}
+    if: ${{ inputs.run_live && inputs.cloud == 'aws' }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     environment: ${{ inputs.deployment_profile == 'persistent' && 'terraform-live-approval' || 'terraform-ephemeral' }}
@@ -684,8 +301,8 @@ jobs:
       HONUA_DB_PASSWORD: ${{ secrets.HONUA_DB_PASSWORD }}
       TF_VAR_enable_bedrock_ai: "true"
       TF_VAR_bedrock_ai_region: ${{ vars.HONUA_AWS_VALIDATION_REGION || 'us-east-1' }}
-      HONUA_AWS_OPERATION_KEY_RING_CERTIFICATE_SECRET_ARN: ${{ secrets.HONUA_AWS_OPERATION_KEY_RING_CERTIFICATE_SECRET_ARN }}
-      HONUA_AWS_OPERATION_KEY_RING_CERTIFICATE_SECRET_KMS_KEY_ARN: ${{ secrets.HONUA_AWS_OPERATION_KEY_RING_CERTIFICATE_SECRET_KMS_KEY_ARN }}
+      HONUA_AWS_KEY_RING_KMS_KEY_ARN: ${{ vars.HONUA_AWS_KEY_RING_KMS_KEY_ARN }}
+      HONUA_AWS_CONNECTION_KMS_KEY_ARN: ${{ vars.HONUA_AWS_CONNECTION_KMS_KEY_ARN }}
       HONUA_AWS_ECS_IMAGE: ${{ inputs.aws_ecs_image || vars.HONUA_AWS_ECS_IMAGE || '' }}
       HONUA_AWS_ECS_PREVIOUS_IMAGE: ${{ inputs.aws_ecs_previous_image || vars.HONUA_AWS_ECS_PREVIOUS_IMAGE || '' }}
       HONUA_AWS_ECS_CANARY_IMAGE: ${{ vars.HONUA_AWS_ECS_CANARY_IMAGE || '' }}
@@ -761,6 +378,9 @@ jobs:
             HONUA_ADMIN_PASSWORD
             HONUA_DB_PASSWORD
           )
+          if [[ "$AWS_VALIDATION_STACK" != "data" ]]; then
+            required+=(HONUA_AWS_KEY_RING_KMS_KEY_ARN HONUA_AWS_CONNECTION_KMS_KEY_ARN)
+          fi
 
           for name in "${required[@]}"; do
             if [[ -z "${!name:-}" ]]; then
@@ -770,7 +390,6 @@ jobs:
           done
 
           if [[ "$AWS_VALIDATION_STACK" == "ecs" || "$AWS_VALIDATION_STACK" == "both" ]]; then
-            [[ -n "${HONUA_AWS_OPERATION_KEY_RING_CERTIFICATE_SECRET_ARN:-}" ]] || { echo "Missing protected certificate ARN: HONUA_AWS_OPERATION_KEY_RING_CERTIFICATE_SECRET_ARN"; exit 1; }
             [[ -n "${HONUA_AWS_ECS_IMAGE:-}" ]] || { echo "Missing required AWS image configuration: HONUA_AWS_ECS_IMAGE"; exit 1; }
             if [[ "$HONUA_RUN_UPGRADE_ROLLBACK" == "true" ]]; then
               [[ -n "${HONUA_AWS_ECS_PREVIOUS_IMAGE:-}" ]] || { echo "Missing required AWS image configuration: HONUA_AWS_ECS_PREVIOUS_IMAGE"; exit 1; }
@@ -778,7 +397,6 @@ jobs:
           fi
 
           if [[ "$AWS_VALIDATION_STACK" == "serverless" || "$AWS_VALIDATION_STACK" == "both" ]]; then
-            [[ -n "${HONUA_AWS_OPERATION_KEY_RING_CERTIFICATE_SECRET_ARN:-}" ]] || { echo "Missing protected certificate ARN: HONUA_AWS_OPERATION_KEY_RING_CERTIFICATE_SECRET_ARN"; exit 1; }
             [[ -n "${HONUA_AWS_SERVERLESS_IMAGE:-}" ]] || { echo "Missing required AWS image configuration: HONUA_AWS_SERVERLESS_IMAGE"; exit 1; }
             if [[ "$HONUA_RUN_UPGRADE_ROLLBACK" == "true" ]]; then
               [[ -n "${HONUA_AWS_SERVERLESS_PREVIOUS_IMAGE:-}" ]] || { echo "Missing required AWS image configuration: HONUA_AWS_SERVERLESS_PREVIOUS_IMAGE"; exit 1; }
@@ -995,7 +613,7 @@ jobs:
             --summary-file "$GITHUB_STEP_SUMMARY"
           )
 
-          # reuse_data_stack keeps the shared PostGIS/Redis data stack alive on
+          # reuse_data_stack keeps the shared PostGIS data stack alive on
           # purpose for a later run with the same candidate sha. Restricting the
           # run-scoped reap to the compute stacks is what lets teardown-on-
           # failure and data reuse coexist; the retained data stack is the
@@ -1125,238 +743,10 @@ jobs:
 
           ./infrastructure/terraform/validation/scripts/k8s/run-k8s-terraform-integration.sh "${args[@]}"
 
-  aks-live:
-    name: AKS Live Validation
-    needs: [resolve-candidate, policy-gates]
-    if: ${{ inputs.run_live && inputs.run_aks && (inputs.cloud == 'both' || inputs.cloud == 'azure') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 300
-    environment: ${{ inputs.deployment_profile == 'persistent' && 'terraform-live-approval' || 'terraform-ephemeral' }}
-    env:
-      BOOTSTRAP_ARM_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
-      BOOTSTRAP_ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
-      BOOTSTRAP_ARM_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
-      BOOTSTRAP_ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
-      HONUA_ADMIN_PASSWORD: ${{ secrets.HONUA_ADMIN_PASSWORD }}
-      HONUA_K8S_IMAGE: ${{ vars.HONUA_AKS_IMAGE || vars.HONUA_K8S_IMAGE || '' }}
-      HONUA_K8S_PREVIOUS_IMAGE: ${{ vars.HONUA_K8S_PREVIOUS_IMAGE || '' }}
-      HONUA_AZURE_REGISTRY_RESOURCE_ID: ${{ vars.HONUA_AZURE_REGISTRY_RESOURCE_ID || '' }}
-      HONUA_AZURE_REGISTRY_USERNAME: ${{ secrets.HONUA_AZURE_REGISTRY_USERNAME || '' }}
-      HONUA_AZURE_REGISTRY_PASSWORD: ${{ secrets.HONUA_AZURE_REGISTRY_PASSWORD || '' }}
-      HONUA_PLATFORM_VALIDATION_SCRIPT: ${{ github.workspace }}/honua-server/scripts/cloud/run-cloud-post-apply-validation.sh
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.resolve-candidate.outputs.candidate_sha }}
-
-      - name: Checkout honua-server platform validation suite
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: honua-io/honua-server
-          ref: ${{ inputs.honua_server_ref || 'trunk' }}
-          path: honua-server
-
-      - name: Verify honua-server candidate checkout
-        if: ${{ inputs.honua_server_ref != '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ ! "$HONUA_SERVER_REF" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "honua_server_ref must be an exact 40-character commit SHA"
-            exit 1
-          fi
-          actual="$(git -C honua-server rev-parse HEAD)"
-          if [[ "$actual" != "$HONUA_SERVER_REF" ]]; then
-            echo "honua-server checkout mismatch: expected $HONUA_SERVER_REF, got $actual"
-            exit 1
-          fi
-          echo "honua-server exact checkout: $actual"
-
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: '10.0.200'
-
-      - name: Setup kubectl
-        uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
-
-      - name: Setup Helm
-        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-
-      - name: Validate required secrets (AKS)
-        shell: bash
-        run: |
-          set -euo pipefail
-          required=(
-            BOOTSTRAP_ARM_CLIENT_ID
-            BOOTSTRAP_ARM_CLIENT_SECRET
-            BOOTSTRAP_ARM_TENANT_ID
-            BOOTSTRAP_ARM_SUBSCRIPTION_ID
-            HONUA_ADMIN_PASSWORD
-          )
-
-          for name in "${required[@]}"; do
-            if [[ -z "${!name:-}" ]]; then
-              echo "Missing required secret for AKS live validation: $name"
-              exit 1
-            fi
-          done
-
-          [[ -n "${HONUA_K8S_IMAGE:-}" ]] || { echo "Missing required secret for AKS live validation: HONUA_K8S_IMAGE"; exit 1; }
-          if [[ "$HONUA_RUN_UPGRADE_ROLLBACK" == "true" && -z "${HONUA_K8S_PREVIOUS_IMAGE:-}" ]]; then
-            echo "Missing required secret for AKS live validation: HONUA_K8S_PREVIOUS_IMAGE"
-            exit 1
-          fi
-
-      - name: Enforce persistent apply confirmation
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "${{ inputs.deployment_profile }}" != "ephemeral" && "${{ inputs.apply_confirmation }}" != "APPROVED" ]]; then
-            echo "Persistent profile requires apply_confirmation=APPROVED"
-            exit 1
-          fi
-
-      - name: Bootstrap least-privilege identity and run AKS validation
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          bootstrap_dir="$RUNNER_TEMP/bootstrap/aks"
-          plan_dir="$RUNNER_TEMP/plans/aks"
-          mkdir -p "$bootstrap_dir" "$plan_dir"
-
-          cleanup_bootstrap() {
-            local exit_code=$?
-
-            if [[ ! -f "$bootstrap_dir/terraform.tfstate" ]]; then
-              exit "$exit_code"
-            fi
-            echo "Destroying AKS bootstrap identity"
-            if ! ARM_CLIENT_ID="$BOOTSTRAP_ARM_CLIENT_ID" \
-              ARM_CLIENT_SECRET="$BOOTSTRAP_ARM_CLIENT_SECRET" \
-              ARM_TENANT_ID="$BOOTSTRAP_ARM_TENANT_ID" \
-              ARM_SUBSCRIPTION_ID="$BOOTSTRAP_ARM_SUBSCRIPTION_ID" \
-              terraform -chdir="$bootstrap_dir" destroy -input=false -auto-approve -no-color; then
-              echo "Failed to destroy AKS bootstrap identity" >&2
-              exit 1
-            fi
-
-            exit "$exit_code"
-          }
-          trap cleanup_bootstrap EXIT
-
-          cp infrastructure/terraform/bootstrap/azure-aks/*.tf "$bootstrap_dir"/
-
-          ARM_CLIENT_ID="$BOOTSTRAP_ARM_CLIENT_ID" \
-          ARM_CLIENT_SECRET="$BOOTSTRAP_ARM_CLIENT_SECRET" \
-          ARM_TENANT_ID="$BOOTSTRAP_ARM_TENANT_ID" \
-          ARM_SUBSCRIPTION_ID="$BOOTSTRAP_ARM_SUBSCRIPTION_ID" \
-          terraform -chdir="$bootstrap_dir" init -input=false -no-color
-
-          ARM_CLIENT_ID="$BOOTSTRAP_ARM_CLIENT_ID" \
-          ARM_CLIENT_SECRET="$BOOTSTRAP_ARM_CLIENT_SECRET" \
-          ARM_TENANT_ID="$BOOTSTRAP_ARM_TENANT_ID" \
-          ARM_SUBSCRIPTION_ID="$BOOTSTRAP_ARM_SUBSCRIPTION_ID" \
-          terraform -chdir="$bootstrap_dir" apply -input=false -auto-approve -no-color \
-            -var "app_name=honua-tf-aks-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-            -var "role_name=Honua TF AKS ${GITHUB_RUN_ID} ${GITHUB_RUN_ATTEMPT}"
-
-          AKS_ARM_CLIENT_ID="$(terraform -chdir="$bootstrap_dir" output -raw client_id)"
-          AKS_ARM_CLIENT_SECRET="$(terraform -chdir="$bootstrap_dir" output -raw client_secret)"
-          AKS_ARM_TENANT_ID="$(terraform -chdir="$bootstrap_dir" output -raw tenant_id)"
-          AKS_ARM_SUBSCRIPTION_ID="$(terraform -chdir="$bootstrap_dir" output -raw subscription_id)"
-
-          args=(
-            --location "$AZURE_VALIDATION_REGION"
-            --plan-artifact-dir "$plan_dir"
-            --max-run-cost-usd "$HONUA_MAX_RUN_COST_USD"
-            --max-ready-seconds "$HONUA_READY_SLO_SECONDS"
-            --max-load-error-rate "$HONUA_MAX_LOAD_ERROR_RATE_PERCENT"
-            --ttl-hours "$HONUA_TTL_HOURS"
-          )
-
-          if [[ -n "$HONUA_AKS_NAME_PREFIX_BASE" ]]; then
-            args+=(--name-prefix-base "$HONUA_AKS_NAME_PREFIX_BASE")
-          fi
-
-          if [[ -n "${HONUA_K8S_IMAGE:-}" ]]; then
-            args+=(--image "$HONUA_K8S_IMAGE")
-          fi
-
-          if [[ "$HONUA_RUN_UPGRADE_ROLLBACK" == "true" ]]; then
-            args+=(--upgrade-rollback)
-            if [[ -n "${HONUA_K8S_PREVIOUS_IMAGE:-}" ]]; then
-              args+=(--previous-image "$HONUA_K8S_PREVIOUS_IMAGE")
-            fi
-          fi
-
-          if [[ "$HONUA_SKIP_OBSERVABILITY" == "true" ]]; then
-            args+=(--skip-observability)
-          fi
-
-          if [[ "$HONUA_SKIP_DB_RESILIENCE" == "true" ]]; then
-            args+=(--skip-db-resilience)
-          fi
-
-          if [[ "$HONUA_SKIP_HELM_STATIC_VALIDATION" == "true" ]]; then
-            args+=(--skip-helm-static-validation)
-          fi
-
-          if [[ "$HONUA_SKIP_QUOTA_PREFLIGHT" == "true" ]]; then
-            args+=(--skip-quota-preflight)
-          fi
-
-          if [[ "${{ inputs.allow_destroy_plan }}" == "true" ]]; then
-            args+=(--allow-destroy-plan)
-          fi
-
-          if [[ "${{ inputs.no_destroy }}" == "true" ]]; then
-            args+=(--no-destroy)
-          fi
-
-          if [[ "$HONUA_SKIP_SCALE_CHECK" == "true" ]]; then
-            args+=(--no-scale-check)
-          fi
-
-          if [[ "$HONUA_SKIP_IDEMPOTENCY" == "true" ]]; then
-            args+=(--skip-idempotency)
-          fi
-
-          if [[ "$HONUA_SKIP_PROTOCOL_CHECKS" == "true" ]]; then
-            args+=(--skip-protocol-checks)
-          fi
-
-          ARM_CLIENT_ID="$AKS_ARM_CLIENT_ID" \
-          ARM_CLIENT_SECRET="$AKS_ARM_CLIENT_SECRET" \
-          ARM_TENANT_ID="$AKS_ARM_TENANT_ID" \
-          ARM_SUBSCRIPTION_ID="$AKS_ARM_SUBSCRIPTION_ID" \
-          HONUA_VALIDATION_RUN_ID="gha-${{ github.run_id }}-aks" \
-          ./infrastructure/terraform/validation/scripts/azure/run-aks-terraform-integration.sh "${args[@]}"
-
-      - name: Upload AKS post-apply evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: platform-post-apply-aks-${{ github.run_id }}-${{ github.run_attempt }}
-          path: honua-server/tests/TestResults/post-apply/**/*.trx
-          if-no-files-found: ignore
-      - name: Upload AKS plan artifacts
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: aks-plan-artifacts-${{ github.run_id }}
-          path: ${{ runner.temp }}/plans/aks
-          if-no-files-found: ignore
-
   eks-live:
     name: EKS Live Validation
     needs: [resolve-candidate, policy-gates]
-    if: ${{ inputs.run_live && inputs.run_eks && (inputs.cloud == 'both' || inputs.cloud == 'aws') }}
+    if: ${{ inputs.run_live && inputs.run_eks && inputs.cloud == 'aws' }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     environment: ${{ inputs.deployment_profile == 'persistent' && 'terraform-live-approval' || 'terraform-ephemeral' }}
@@ -1595,7 +985,7 @@ jobs:
   drift-detect:
     name: Terraform Drift Detection
     needs: [resolve-candidate, policy-gates]
-    if: ${{ inputs.run_drift }}
+    if: ${{ inputs.run_drift && inputs.cloud == 'aws' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -1604,10 +994,6 @@ jobs:
       id-token: write
     env:
       HONUA_AWS_VALIDATION_ROLE_ARN: ${{ vars.HONUA_AWS_DRIFT_ROLE_ARN }}
-      ARM_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
-      ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
-      ARM_TENANT_ID: ${{ secrets.ARM_TENANT_ID }}
-      ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
       HONUA_ADMIN_PASSWORD: ${{ secrets.HONUA_ADMIN_PASSWORD }}
       HONUA_DB_PASSWORD: ${{ secrets.HONUA_DB_PASSWORD }}
     steps:
@@ -1617,12 +1003,10 @@ jobs:
           ref: ${{ needs.resolve-candidate.outputs.candidate_sha }}
 
       - name: Require AWS OIDC role
-        if: ${{ inputs.cloud == 'aws' || inputs.cloud == 'both' }}
         shell: bash
         run: ': "${HONUA_AWS_VALIDATION_ROLE_ARN:?Configure the protected environment OIDC role ARN}"'
 
       - name: Configure AWS OIDC session
-        if: ${{ inputs.cloud == 'aws' || inputs.cloud == 'both' }}
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: ${{ vars.HONUA_AWS_DRIFT_ROLE_ARN }}
@@ -1645,28 +1029,13 @@ jobs:
 
           roots_csv="$HONUA_DRIFT_ROOTS"
           if [[ -z "$roots_csv" ]]; then
-            roots=()
-
-            if [[ "${{ inputs.cloud }}" == "both" || "${{ inputs.cloud }}" == "azure" ]]; then
-              roots+=(
-                "infrastructure/terraform/examples/azure"
-                "infrastructure/terraform/examples/azure-functions"
-              )
-              if [[ "${{ inputs.run_aks }}" == "true" ]]; then
-                roots+=("infrastructure/terraform/examples/azure-aks")
-              fi
+            roots=(
+              "infrastructure/terraform/examples/aws"
+              "infrastructure/terraform/examples/aws-serverless"
+            )
+            if [[ "${{ inputs.run_eks }}" == "true" ]]; then
+              roots+=("infrastructure/terraform/examples/aws-eks")
             fi
-
-            if [[ "${{ inputs.cloud }}" == "both" || "${{ inputs.cloud }}" == "aws" ]]; then
-              roots+=(
-                "infrastructure/terraform/examples/aws"
-                "infrastructure/terraform/examples/aws-serverless"
-              )
-              if [[ "${{ inputs.run_eks }}" == "true" ]]; then
-                roots+=("infrastructure/terraform/examples/aws-eks")
-              fi
-            fi
-
             roots+=("infrastructure/terraform/examples/observability")
             roots_csv="$(IFS=','; echo "${roots[*]}")"
           fi

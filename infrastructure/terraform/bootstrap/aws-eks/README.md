@@ -23,7 +23,7 @@
 > **Deprecated for new cells.** The allow-list below is now a manifest consumed
 > by [`bootstrap/aws-exec-identity`](../aws-exec-identity/README.md). An
 > administrator applies that root with `topology.compute = "eks"` and the
-> feature flags the cell needs (`redis`, `custom_domain`, `waf`). The agent
+> feature flags the cell needs (`custom_domain`, `waf`). The agent
 > assumes only the short-lived role that apply creates and never needs
 > IAM-admin. Do not create this IAM user for a shared or release account.
 > This template stays so an existing local account can still plan.
@@ -73,7 +73,7 @@ fake credentials, no AWS calls).
 ## Notes
 - The policy is scoped to AWS services used by the EKS/VPC modules
   (EKS, VPC/EC2, prefix-scoped IAM, autoscaling, CloudWatch Logs, KMS) and the GA cell's data
-  plane (RDS, ElastiCache, Secrets Manager, ACM, Route53 record changes).
+  plane (RDS, Secrets Manager, ACM, Route53 record changes).
 - The default `workload_identity_mode = "pod_identity"` needs no IAM OIDC
   provider; the OIDC actions remain only for operators who choose `irsa`.
 - If you set `create_access_key`, treat the key as a secret and rotate it out; the certified lane will not accept it.

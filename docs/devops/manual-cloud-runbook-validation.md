@@ -4,10 +4,10 @@ title: "Execute the cloud runbooks manually"
 description: "The operator procedure for running the cloud runbooks by hand, for when the automated lane is unavailable or being verified."
 tags: [runbook, validation, manual]
 ---
-# Manual Cloud Runbook Validation + Evidence (AWS + Azure)
+# Manual Cloud Runbook Validation + Evidence (AWS)
 
 This is the operator procedure for executing the manual cloud runbooks
-(**apply -> smoke -> destroy**) against real AWS and Azure accounts and
+(**apply -> smoke -> destroy**) against real AWS accounts and
 recording structured validation evidence for beta sign-off. It is the
 repo-side companion to the upstream runbook docs and follows the same manual
 runbook + evidence-capture conventions as the
@@ -23,10 +23,13 @@ runbook + evidence-capture conventions as the
   `scripts/capture-runbook-evidence.sh` (wrapper) ->
   `infrastructure/terraform/validation/scripts/shared/capture-runbook-evidence.sh`.
 
+Azure Container Apps, Functions and AKS workload runs are available through
+the pinned source and image for [historical validation](terraform-validation.md#historical-azure-workload-validation).
+
 ## What this issue delivers vs what needs live accounts
 
 Executing the runbooks end-to-end **mutates real, billable cloud
-infrastructure** and requires live AWS and Azure credentials plus published
+infrastructure** and requires live AWS credentials plus published
 image refs. Per `AGENTS.md`, `terraform apply` is never run against real
 accounts without an explicit operator request. This document therefore splits
 the deliverable cleanly:
@@ -38,7 +41,6 @@ the deliverable cleanly:
 | Evidence grading logic (pass/fail verdicts) | no | delivered + self-tested |
 | Static validate / fmt of touched roots | no | delivered (CI) |
 | `apply -> smoke -> destroy` against AWS (AOT + JIT) | **yes** | operator action |
-| `apply -> smoke -> destroy` against Azure (AOT + JIT) | **yes** | operator action |
 | Populating the matrix with recorded run evidence | **yes** | operator action |
 
 The remaining live executions are the explicit operator action recorded on
@@ -47,8 +49,9 @@ JSON evidence to the issue.
 
 ## Scope (matrix cells to execute)
 
-At minimum, execute one AOT and one JIT path per cloud, per the upstream
-[deployment validation matrix](https://github.com/honua-io/honua-devops/blob/trunk/docs/deployment-validation-matrix.md):
+For current AWS qualification, execute one AOT and one JIT path. The upstream
+[deployment validation matrix](https://github.com/honua-io/honua-devops/blob/trunk/docs/deployment-validation-matrix.md)
+records the broader historical rollout.
 
 | Cloud | Target | Mode | Launch class | Local entrypoint |
 | --- | --- | --- | --- | --- |
@@ -56,39 +59,31 @@ At minimum, execute one AOT and one JIT path per cloud, per the upstream
 | AWS | `aws-ecs` (ECS/Fargate) | JIT | Must Pass | `run-aws-terraform-integration.sh --stack ecs` |
 | AWS | `aws-serverless` (Lambda) | JIT | Experimental | `run-aws-terraform-integration.sh --stack serverless` |
 | AWS | `aws-ecs` (ECS/Fargate) | AOT | Experimental | `run-aws-terraform-integration.sh --stack ecs --aot` |
-| Azure | `azure-functions` | AOT | Must Pass | `run-azure-terraform-integration.sh --stack functions --aot` |
-| Azure | `azure-aca` (Container Apps) | JIT | Must Pass | `run-azure-terraform-integration.sh --stack aca` |
-| Azure | `azure-functions` | JIT | Experimental | `run-azure-terraform-integration.sh --stack functions` |
-| Azure | `azure-aca` (Container Apps) | AOT | Experimental | `run-azure-terraform-integration.sh --stack aca --aot` |
 
-A single beta sign-off requires, at minimum, the four **Must Pass** cells plus
-at least one AOT and one JIT cell per cloud (the Must Pass set already
-satisfies the AOT/JIT-per-cloud requirement).
+AWS beta sign-off requires both **Must Pass** cells.
 
 ## Preconditions
 
-1. Live cloud credentials are available (`aws sts get-caller-identity`,
-   `az account show` both succeed). See
+1. Live AWS credentials are available and `aws sts get-caller-identity` succeeds. See
    [`terraform-validation.md`](terraform-validation.md) for the local creds
    setup and the required GitHub secrets.
 2. Image refs are configured. The
    [#20 blocker](https://github.com/honua-io/honua-iac/issues/20) was missing
    image variables. Confirm they are populated before dispatching:
    - `HONUA_AWS_ECS_IMAGE`, `HONUA_AWS_SERVERLESS_IMAGE`
-   - `HONUA_ACA_IMAGE`, `HONUA_FUNCTIONS_IMAGE`
 
    Seed them from the publish lane and verify:
 
    ```bash
    source <(scripts/tf-pass-secrets.sh export --scope publish)
    scripts/bootstrap-gh-vars.sh
-   gh variable list --repo honua-io/honua-iac | grep -E 'HONUA_(AWS_ECS|AWS_SERVERLESS|ACA|FUNCTIONS)_IMAGE'
+   gh variable list --repo honua-io/honua-iac | grep -E 'HONUA_AWS_(ECS|SERVERLESS)_IMAGE'
    ```
 
-   See the Functions tag caveat in
-   [`terraform-validation.md`](terraform-validation.md): use `*-functions-aot`
-   (generic `latest`/`latest-aot` crash on Functions custom containers).
-3. `jq`, Python 3.11 with `honua-sdk`, and Terraform `>= 1.5` are on `PATH`.
+3. Set `HONUA_AWS_KEY_RING_KMS_KEY_ARN` and `HONUA_AWS_CONNECTION_KMS_KEY_ARN`
+   to the ARNs of two separate retained KMS keys. Use repository variables
+   for the workflow and environment variables for local runs.
+4. `jq`, Python 3.11 with `honua-sdk`, and Terraform `>= 1.5` are on `PATH`.
 
 ## Execution
 
@@ -100,7 +95,7 @@ auditable, auto-cleaned runs; use Option B for local debugging.
 ```bash
 gh workflow run terraform-manual-validation.yml \
   --repo honua-io/honua-iac \
-  -f cloud=both \
+  -f cloud=aws \
   -f deployment_profile=ephemeral \
   -f run_live=true \
   -f no_destroy=false
@@ -121,7 +116,7 @@ source <(scripts/tf-pass-secrets.sh export)
 time ./scripts/run-aws-terraform-integration.sh \
   --stack serverless \
   --aot \
-  --serverless-image "<account>.dkr.ecr.<region>.amazonaws.com/honua-server:latest-lambda-aot-arm64"
+  --serverless-image "<account>.dkr.ecr.<region>.amazonaws.com/honua-server@sha256:<image-digest>"
 ```
 
 If you need a standalone endpoint smoke against an already-applied stack, use
@@ -151,7 +146,7 @@ One matrix cell **passes** when all of the following hold:
   profiles without an admin UI.
 - `terraform destroy` succeeds.
 - Post-destroy cleanup is verified (no application endpoint, load balancer,
-  function app, or tagged validation resources remain).
+  Lambda function, or tagged validation resources remain).
 
 A cell is **fail** if any required phase fails. A cell is **not-evaluated**
 when the run is incomplete (a required phase was skipped/unrun).
@@ -171,7 +166,7 @@ scripts/capture-runbook-evidence.sh \
   --environment validation \
   --deployment-profile ephemeral \
   --operator "$(whoami)" \
-  --image-ref "<account>.dkr.ecr.<region>.amazonaws.com/honua-server:latest-lambda-aot-arm64" \
+  --image-ref "<account>.dkr.ecr.<region>.amazonaws.com/honua-server@sha256:<image-digest>" \
   --honua-url "https://abc123.execute-api.us-west-2.amazonaws.com" \
   --workflow-run-url "https://github.com/honua-io/honua-iac/actions/runs/123456789" \
   --apply-result pass --apply-seconds 412 \
@@ -179,7 +174,7 @@ scripts/capture-runbook-evidence.sh \
   --admin-ui not-present \
   --destroy-result pass --destroy-seconds 188 \
   --cleanup-verified true \
-  --notes "Lambda AOT arm64; smoke via inline integration run" \
+  --notes "Lambda AOT; smoke via inline integration run" \
   --out evidence/aws-serverless-aot-$(date -u +%Y%m%d).json
 ```
 
@@ -197,9 +192,6 @@ Mark each cell when its evidence JSON is captured with `verdict: pass`:
 
 - [ ] AWS Lambda AOT (Must Pass): apply/smoke/destroy pass, cleanup verified, evidence captured.
 - [ ] AWS ECS JIT (Must Pass): apply/smoke/destroy pass, cleanup verified, evidence captured.
-- [ ] Azure Functions AOT (Must Pass): apply/smoke/destroy pass, cleanup verified, evidence captured.
-- [ ] Azure Container Apps JIT (Must Pass): apply/smoke/destroy pass, cleanup verified, evidence captured.
-- [ ] At least one additional AOT and one JIT cell per cloud, or documented caveat.
 - [ ] Admin UI verified (or `not-present`) for every executed cell.
 - [ ] No retained resources, or each retained resource recorded with an owner and same-day cleanup plan.
 
@@ -208,7 +200,6 @@ Mark each cell when its evidence JSON is captured with `verdict: pass`:
 | Symptom | Likely cause | Action |
 | --- | --- | --- |
 | Apply fails before provisioning | missing/empty image variable | populate `HONUA_*_IMAGE` (see Preconditions); the #20 blocker |
-| Functions container exits `139` on boot | generic web tag on Functions custom container | use `*-functions-aot` tag, not `latest`/`latest-aot` |
 | Smoke readiness times out after apply | cold image pull + migrations slower than probe budget | widen startup probe / `min_replicas`; retry smoke |
 | Destroy leaves an ALB or log bucket | deletion protection / access logs on ephemeral stack | ECS validation forces these off; confirm `--no-destroy` was not set |
 | Cleanup check still finds resources | partial destroy or out-of-band resources | re-run destroy; query tagged validation resources per cloud |

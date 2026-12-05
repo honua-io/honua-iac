@@ -317,6 +317,12 @@ for root in "${CONTRACT_ROOTS[@]}"; do
 done
 
 # ---------------------------------------------------------------------------
+if node --test "$SCRIPT_DIR/test-managed-key-custody.mjs"; then
+  pass "managed key custody contract checks"
+else
+  fail "managed key custody contract checks"
+fi
+
 # Bounded native execution settings and cross-contract target/prerequisite joins.
 if node "$SCRIPT_DIR/test-deployment-safety.mjs"; then
   pass "native deployment safety contract checks"

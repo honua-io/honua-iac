@@ -109,13 +109,6 @@ data "aws_iam_policy_document" "terraform" {
       "ecs:TagResource",
       "ecs:UntagResource",
       "ecs:Update*",
-      "elasticache:AddTagsToResource",
-      "elasticache:Create*",
-      "elasticache:Delete*",
-      "elasticache:Describe*",
-      "elasticache:List*",
-      "elasticache:Modify*",
-      "elasticache:RemoveTagsFromResource",
       "elasticloadbalancing:AddTags",
       "elasticloadbalancing:Create*",
       "elasticloadbalancing:Delete*",
@@ -306,7 +299,6 @@ data "aws_iam_policy_document" "iam" {
       values = [
         "ecs.amazonaws.com",
         "ecs.application-autoscaling.amazonaws.com",
-        "elasticache.amazonaws.com",
         "elasticloadbalancing.amazonaws.com",
         "rds.amazonaws.com",
       ]

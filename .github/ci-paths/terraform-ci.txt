@@ -19,6 +19,8 @@ scripts/bootstrap-gh-vars.sh
 scripts/check-backend-examples.sh
 scripts/bootstrap-drift-roots.py
 scripts/terraform-plan-report.py
+scripts/probe-tls-hybrid.py
+scripts/test_tls_hybrid_probe.py
 .github/workflows/bootstrap-drift-plan.yml
 scripts/check-terraform-roots.py
 scripts/check-terraform-tags.py
@@ -47,6 +49,7 @@ docs/devops/examples/**
 docs/operator-deployment.md
 docs/operator-contract.md
 docs/operator-state.md
+docs/tls-qualification.md
 .github/workflows/cloud-demo-smoke.yml
 .github/workflows/terraform-ci.yml
 .github/workflows/terraform-manual-validation.yml

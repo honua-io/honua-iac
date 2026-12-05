@@ -95,13 +95,15 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
-  operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-certification-inputs.tftest-AbC123"
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   # Recommended in Production; unset only plans with a check warning.
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
 
-  image                            = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  admin_password                   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  connection_encryption_master_key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  image          = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  admin_password = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
   existing_vpc_id             = "vpc-0123456789abcdef0"
   existing_vpc_cidr           = "10.0.0.0/16"
@@ -293,53 +295,16 @@ run "bedrock_rejects_unpinned_model" {
   expect_failures = [var.bedrock_ai_model]
 }
 
-run "missing_key_ring_certificate_is_rejected" {
-  command = plan
-  variables { operation_key_ring_certificate_secret_arn = "" }
-  expect_failures = [aws_security_group.alb]
-}
-
-run "key_ring_is_injected_for_both_slots" {
-  command = apply
-  variables {
-    deployment_mode                           = "MultiNode"
-    file_storage_provider                     = "AwsS3"
-    file_storage_aws_s3_bucket_name           = "honua-test-files"
-    canary_enabled                            = true
-    operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-  }
-  assert {
-    condition = alltrue([
-      for definition in [aws_ecs_task_definition.this.container_definitions, aws_ecs_task_definition.canary[0].container_definitions] :
-      one([for s in jsondecode(definition)[0].secrets : s.valueFrom if s.name == "Operations__SecretChannel__KeyRingCertificatePkcs12"]) == "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123" &&
-      !contains([for e in jsondecode(definition)[0].environment : e.name], "Operations__SecretChannel__KeyRingCertificatePkcs12")
-    ])
-    error_message = "Every task must resolve the operator-owned PKCS#12 secret through ECS, never a plaintext environment value."
-  }
-}
-
-run "reject_plain_certificate_input" {
-  command = plan
-  variables { operation_key_ring_certificate_secret_arn = "YWFh" }
-  expect_failures = [var.operation_key_ring_certificate_secret_arn]
-}
-
-run "reject_certificate_wildcard" {
-  command = plan
-  variables { operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-*" }
-  expect_failures = [var.operation_key_ring_certificate_secret_arn]
-}
-
 run "reject_plain_certificate_environment" {
   command = plan
   variables { additional_env = { "operations:secretchannel:keyringcertificatepkcs12" = "private-material" } }
-  expect_failures = [var.additional_env]
+  expect_failures = [terraform_data.managed_key_custody_validation]
 }
 
 run "reject_canary_certificate_override" {
   command = plan
   variables { canary_additional_env = { Operations__SecretChannel__KeyRingCertificatePath = "/tmp/unprotected.pfx" } }
-  expect_failures = [var.canary_additional_env]
+  expect_failures = [terraform_data.managed_key_custody_validation]
 }
 
 # ---- Audit hash-chain key (AuditLog:ChainVerification:Key) ----------------------------------------
@@ -355,13 +320,12 @@ run "audit_chain_key_unset_warns" {
 run "audit_chain_key_is_injected_for_both_slots" {
   command = apply
   variables {
-    deployment_mode                           = "MultiNode"
-    file_storage_provider                     = "AwsS3"
-    file_storage_aws_s3_bucket_name           = "honua-test-files"
-    canary_enabled                            = true
-    operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-    audit_chain_key_secret_arn                = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
-    audit_chain_key_secret_kms_key_arn        = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003"
+    deployment_mode                    = "MultiNode"
+    file_storage_provider              = "AwsS3"
+    file_storage_aws_s3_bucket_name    = "honua-test-files"
+    canary_enabled                     = true
+    audit_chain_key_secret_arn         = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
+    audit_chain_key_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003"
   }
   assert {
     condition = alltrue([

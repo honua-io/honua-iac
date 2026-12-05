@@ -193,18 +193,6 @@ variable "admin_password" {
   }
 }
 
-variable "connection_encryption_master_key" {
-  description = "Master key for Honua connection encryption (Security__ConnectionEncryption__MasterKey). Explicitly set null to auto-generate an independent key for a new deployment. Existing deployments must supply their current key before upgrading; see the module README."
-  type        = string
-  sensitive   = true
-  nullable    = true
-
-  validation {
-    condition     = var.connection_encryption_master_key == null ? true : length(var.connection_encryption_master_key) >= 32
-    error_message = "connection_encryption_master_key must be at least 32 characters when set."
-  }
-}
-
 variable "db_username" {
   description = "PostgreSQL admin username."
   type        = string
@@ -452,15 +440,15 @@ variable "additional_env" {
       "licensing__edition",
       "licensing__licensecontent",
       "licensing__licensecontentsecretref",
-      "operations__secretchannel__keyringcertificatepath",
-      "operations__secretchannel__keyringcertificatepassword",
-      "operations__secretchannel__keyringcertificatepkcs12",
+
+
+
       "auditlog__chainverification__key",
       "oidc__tokenvalidation__symmetricsigningkey",
       "oidc__generic__clientsecret",
       "authentication__operatorbearer__signingkey"
     ]))) == 0
-    error_message = "Set deployment, file-storage, licensing, operation certificate, audit-chain key and authentication secret settings through the typed module variables, not additional_env."
+    error_message = "Set deployment, file-storage, licensing, audit-chain key and authentication secret settings through the typed module variables, not additional_env."
   }
 }
 
@@ -580,8 +568,19 @@ variable "pro_license_key_id" {
   }
 }
 
+variable "pro_license_trusted_keys_secret_arn" {
+  description = "Exact ARN of an existing Secrets Manager secret with a JSON object mapping license key IDs to raw ML-DSA-65 public keys (base64url: prefix or standard base64). Use the default Secrets Manager encryption key. Terraform reads no secret value. Mutually exclusive with pro_license_trusted_public_key."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = trimspace(var.pro_license_trusted_keys_secret_arn) == "" || can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", trimspace(var.pro_license_trusted_keys_secret_arn)))
+    error_message = "pro_license_trusted_keys_secret_arn must be an exact Secrets Manager secret ARN including its suffix, or empty."
+  }
+}
+
 variable "pro_license_trusted_public_key" {
-  description = "The Ed25519 public key (base64url: prefix) that verifies the license signature, injected as Licensing__TrustedKeys__<pro_license_key_id>. A public key only verifies and is not secret. Required when pro_license_secret_arn is set."
+  description = "Inline raw ML-DSA-65 public key with a base64url: prefix for pro_license_key_id. Prefer pro_license_trusted_keys_secret_arn to support key rotation and keep Lambda under its environment limit."
   type        = string
   default     = ""
 }
@@ -637,15 +636,15 @@ variable "canary_additional_env" {
       "licensing__edition",
       "licensing__licensecontent",
       "licensing__licensecontentsecretref",
-      "operations__secretchannel__keyringcertificatepath",
-      "operations__secretchannel__keyringcertificatepassword",
-      "operations__secretchannel__keyringcertificatepkcs12",
+
+
+
       "auditlog__chainverification__key",
       "oidc__tokenvalidation__symmetricsigningkey",
       "oidc__generic__clientsecret",
       "authentication__operatorbearer__signingkey"
     ]))) == 0
-    error_message = "Set deployment, file-storage, licensing, operation certificate, audit-chain key and authentication secret settings through the typed module variables, not canary_additional_env."
+    error_message = "Set deployment, file-storage, licensing, audit-chain key and authentication secret settings through the typed module variables, not canary_additional_env."
   }
 }
 
@@ -705,29 +704,6 @@ variable "audit_chain_key_secret_arn" {
   }
 }
 
-variable "operation_key_ring_certificate_secret_kms_key_arn" {
-  description = "Customer-managed KMS key ARN encrypting the operation key-ring certificate secret. Leave empty for the AWS-managed aws/secretsmanager key. Granted to the execution role when the certificate secret ARN is set."
-  type        = string
-  default     = ""
-  nullable    = false
-
-  validation {
-    condition     = var.operation_key_ring_certificate_secret_kms_key_arn == "" || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$", var.operation_key_ring_certificate_secret_kms_key_arn))
-    error_message = "operation_key_ring_certificate_secret_kms_key_arn must be an exact KMS key ARN or empty."
-  }
-}
-
-variable "operation_key_ring_certificate_secret_arn" {
-  description = "ARN of an existing operator-owned Secrets Manager secret containing base64 PKCS#12 or a JSON {pkcs12,password} bundle with a private key. Required for every task: Production persists the operation key ring in PostgreSQL and refuses to start without this certificate. Only the ARN enters Terraform; never pass certificate material in additional_env or tfvars. The module grants the execution role read access; supply operation_key_ring_certificate_secret_kms_key_arn for a customer-managed key."
-  type        = string
-  default     = ""
-  nullable    = false
-
-  validation {
-    condition     = var.operation_key_ring_certificate_secret_arn == "" || can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", var.operation_key_ring_certificate_secret_arn))
-    error_message = "operation_key_ring_certificate_secret_arn must be a complete Secrets Manager secret ARN (including its six-character suffix), not PKCS#12 material, a wildcard, or a JSON-key selector."
-  }
-}
 variable "health_check_command" {
   description = "Container health check command. Null retains the legacy Bash probe; shell-free images use [\"CMD\", \"/app/honua-healthcheck\", \"--ready\"]."
   type        = list(string)

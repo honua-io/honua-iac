@@ -23,7 +23,7 @@
 > **Deprecated for new cells.** The allow-list below is now a manifest consumed
 > by [`bootstrap/aws-exec-identity`](../aws-exec-identity/README.md). An
 > administrator applies that root with `topology.compute = "ecs"` and the
-> feature flags the cell needs (`redis`, `custom_domain`, `waf`). The agent
+> feature flags the cell needs (`custom_domain`, `waf`). The agent
 > assumes only the short-lived role that apply creates and never needs
 > IAM-admin. Do not create this IAM user for a shared or release account.
 > This template stays so an existing local account can still plan.
@@ -71,7 +71,7 @@ fake credentials, no AWS calls).
 
 ## Notes
 - The policy is scoped to the AWS services used by the ECS/Fargate module (VPC, ECS, ALB, RDS,
-  ElastiCache, CloudWatch Logs, Secrets Manager, KMS, S3, ACM, Route53, WAF).
+  CloudWatch Logs, Secrets Manager, KMS, S3, ACM, Route53, WAF).
 - If you disable optional features (WAF, Route53, ACM, ALB access logs), you can remove those
   permissions from `main.tf`.
 - If you set `create_access_key`, treat the key as a secret and rotate it out; the certified lane will not accept it.

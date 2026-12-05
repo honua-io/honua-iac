@@ -113,6 +113,10 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   name_prefix                = "honua-contract"
   environment                = "dev"
   lambda_alias_version       = "42"
@@ -123,9 +127,7 @@ variables {
   # checkov:skip=CKV_SECRET_6: Synthetic test-only database password.
   db_password = "Synthetic-Terraform-Test-Db-4721aA1"
 
-  redis_auth_token = "aaaaAAAA1111&&&&aaaaAAAA1111&&&&"
 
-  operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
 }
 
 run "default_alias_has_no_weights_and_document_is_unchanged" {

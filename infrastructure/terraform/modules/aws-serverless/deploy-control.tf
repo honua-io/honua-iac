@@ -20,7 +20,8 @@
 #
 #   2. NETWORK (no-NAT only): create interface VPC endpoints so the in-VPC
 #      control plane can reach the Lambda control API (and CloudWatch metrics /
-#      logs used by the health-gated auto-rollback telemetry path). Skipped when
+#      logs used by the health-gated auto-rollback telemetry path) and workload
+#      hosts can use the KMS data plane for managed key custody. Skipped when
 #      enable_nat_gateway = true because NAT already provides that egress.
 #
 # Cost note: each interface endpoint is ~$7.30/mo/AZ + per-GB. They are created
@@ -108,6 +109,19 @@ resource "aws_vpc_endpoint" "lambda" {
   private_dns_enabled = true
 
   tags = merge(local.tags, { Name = "${local.name}-lambda" })
+}
+
+# KMS data plane for the API, event functions, and trusted GP jobs.
+resource "aws_vpc_endpoint" "kms" {
+  count               = local.deploy_control_endpoints_enabled ? 1 : 0
+  vpc_id              = local.vpc_id
+  service_name        = "com.amazonaws.${data.aws_region.current.name}.kms"
+  vpc_endpoint_type   = "Interface"
+  subnet_ids          = local.private_subnets
+  security_group_ids  = [aws_security_group.deploy_control_endpoints[0].id]
+  private_dns_enabled = true
+
+  tags = merge(local.tags, { Name = "${local.name}-kms" })
 }
 
 # STS — credential/identity calls the AWS SDK may make for control-plane actions.

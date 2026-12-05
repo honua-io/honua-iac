@@ -1,0 +1,13 @@
+# Supply the retained wrapping keys from bootstrap/aws-honua-key-custody.
+# Pass the chart_managed_keys output into the chart's security.managedKeys value.
+# Use the server and GP service account outputs for their respective workloads.
+# Pre-create the migration hook service account when using a Helm pre-install hook.
+# Also merge chart_gp_job_values under geoprocessing.kubernetesJobs in Helm.
+# To run the standalone worker, create its database Secret in the GP job namespace.
+# gp_job_runtime_profile = "gdal"
+# gp_job_image = "ghcr.io/honua-io/honua-worker-gdal@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+# gp_job_database_secret_ref = { name = "honua-gdal-db", key = "connection-string" }
+managed_key_custody = {
+  key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+  connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+}

@@ -43,6 +43,7 @@ class PostApplyContractTests(unittest.TestCase):
         self.runner.write_text('''#!/usr/bin/env bash
 set -euo pipefail
 printf '%s|%s|%s|%s\n' "$PWD" "$HONUA_CLOUD_TEST_BASE_URL" "${HONUA_CLOUD_TEST_EXPECT_DEPLOY_PLAN_SUPPORT:-}" "$*" >> "$INVOCATIONS"
+if [[ -v HONUA_SCALE_TEST_REDIS ]]; then printf '%s\\n' 'redis-exported' >> "$INVOCATIONS"; fi
 cp "$INPUT_TRX" "$HONUA_CLOUD_TEST_RESULTS_DIR/cloud-post-apply-validation.trx"
 exit "${RUNNER_EXIT:-0}"
 ''')
@@ -69,6 +70,13 @@ exit "${RUNNER_EXIT:-0}"
         calls = Path(self.env["INVOCATIONS"]).read_text()
         self.assertIn(str(self.root) + "|https://cert.example", calls)
         self.assertIn("counts-check", calls)
+
+    def test_retired_scale_redis_input_is_not_forwarded(self):
+        for platform in ("aws-lambda", "kubernetes"):
+            with self.subTest(platform=platform):
+                result = self.call(platform, HONUA_PLATFORM_VALIDATION_SCALE_TEST_REDIS="retired")
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertNotIn("redis-exported", Path(self.env["INVOCATIONS"]).read_text())
 
     def test_missing_or_skipped_mutation_cannot_hide_behind_other_passes(self):
         for outcome in (None, "NotExecuted", "Failed"):

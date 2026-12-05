@@ -86,50 +86,90 @@ run "reject_standing_network" {
   expect_failures = [aws_iam_policy.workload_boundary]
 }
 
-run "operation_key_ring_certificate_is_admitted_exactly" {
+run "managed_wrapping_keys_are_admitted_for_separate_purposes" {
   command = plan
   variables {
-    runtime_operation_key_ring_certificate_secret_arns  = ["arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"]
-    runtime_operation_key_ring_certificate_kms_key_arns = ["arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"]
+    runtime_managed_key_custody = {
+      key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+      connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003"
+    }
   }
   assert {
-    condition = (
-      one([for s in jsondecode(output.runtime_boundary).Statement : s.Resource if s.Sid == "ReadOperationKeyRingCertificate"]) == ["arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"] &&
-      one([for s in jsondecode(output.runtime_boundary).Statement : s.Resource if s.Sid == "DecryptOperationKeyRingCertificate"]) == ["arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"]
-    )
-    error_message = "The workload boundary must admit exactly the operator's key-ring certificate secret and key."
+    condition = alltrue([
+      for sid, grant in {
+        UseOperationKeyRingWrappingKey = {
+          arn     = var.runtime_managed_key_custody.key_ring_key_arn
+          purpose = "Honua.Server.DataProtectionKeyRing.v1"
+        }
+        UseSavedConnectionWrappingKey = {
+          arn     = var.runtime_managed_key_custody.connection_key_arn
+          purpose = "Honua.Server.SavedConnection.v1"
+        }
+        } : one([
+          for statement in jsondecode(output.runtime_boundary).Statement :
+          statement.Resource == [grant.arn] &&
+          statement.Action == ["kms:Encrypt", "kms:Decrypt"] &&
+          statement.Condition.StringEquals["kms:EncryptionContext:HonuaPurpose"] == grant.purpose
+          if statement.Sid == sid
+      ])
+    ])
+    error_message = "The boundary must allow each purpose only against its assigned wrapping key."
   }
   assert {
     condition     = length(output.runtime_boundary) <= 6144
-    error_message = "The workload boundary must still fit the managed policy quota."
+    error_message = "The workload boundary must fit the managed policy quota."
   }
 }
 
 run "audit_chain_key_is_admitted_exactly" {
   command = plan
   variables {
-    runtime_audit_chain_key_secret_arns = ["arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"]
+    runtime_audit_chain_key_secret_arns  = ["arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"]
+    runtime_audit_chain_key_kms_key_arns = ["arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"]
   }
   assert {
     condition     = one([for s in jsondecode(output.runtime_boundary).Statement : s.Resource if s.Sid == "ReadAuditChainKey"]) == ["arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"]
     error_message = "The workload boundary must admit exactly the operator's audit-chain key secret."
   }
+  assert {
+    condition = one([for s in jsondecode(output.runtime_boundary).Statement :
+      s.Action == ["kms:Decrypt"] &&
+      s.Resource == ["arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"] &&
+      s.Condition.StringEquals["kms:ViaService"] == "secretsmanager.us-east-1.amazonaws.com" &&
+      s.Condition.StringEquals["kms:EncryptionContext:SecretARN"] == ["arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"]
+    if s.Sid == "DecryptAuditChainKey"])
+    error_message = "Audit-chain decryption must use the exact customer key via Secrets Manager for the approved secret."
+  }
 }
 
-run "no_operation_key_ring_certificate_by_default" {
+run "no_wrapping_key_access_by_default" {
   command = plan
   assert {
-    condition     = length([for s in jsondecode(output.runtime_boundary).Statement : s if contains(["ReadOperationKeyRingCertificate", "DecryptOperationKeyRingCertificate"], s.Sid)]) == 0
-    error_message = "An empty certificate input must grant nothing."
+    condition     = length([for s in jsondecode(output.runtime_boundary).Statement : s if contains(["UseOperationKeyRingWrappingKey", "UseSavedConnectionWrappingKey"], s.Sid)]) == 0
+    error_message = "An absent custody input must grant no wrapping key access."
   }
 }
 
-run "reject_wildcard_operation_key_ring_certificate" {
+run "reject_alias_for_managed_wrapping_key" {
   command = plan
   variables {
-    runtime_operation_key_ring_certificate_secret_arns = ["arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-*"]
+    runtime_managed_key_custody = {
+      key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:alias/operator-key-ring"
+      connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003"
+    }
   }
-  expect_failures = [var.runtime_operation_key_ring_certificate_secret_arns]
+  expect_failures = [var.runtime_managed_key_custody]
+}
+
+run "reject_reused_managed_wrapping_key" {
+  command = plan
+  variables {
+    runtime_managed_key_custody = {
+      key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003"
+      connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003"
+    }
+  }
+  expect_failures = [var.runtime_managed_key_custody]
 }
 
 run "latest_models_are_an_exact_boundary" {

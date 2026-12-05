@@ -29,7 +29,6 @@ That snippet is replaced with the resolvable Git-source form documented in
 ```hcl
 module "honua" {
   source = "git::https://github.com/honua-io/honua-iac.git//infrastructure/terraform/modules/aws-ecs?ref=v0.3.0"
-  connection_encryption_master_key = null # New deployments only; upgrades must supply the current key
   # ...module inputs...
 }
 ```
@@ -55,7 +54,6 @@ publish-candidate module by Git source at a tag, for example:
 ```hcl
 module "honua" {
   source = "git::https://github.com/honua-io/honua-iac.git//infrastructure/terraform/modules/aws-ecs?ref=v0.3.0"
-  connection_encryption_master_key = null # New deployments only; upgrades must supply the current key
   # ...
 }
 ```
@@ -87,8 +85,9 @@ consumer materialises.
 
 ## Module inventory and tier classification
 
-Source: enumeration of `infrastructure/terraform/modules/` plus inspection of
-each module's `README.md`, `versions.tf`, and `outputs.tf`.
+The inventory records the modules evaluated for publication at v0.3.0.
+Fresh AWS installations use the [managed-key example](../infrastructure/terraform/examples/aws/README.md).
+Fresh Azure runtime installations require a qualified managed-key deployment.
 
 ### Tier 1 - publish-candidate (externally supported runtime surface)
 

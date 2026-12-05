@@ -9,23 +9,26 @@ environment = "cert"
 # Honua Lambda image — pin to the SHA-256 digest of the Lambda AOT build.
 honua_image = "<account-id>.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-# Admin password (>= 32 chars); the connection-encryption master key is independent.
+# Admin password (>= 32 chars).
 honua_admin_password = "REPLACE_WITH_A_32_PLUS_CHAR_SECRET"
 
-# Required for Redis: operator-owned cert key-ring secret, encrypted with the
-# AWS-managed Secrets Manager key. Supply only its complete ARN, never its value.
-operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:<account-id>:secret:<cert-keyring-name>-<suffix>"
+# Required for current Honua images. Copy both immutable ARNs from the retained
+# bootstrap/aws-honua-key-custody stack for this deployment.
+managed_key_custody = {
+  key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+  connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+}
 
 # Supply the existing operator-owned audit-chain key ARN for healthy audit
 # verification. Preserve the key when audit history exists; follow the module's
 # activation guidance rather than selecting a replacement key arbitrarily.
 # audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:<account-id>:secret:<cert-audit-chain-name>-<suffix>"
 
-# GP Batch substrate. Leave gp_batch_image empty to reuse honua_image via
-# HONUA_JOB_KIND, or point at the dedicated worker-gdal image once pushed. The
-# module mints a fixed pool of job-def size tiers (gp-s/m/l/xl); per-job
-# vCPU/memory/timeout/retry are runtime SubmitJob overrides, not tfvars.
-# gp_batch_image            = "<account-id>.dkr.ecr.us-east-1.amazonaws.com/honua-cert-cert-worker-gdal@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+# GP Batch substrate. The module plans a fixed pool of job-definition size
+# tiers (gp-s/m/l/xl). SubmitJob supplies per-job vCPU, memory, timeout and retry.
+# For live standalone worker qualification, use the signed Honua.Worker.Gdal image.
+# gp_batch_runtime_profile = "gdal"
+# gp_batch_image = "<account-id>.dkr.ecr.us-east-1.amazonaws.com/honua-cert-cert-worker-gdal@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 gp_batch_cpu_architecture = "X86_64"
 # Certification substrate: job definitions must run a trivially-succeeding container.
 # The *-lambda-aot server image expects the Lambda runtime API and exits immediately in
@@ -106,8 +109,7 @@ tags = {
 # or export TF_VAR_pro_license_content instead of using a file.
 # enable_pro_license             = true
 # pro_license_secret_arn         = "arn:aws:secretsmanager:us-east-1:<account>:secret:<name>-<suffix>"
-# pro_license_key_id             = "honuademo2026q2"
-# pro_license_trusted_public_key = "base64url:<public-key>"
+# pro_license_trusted_keys_secret_arn = "arn:aws:secretsmanager:us-east-1:<account>:secret:<trust-map-name>-<suffix>"
 
 # Required only when enable_ecs_alb_cert=true; use an HTTP port-80 fixture.
 # ecs_alb_image = "public.ecr.aws/nginx/nginx@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

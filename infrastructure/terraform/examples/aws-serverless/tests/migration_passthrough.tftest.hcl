@@ -113,6 +113,10 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+  }
   name_prefix                        = "honua-contract"
   environment                        = "dev"
   lambda_alias_version               = "42"
@@ -128,8 +132,6 @@ variables {
 
   redis_enabled = false
 
-  # Redis is on by default, which requires the operator key-ring certificate.
-  operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
 }
 
 override_resource {

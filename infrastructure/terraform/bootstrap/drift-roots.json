@@ -88,7 +88,6 @@
           "arn:aws:bedrock:us-east-2::foundation-model/openai.gpt-6.1-terra",
           "arn:aws:bedrock:us-west-2::foundation-model/openai.gpt-6.1-terra"
         ],
-        "runtime_operation_key_ring_certificate_secret_arns": ["arn:aws:secretsmanager:us-east-1:{account_id}:secret:honua-release/cert/operation-key-ring-zDn618"],
         "runtime_audit_chain_key_secret_arns": ["arn:aws:secretsmanager:us-east-1:{account_id}:secret:honua-release/cert/audit-chain-key-RLtpME"],
         "cert_demo_hosted_zone_id": "Z089181827C9GKIKHXUTT"
       }
@@ -108,6 +107,7 @@
     "aws-eval-docker-hosts": {"applied": false, "state_key": "bootstrap/aws-eval-docker-hosts/terraform.tfstate"},
     "aws-ecs": {"applied": false, "state_key": "bootstrap/aws-ecs/terraform.tfstate"},
     "aws-eks": {"applied": false, "state_key": "bootstrap/aws-eks/terraform.tfstate"},
+    "aws-honua-key-custody": {"applied": false, "state_key": "bootstrap/aws-honua-key-custody/terraform.tfstate", "note": "Operators provision separate state for each deployment. No fleet-managed state is applied."},
     "aws-exec-identity": {"applied": false, "state_key": "bootstrap/aws-exec-identity/terraform.tfstate"},
     "aws-serverless": {"applied": false, "state_key": "bootstrap/aws-serverless/terraform.tfstate"},
     "aws-support-access": {"applied": false, "state_key": "bootstrap/aws-support-access/terraform.tfstate"},

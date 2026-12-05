@@ -113,18 +113,17 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   # Recommended in Production; unset only plans with a check warning.
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
 
   image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
 
-  # ElastiCache validates the auth token in-provider and the random provider is
-  # mocked here, so supply one explicitly instead of auto-generating it.
-  redis_auth_token = "aaaaAAAA1111&&&&aaaaAAAA1111&&&&"
 
-  # Redis is on by default, which requires the operator key-ring certificate.
-  operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
 }
 
 run "licensing_is_declared_disabled_by_default" {
@@ -225,12 +224,11 @@ run "supplying_an_envelope_enables_licensing_and_scopes_access" {
   command = apply
 
   variables {
-    licensing_mode                 = "Disabled"
-    enable_gp_batch                = true
-    enable_pro_license             = true
-    pro_license_secret_arn         = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-pro-AbCdEf"
-    pro_license_key_id             = "honuademo2026q2"
-    pro_license_trusted_public_key = "base64url:Y2XgDBncW5w6n7L3YG-T6HxX51DGybWazt0_gubk30k"
+    licensing_mode                      = "Disabled"
+    enable_gp_batch                     = true
+    enable_pro_license                  = true
+    pro_license_secret_arn              = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-pro-AbCdEf"
+    pro_license_trusted_keys_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-trust-DeFgHi"
   }
 
   # An envelope is only meaningful to a server that loads and validates it, so
@@ -247,8 +245,8 @@ run "supplying_an_envelope_enables_licensing_and_scopes_access" {
   }
 
   assert {
-    condition     = local.lambda_environment["Licensing__TrustedKeys__honuademo2026q2"] == "base64url:Y2XgDBncW5w6n7L3YG-T6HxX51DGybWazt0_gubk30k"
-    error_message = "The verification key must be published under the relabeled, hyphen-free keyId."
+    condition     = local.lambda_environment["Licensing__TrustedKeysSecretRef"] == "aws:secretsmanager:honua-license-trust"
+    error_message = "Lambda must resolve the operator-managed verification trust map at runtime."
   }
 
   # Adopt-by-ARN: Terraform learns the ARN and nothing else, so an apply can
@@ -259,16 +257,23 @@ run "supplying_an_envelope_enables_licensing_and_scopes_access" {
   }
 
   assert {
-    condition     = strcontains(aws_iam_policy.lambda_secrets.policy, "honua-license-pro-AbCdEf")
-    error_message = "The Lambda execution role must be granted read access to the adopted license secret."
+    condition = alltrue([
+      for arn in [var.pro_license_secret_arn, var.pro_license_trusted_keys_secret_arn] :
+      contains(jsondecode(aws_iam_policy.lambda_secrets.policy).Statement[0].Resource, arn) &&
+      contains(jsondecode(aws_iam_role_policy.batch_job_secrets[0].policy).Statement[0].Resource, arn)
+    ])
+    error_message = "The Lambda execution role and Batch job role must read both exact license secret ARNs."
   }
 
   assert {
-    condition = length([
-      for entry in jsondecode(aws_batch_job_definition.gp["s"].container_properties).environment :
-      entry if entry.name == "Licensing__Mode" && entry.value == "Enabled"
-    ]) == 1
-    error_message = "The geoprocessing Batch job definition must follow the Lambda into Enabled mode."
+    condition = alltrue([
+      for name, value in {
+        Licensing__Mode                    = "Enabled"
+        Licensing__LicenseContentSecretRef = "aws:secretsmanager:${var.pro_license_secret_arn}"
+        Licensing__TrustedKeysSecretRef    = "aws:secretsmanager:${var.pro_license_trusted_keys_secret_arn}"
+      } : contains(jsondecode(aws_batch_job_definition.gp["s"].container_properties).environment, { name = name, value = value })
+    ])
+    error_message = "The geoprocessing Batch job must enable licensing and resolve the same envelope and verification trust map as the Lambda."
   }
 }
 
@@ -276,6 +281,31 @@ run "supplying_an_envelope_enables_licensing_and_scopes_access" {
 # SHOWS. The runs above use command = apply against mocked providers so the
 # rendered Lambda environment and IAM policy are concrete; these two assert on
 # the plan itself, which is what an operator reviews before an apply.
+run "reject_trust_secret_outside_deployment_account" {
+  command = plan
+
+  variables {
+    enable_pro_license                  = true
+    pro_license_secret_arn              = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-pro-AbCdEf"
+    pro_license_trusted_keys_secret_arn = "arn:aws:secretsmanager:us-east-1:999999999999:secret:honua-license-trust-DeFgHi"
+  }
+
+  expect_failures = [terraform_data.pro_license_validation]
+}
+
+run "reject_simultaneous_trust_secret_and_inline_key" {
+  command = plan
+
+  variables {
+    enable_pro_license                  = true
+    pro_license_secret_arn              = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-pro-AbCdEf"
+    pro_license_trusted_keys_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-trust-DeFgHi"
+    pro_license_trusted_public_key      = "base64url:c3ludGhldGljLXRlc3Qta2V5"
+  }
+
+  expect_failures = [terraform_data.pro_license_validation]
+}
+
 run "plan_shows_no_license_secret_when_unset" {
   command = plan
 

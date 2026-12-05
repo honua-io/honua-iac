@@ -16,8 +16,8 @@
 #
 # Both handlers live in the SAME server image as the API Lambda and select their
 # behaviour via HONUA_CONTROL_PLANE_LAMBDA_HANDLER (batch-event | backstop). They
-# compose DI identically to the API host (same DB connection, Redis connection,
-# admin/master-key secret refs) so the reconcile host can read state and persist
+# compose DI identically to the API host (same database connection,
+# admin secret references and managed key ARNs) so the reconcile host can read state and persist
 # transitions exactly as the API host would, plus ControlPlane__TriggerMode=Event
 # to switch the server off its in-process timer.
 #
@@ -86,7 +86,7 @@ locals {
   # the admin UI and the upload-size threshold (read only by the HTTP import
   # endpoints, ImportEndpoints) never apply to that request.
   # Transcript signing belongs to HTTP model responses only; event roles never
-  # receive the signing reference or a grant to read the private seed.
+  # receive the signing key ARN or a grant to use it.
   # These settings are left out, from any source (additional_env included):
   # HostValidation__AllowedHosts__*, Cors__AllowedOrigins__*,
   # SecurityHeaders__HstsHttpsOnly, HONUA_SERVE_ADMIN_UI, HONUA_ADMIN_UI,
@@ -94,7 +94,7 @@ locals {
   # (studio request/response size limits; event functions do not serve turns).
   control_plane_events_http_only_key_prefixes = concat(
     ["HostValidation__AllowedHosts__", "Cors__AllowedOrigins__", "StudioAiProxy__Max"],
-    var.transcript_signing == null ? [] : ["StudioAiProxy__TranscriptSigning__"],
+    ["StudioAiProxy__TranscriptSigning__"],
   )
   control_plane_events_http_only_keys = [
     "SecurityHeaders__HstsHttpsOnly",
@@ -151,8 +151,8 @@ resource "aws_iam_role_policy_attachment" "control_plane_events_vpc" {
 }
 
 # Same secret grants the API host gets (local.lambda_secret_arns: DB connection
-# string, admin password, connection-encryption master key, redis connection, pro
-# license, key-ring certificate, audit-chain key) so the reconcile host builds its DI exactly like
+# string, admin password, Pro license and audit-chain
+# key) so the reconcile host builds its DI exactly like
 # the API host, plus batch:DescribeJobs to observe Batch job transitions.
 #checkov:skip=CKV_AWS_355: KMS Decrypt/GenerateDataKey target the AWS-managed Secrets Manager key, whose ARN is not knowable in-module; no CMK var/resource exists to scope the resource to.
 #checkov:skip=CKV_AWS_290: The KMS grant is limited to Decrypt/GenerateDataKey on the unscopable AWS-managed Secrets Manager key (reading the Honua secrets), not unconstrained write/admin access.
@@ -171,8 +171,7 @@ resource "aws_iam_role_policy" "control_plane_events" {
         Action = ["secretsmanager:GetSecretValue"]
         # Exactly the API role's set (local.lambda_secret_arns, main.tf): these
         # functions run with local.lambda_environment, so every aws:secretsmanager:
-        # reference in it, including the connection-encryption master key, must
-        # resolve with this role too.
+        # reference in it must also resolve with this role.
         Resource = local.lambda_secret_arns
       },
       {
@@ -184,14 +183,10 @@ resource "aws_iam_role_policy" "control_plane_events" {
         Resource = ["*"]
       },
       {
-        # The connection-string / admin-password secrets and the redis connection
+        # The connection-string and admin-password secrets
         # are encrypted with the AWS-managed Secrets Manager KMS key (no CMK is
-        # referenced anywhere in this module). KMS decrypt is required to read
-        # those secret values, and GenerateDataKey supports the server's
-        # ConnectionEncryption master-key derivation. Scoped to KMS Decrypt /
-        # GenerateDataKey but on "*" because the AWS-managed key ARN is not known
-        # to this module and no CMK var/resource exists to scope to (see the
-        # CKV_AWS_355 / CKV_AWS_290 skips on this resource).
+        # provisioned here). The AWS-managed key ARN is outside this module.
+        # Direct KMS custody calls use a separate, context-scoped role policy.
         Sid    = "DecryptSecrets"
         Effect = "Allow"
         Action = [
@@ -199,9 +194,7 @@ resource "aws_iam_role_policy" "control_plane_events" {
           "kms:GenerateDataKey"
         ]
         Resource = ["*"]
-        # Only through Secrets Manager in this region: every
-        # secret the functions read, the master key included, is a Secrets
-        # Manager secret, so no direct KMS call needs this grant.
+        # Only through Secrets Manager in this Region.
         Condition = { StringEquals = { "kms:ViaService" = "secretsmanager.${data.aws_region.current.name}.amazonaws.com" } }
       }
     ]
@@ -260,7 +253,7 @@ resource "aws_cloudwatch_log_group" "control_plane_backstop" {
 
 # Reconcile Lambda — the EventBridge "Batch Job State Change" target
 # (HONUA_CONTROL_PLANE_LAMBDA_HANDLER=batch-event). Same image, VPC, security
-# group, and DI env as the API Lambda so it can reach Redis + Postgres.
+# group, and DI env as the API Lambda so it can reach PostgreSQL.
 
 #checkov:skip=CKV_AWS_50: X-Ray tracing is optional and can be enabled by the deployment environment.
 #checkov:skip=CKV_AWS_116: DLQ wiring is environment-specific and not required for every deployment target.
@@ -315,6 +308,9 @@ resource "aws_lambda_function" "control_plane_reconcile" {
   depends_on = [
     aws_lambda_invocation.migration,
     aws_iam_role_policy.control_plane_events,
+    aws_iam_role_policy.managed_key_custody_events,
+    aws_vpc_endpoint.kms,
+    terraform_data.managed_key_custody_validation,
     aws_iam_role_policy.control_plane_events_request_secret_references,
     aws_ecr_repository_policy.lambda_image_access,
     aws_cloudwatch_log_group.control_plane_reconcile,
@@ -323,9 +319,7 @@ resource "aws_lambda_function" "control_plane_reconcile" {
     # role-defaults mode: start no client before the role carries its defaults.
     null_resource.db_role_session_defaults,
     aws_secretsmanager_secret_version.admin_password,
-    aws_secretsmanager_secret_version.master_key,
     aws_secretsmanager_secret_version.runtime_settings,
-    aws_secretsmanager_secret_version.redis_connection,
     aws_secretsmanager_secret_version.pro_license
   ]
 
@@ -389,6 +383,9 @@ resource "aws_lambda_function" "control_plane_backstop" {
   depends_on = [
     aws_lambda_invocation.migration,
     aws_iam_role_policy.control_plane_events,
+    aws_iam_role_policy.managed_key_custody_events,
+    aws_vpc_endpoint.kms,
+    terraform_data.managed_key_custody_validation,
     aws_iam_role_policy.control_plane_events_request_secret_references,
     aws_ecr_repository_policy.lambda_image_access,
     aws_cloudwatch_log_group.control_plane_backstop,
@@ -397,9 +394,7 @@ resource "aws_lambda_function" "control_plane_backstop" {
     # role-defaults mode: start no client before the role carries its defaults.
     null_resource.db_role_session_defaults,
     aws_secretsmanager_secret_version.admin_password,
-    aws_secretsmanager_secret_version.master_key,
     aws_secretsmanager_secret_version.runtime_settings,
-    aws_secretsmanager_secret_version.redis_connection,
     aws_secretsmanager_secret_version.pro_license
   ]
 
@@ -477,6 +472,9 @@ resource "aws_lambda_function" "control_plane_tick" {
   depends_on = [
     aws_lambda_invocation.migration,
     aws_iam_role_policy.control_plane_events,
+    aws_iam_role_policy.managed_key_custody_events,
+    aws_vpc_endpoint.kms,
+    terraform_data.managed_key_custody_validation,
     aws_iam_role_policy.control_plane_events_request_secret_references,
     aws_ecr_repository_policy.lambda_image_access,
     aws_cloudwatch_log_group.control_plane_tick,
@@ -485,9 +483,7 @@ resource "aws_lambda_function" "control_plane_tick" {
     # role-defaults mode: start no client before the role carries its defaults.
     null_resource.db_role_session_defaults,
     aws_secretsmanager_secret_version.admin_password,
-    aws_secretsmanager_secret_version.master_key,
     aws_secretsmanager_secret_version.runtime_settings,
-    aws_secretsmanager_secret_version.redis_connection,
     aws_secretsmanager_secret_version.pro_license
   ]
 

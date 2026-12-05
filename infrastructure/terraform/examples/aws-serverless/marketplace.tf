@@ -129,14 +129,12 @@ locals {
     }
     current_revision = module.honua.control_plane_current_revision
     desired_revision = module.honua.control_plane_desired_revision
+    key_custody      = merge({ provider = "aws-kms" }, var.managed_key_custody)
     secret_refs = { for k, v in {
-      admin_password   = module.honua.admin_password_secret_arn
-      db_connection    = module.honua.db_connection_secret_arn
-      redis_connection = nonsensitive(module.honua.redis_connection_secret_arn)
-      pro_license      = module.honua.pro_license_secret_arn
-      # Operator-owned; a runtime dependency only while Redis is configured.
-      operation_key_ring_certificate = module.honua.operation_key_ring_certificate_secret_arn
-      audit_chain_key                = module.honua.audit_chain_key_secret_arn
+      admin_password  = module.honua.admin_password_secret_arn
+      db_connection   = module.honua.db_connection_secret_arn
+      pro_license     = module.honua.pro_license_secret_arn
+      audit_chain_key = module.honua.audit_chain_key_secret_arn
     } : k => v if v != null }
     object_storage_refs = {
       enabled = local.install_storage_enabled

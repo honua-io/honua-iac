@@ -346,24 +346,6 @@ JSON
   log_info "Admin CRUD/query smoke passed for $normalized (service=${service_name}, layerId=${layer_id}, features=${feature_count})"
 }
 
-verify_redis_exists() {
-  local resource_group="$1"
-  local count
-
-  if [[ -n "$EXISTING_REDIS_CONNECTION_STRING" && "$DATA_APPLIED" != "true" ]]; then
-    log_info "Using existing Redis connection string; skipping Azure Redis resource check"
-    return 0
-  fi
-
-  count="$(run_az redis list -g "$resource_group" --query "length(@)" -o tsv)"
-  if [[ -z "$count" || "$count" == "0" ]]; then
-    log_error "Redis instance not found in resource group: $resource_group"
-    return 1
-  fi
-
-  log_info "Redis instance count in $resource_group: $count"
-}
-
 verify_postgis_extensions() {
   local db_fqdn="$1"
   local extensions

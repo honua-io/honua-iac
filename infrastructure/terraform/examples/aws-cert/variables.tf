@@ -37,19 +37,6 @@ variable "honua_admin_password" {
   sensitive   = true
 }
 
-# Redis is always enabled in this certification root. Require the operator to
-# name the certificate secret explicitly; never adopt a standing environment's
-# stale shorthand or read private-key material into Terraform.
-variable "operation_key_ring_certificate_secret_arn" {
-  description = "Complete ARN of the operator-owned Secrets Manager PKCS#12 key-ring secret for this cert stack. Required for Redis; use the AWS-managed Secrets Manager encryption key. Only the ARN enters Terraform."
-  type        = string
-
-  validation {
-    condition     = can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", var.operation_key_ring_certificate_secret_arn))
-    error_message = "Supply the exact key-ring secret ARN including its six-character suffix, not a shorthand, wildcard, selector, or private-key material."
-  }
-}
-
 variable "audit_chain_key_secret_arn" {
   description = "Optional complete ARN of the operator-owned audit hash-chain key secret in this cert account/region, encrypted with the AWS-managed Secrets Manager key. Supply it for a healthy audit verification check; preserve the existing key for a deployment with audit history. Only the ARN enters Terraform."
   type        = string
@@ -78,6 +65,13 @@ variable "gp_batch_image" {
   description = "ECR image URI for the GP/GDAL worker. Defaults to honua_image (HONUA_JOB_KIND branch) when empty. Substrate-level: every tier in the job-def pool uses this image."
   type        = string
   default     = ""
+}
+
+variable "gp_batch_runtime_profile" {
+  description = "Batch image entrypoint: server for Honua.Server, gdal for pinned standalone Honua.Worker.Gdal."
+  type        = string
+  default     = "server"
+  nullable    = false
 }
 
 variable "gp_batch_cpu_architecture" {
@@ -361,8 +355,19 @@ variable "pro_license_key_id" {
   default     = "honuademo2026q2"
 }
 
+variable "pro_license_trusted_keys_secret_arn" {
+  description = "Exact ARN of an existing Secrets Manager secret with a JSON object mapping license key IDs to raw ML-DSA-65 public keys (base64url: prefix or standard base64). Use the default Secrets Manager encryption key. Terraform reads no secret value. Mutually exclusive with pro_license_trusted_public_key."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = trimspace(var.pro_license_trusted_keys_secret_arn) == "" || can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", trimspace(var.pro_license_trusted_keys_secret_arn)))
+    error_message = "pro_license_trusted_keys_secret_arn must be an exact Secrets Manager secret ARN including its suffix, or empty."
+  }
+}
+
 variable "pro_license_trusted_public_key" {
-  description = "The Ed25519 public key (base64url: prefix) that verifies the license signature; injected as Licensing__TrustedKeys__<pro_license_key_id>. A public key only verifies and is not secret."
+  description = "Inline raw ML-DSA-65 public key with a base64url: prefix for pro_license_key_id. Prefer pro_license_trusted_keys_secret_arn to support key rotation and keep Lambda under its environment limit."
   type        = string
   default     = ""
 }
@@ -381,8 +386,8 @@ variable "ecs_alb_image" {
 # cell runs the HTTP fixture in ecs_alb_image on port 80 and certifies only the
 # weighted-cutover control plane. On, ecs_alb_image must be a digest-pinned Honua
 # server image: the task listens on 8080, health-checks /healthz/live, and boots
-# with the same cert PostGIS, Redis, admin, master-key and key-ring secrets the
-# standing certification Lambda resolves, so real-aws-certification.yml can
+# with the same PostGIS database, admin credential and two managed KMS wrapping
+# keys as the standing certification Lambda, so real-aws-certification.yml can
 # certify Honua serving through the ALB data path.
 variable "lambda_timeout_seconds" {
   description = "Timeout of the standing certification Lambda. The cold start (VPC attach, secret resolution, startup migrations) exceeds the 30 s API Gateway ceiling; the certification lane targets the alias Function URL."

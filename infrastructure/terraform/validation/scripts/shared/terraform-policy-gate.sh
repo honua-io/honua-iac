@@ -187,7 +187,7 @@ assert_regex_present() {
   exit 1
 }
 
-assert_required_nullable_variable() {
+assert_required_managed_variable() {
   local file="$1"
   local variable_name="$2"
   local label="$3"
@@ -204,19 +204,19 @@ assert_required_nullable_variable() {
       next
     }
     in_block && /^[[:space:]]*default[[:space:]]*=/ { has_default = 1 }
-    in_block && /^[[:space:]]*nullable[[:space:]]*=[[:space:]]*true[[:space:]]*$/ { nullable_true = 1 }
-    in_block && /^[[:space:]]*}[[:space:]]*$/ {
+    in_block && /^[[:space:]]*nullable[[:space:]]*=[[:space:]]*false[[:space:]]*$/ { nonnullable = 1 }
+    in_block && /^}[[:space:]]*$/ {
       closed = 1
       in_block = 0
     }
     END {
-      exit !(found && closed && nullable_true && !has_default)
+      exit !(found && closed && nonnullable && !has_default)
     }
   ' "$file"; then
     return 0
   fi
 
-  log_error "Policy check failed ($label): variable '$variable_name' must be required (no default) and explicitly nullable"
+  log_error "Policy check failed ($label): variable '$variable_name' must be required (no default) and non-nullable"
   exit 1
 }
 
@@ -621,7 +621,7 @@ run_custom_policy_checks() {
     grep -qw -- "$inventory_item" "$cert_readme" || inventory_missing+="  ${inventory_item}"$'\n'
   done < <(
     grep -Ev '^[[:space:]]*#' "$lambda_cert" |
-      sed -nE 's/^[[:space:]]*sid[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p; s/^[[:space:]]*(Preserve[A-Za-z]+)[[:space:]]*=.*/\1/p' |
+      sed -nE 's/^[[:space:]]*sid[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p; s/^[[:space:]]*((Preserve|Protect|Transcript)[A-Za-z]+)[[:space:]]*=.*/\1/p' |
       sort -u
   )
   if [[ -n "$inventory_missing" ]]; then
@@ -655,32 +655,37 @@ run_custom_policy_checks() {
 
   assert_regex_present 'storage_encrypted[[:space:]]*=[[:space:]]*true' "$ROOT/modules/aws-ecs/main.tf" "aws-ecs-rds-encryption"
   assert_regex_present 'storage_encrypted[[:space:]]*=[[:space:]]*true' "$ROOT/modules/aws-serverless/main.tf" "aws-serverless-rds-encryption"
-  assert_regex_present 'transit_encryption_enabled[[:space:]]*=[[:space:]]*true' "$ROOT/modules/aws-serverless/main.tf" "aws-serverless-redis-transit-encryption"
-  assert_regex_present 'override_special[[:space:]]*=[[:space:]]*"!&#\$\^<>-"' "$ROOT/modules/aws-serverless/main.tf" "aws-serverless-redis-auth-character-set"
   assert_regex_present 'minimum_tls_version[[:space:]]*=[[:space:]]*"1\.2"' "$ROOT/modules/azure-aca/main.tf" "azure-aca-redis-tls12"
-  assert_regex_present 'minimum_tls_version[[:space:]]*=[[:space:]]*"1\.2"' "$ROOT/modules/azure-data/main.tf" "azure-data-redis-tls12"
   assert_regex_present 'minimum_tls_version[[:space:]]*=[[:space:]]*"1\.2"' "$ROOT/modules/azure-functions/main.tf" "azure-functions-redis-tls12"
 
-  local connection_key_contract_files=(
-    "$ROOT/modules/aws-ecs/variables.tf:connection_encryption_master_key"
-    "$ROOT/modules/azure-aca/variables.tf:connection_encryption_master_key"
-    "$ROOT/modules/azure-functions/variables.tf:connection_encryption_master_key"
-    "$ROOT/examples/aws/variables.tf:honua_connection_encryption_master_key"
-    "$ROOT/examples/azure/variables.tf:honua_connection_encryption_master_key"
-    "$ROOT/examples/azure-functions/variables.tf:honua_connection_encryption_master_key"
-    "$ROOT/examples/registry-pin/variables.tf:honua_connection_encryption_master_key"
-  )
-  local contract_entry contract_file contract_variable
-  for contract_entry in "${connection_key_contract_files[@]}"; do
-    contract_file="${contract_entry%:*}"
-    contract_variable="${contract_entry##*:}"
-    assert_required_nullable_variable "$contract_file" "$contract_variable" "connection-encryption-key-required-input"
+  local pg_module
+  local cache_resource='^[[:space:]]*resource[[:space:]]+"(aws_elasticache_|azurerm_redis_cache")'
+  local vpc_cache_input='^[[:space:]]*(create_)?elasticache_[a-z0-9_]+[[:space:]]*='
+  local cache_setting='(ConnectionStrings__[Rr]edis|HONUA_RUNTIME_REDIS_CONNECTION)'
+  local cache_assignment="^[[:space:]]*\"?$cache_setting\"?[[:space:]]*="
+  local cache_environment_name="^[[:space:]]*name[[:space:]]*=[[:space:]]*\"$cache_setting\""
+  for pg_module in aws-data azure-data aws-ecs aws-eks aws-serverless; do
+    for file in "$ROOT/modules/$pg_module"/*.tf; do
+      assert_regex_absent "$cache_resource|$vpc_cache_input|$cache_assignment|$cache_environment_name" "$file" "$pg_module-no-redis"
+    done
   done
 
-  assert_regex_present 'TF_VAR_honua_connection_encryption_master_key="\$HONUA_ADMIN_PASSWORD"' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-validation-connection-encryption-key"
-  assert_regex_present 'TF_VAR_honua_connection_encryption_master_key="\$HONUA_ADMIN_PASSWORD"' "$ROOT/validation/scripts/azure/lib/stacks.sh" "azure-validation-connection-encryption-key"
-  assert_regex_present '[[:space:]]-e TF_VAR_honua_connection_encryption_master_key' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-docker-connection-encryption-key"
-  assert_regex_present '[[:space:]]-e TF_VAR_honua_connection_encryption_master_key' "$ROOT/validation/scripts/azure/lib/runtime.sh" "azure-docker-connection-encryption-key"
+  local contract_path
+  for contract_path in modules/aws-ecs modules/aws-serverless modules/aws-eks examples/aws examples/aws-cert examples/aws-eks examples/aws-serverless; do
+    assert_required_managed_variable "$ROOT/$contract_path/managed-key-custody.tf" "managed_key_custody" "managed-key-custody-required"
+  done
+  assert_regex_present 'export TF_VAR_managed_key_custody=' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-validation-managed-key-custody"
+  assert_regex_present '[[:space:]]-e TF_VAR_managed_key_custody' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-docker-managed-key-custody"
+
+  local archived_runner
+  for archived_runner in run-azure-terraform-integration.sh run-aks-terraform-integration.sh; do
+    assert_regex_present '^refuse_archived_azure_workload[[:space:]]' "$ROOT/validation/scripts/azure/$archived_runner" "archived-azure-validation-entrypoint"
+  done
+
+  local archived_root
+  for archived_root in modules/azure-aca modules/azure-functions examples/aws-eks-native; do
+    assert_regex_present 'condition[[:space:]]*=[[:space:]]*local[.]server_runtime_qualified' "$ROOT/$archived_root/main.tf" "archived-runtime-plan-guard"
+  done
 
   assert_regex_present 'multi_replica_enabled[[:space:]]*=[[:space:]]*var\.desired_count > 1 \|\| var\.max_capacity > 1' "$ROOT/modules/aws-ecs/main.tf" "aws-ecs-multinode-scale-detection"
   assert_regex_present 'condition[[:space:]]*=[[:space:]]*!local\.multi_replica_enabled \|\| local\.multi_node_topology_ready' "$ROOT/modules/aws-ecs/main.tf" "aws-ecs-multinode-precondition"
@@ -694,14 +699,7 @@ run_custom_policy_checks() {
   assert_regex_present 'name[[:space:]]*=[[:space:]]*"FileStorage__AzureBlob__ConnectionString"' "$ROOT/modules/azure-aca/main.tf" "azure-aca-blob-secret-env"
 
   assert_regex_absent '^[[:space:]]*source[[:space:]]+"\$DATA_CACHE_FILE"' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-cache-source-execution"
-  assert_regex_absent '^[[:space:]]*source[[:space:]]+"\$DATA_CACHE_FILE"' "$ROOT/validation/scripts/azure/run-azure-terraform-integration.sh" "azure-cache-source-execution"
   assert_regex_present 'DATA_CACHE_FORMAT="v2-base64"' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-cache-format-marker"
-  assert_regex_present 'DATA_CACHE_FORMAT="v2-base64"' "$ROOT/validation/scripts/azure/run-azure-terraform-integration.sh" "azure-cache-format-marker"
-
-  assert_regex_absent 'ConnectionStrings__redis[[:space:]]*=[[:space:]]*local\.redis_connection' "$ROOT/modules/aws-serverless/main.tf" "aws-serverless-redis-plaintext-env"
-  assert_regex_absent 'HONUA_RUNTIME_REDIS_CONNECTION[[:space:]]*=[[:space:]]*local\.redis_connection' "$ROOT/modules/aws-serverless/main.tf" "aws-serverless-redis-plaintext-env-source"
-  assert_regex_present 'aws_secretsmanager_secret" "redis_connection"' "$ROOT/modules/aws-serverless/main.tf" "aws-serverless-redis-secret-resource"
-  assert_regex_present 'ConnectionStrings__redis[[:space:]]*=[[:space:]]*"aws:secretsmanager:\$\{aws_secretsmanager_secret\.redis_connection\[0\]\.arn\}"' "$ROOT/modules/aws-serverless/main.tf" "aws-serverless-redis-secretsmanager-reference"
 
   assert_regex_absent 'ConnectionStrings__redis[[:space:]]*=[[:space:]]*local\.redis_connection' "$ROOT/modules/azure-functions/main.tf" "azure-functions-redis-plaintext-env"
   assert_regex_present 'azurerm_key_vault_secret" "redis_connection"' "$ROOT/modules/azure-functions/main.tf" "azure-functions-redis-secret-resource"

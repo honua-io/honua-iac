@@ -82,11 +82,10 @@ runtime_bedrock_model_arns = [
   "arn:aws:bedrock:us-east-2::foundation-model/openai.gpt-6.1-terra",
   "arn:aws:bedrock:us-west-2::foundation-model/openai.gpt-6.1-terra",
 ]
-runtime_operation_key_ring_certificate_secret_arns = ["arn:aws:secretsmanager:us-east-1:<account-id>:secret:honua-release/cert/operation-key-ring-zDn618"]
 runtime_audit_chain_key_secret_arns                = ["arn:aws:secretsmanager:us-east-1:<account-id>:secret:honua-release/cert/audit-chain-key-RLtpME"]
 ```
 
-These values reproduce the live workload boundary exactly (shipped Sonnet 4.6 and GPT-6.1 Terra). The same variable accepts the identical four-ARN shape for `us.anthropic.claude-opus-5-5`, `us.anthropic.claude-sonnet-5-5` and `us.openai.gpt-6.1-sol`. This root is not applied from the model-allowlist change. The one-time import that adopted the existing resources:
+These values include the currently documented Sonnet 4.6 and GPT-6.1 Terra model allowlist and the audit-chain secret. Configure the custody keys separately before running a new Honua cell. The same variable accepts the identical four-ARN shape for `us.anthropic.claude-opus-5-5`, `us.anthropic.claude-sonnet-5-5` and `us.openai.gpt-6.1-sol`. This root is not applied from the model-allowlist change. The one-time import that adopted the existing resources:
 
 ```sh
 AWS_ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
@@ -171,18 +170,18 @@ workload role must still carry its own scoped grants. Standing/region denies
 continue to apply. The native fixture checks the IAM policy size with networking
 and the four certification model/profile ARNs enabled together.
 
-For a Redis-on ECS or Lambda cell, set
-`runtime_operation_key_ring_certificate_secret_arns` to the exact ARN of the
-operator-owned key-ring certificate secret that the cells pass as
-`operation_key_ring_certificate_secret_arn` (and
-`runtime_operation_key_ring_certificate_kms_key_arns` for a customer-managed
-key). That secret deliberately lives outside the cell namespaces so it outlives
-every cell and the reaper never touches it; without this input the boundary
-denies the read and the Redis-on server never becomes ready. Wildcards are
-rejected and an empty set grants nothing. The audit hash-chain key secret
-(`audit_chain_key_secret_arn`) is admitted the same way through
-`runtime_audit_chain_key_secret_arns`; a customer-managed key for it is listed
-in `runtime_operation_key_ring_certificate_kms_key_arns`.
+Before provisioning a new Honua cell, set `runtime_managed_key_custody` to its
+`key_ring_key_arn` and `connection_key_arn`. Use the same distinct immutable
+ARNs as the cell's `managed_key_custody` input. Keep both symmetric keys in an
+operator-owned state outside the cell lifecycle and retain their history through
+the last backup that needs them. The boundary admits Encrypt and Decrypt on
+each exact ARN with the corresponding KMS encryption context. Leaving the
+input unset grants no custody-key access.
+
+The audit hash-chain key secret (`audit_chain_key_secret_arn`) is admitted
+through `runtime_audit_chain_key_secret_arns`. For a customer-managed key use
+`runtime_audit_chain_key_kms_key_arns`, which admits decryption through Secrets
+Manager for the approved audit secrets.
 
 ## Standing stack and alerts
 

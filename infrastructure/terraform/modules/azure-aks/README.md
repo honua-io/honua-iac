@@ -1,6 +1,8 @@
 # Azure AKS Module
 
-Provisions a minimal Azure Kubernetes Service (AKS) cluster for integration validation flows.
+Provisions an Azure Kubernetes Service (AKS) cluster. This infrastructure-only
+module does not install Honua Server. Native Azure managed key custody for Honua
+Server is outside first-release qualification.
 
 > Internal-only; not part of the published module surface. See
 > [`docs/module-versioning.md`](../../../../docs/module-versioning.md).

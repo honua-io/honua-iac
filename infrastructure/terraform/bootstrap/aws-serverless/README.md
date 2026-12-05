@@ -23,7 +23,7 @@
 > **Deprecated for new cells.** The allow-list below is now a manifest consumed
 > by [`bootstrap/aws-exec-identity`](../aws-exec-identity/README.md). An
 > administrator applies that root with `topology.compute = "lambda"` and the
-> feature flags the cell needs (`redis`, `custom_domain`, `gp_batch`).
+> feature flags the cell needs (`custom_domain`, `gp_batch`).
 > `gp_batch` grants every Batch action this module uses, including custom-code
 > batch resources. The agent assumes only the short-lived role that apply
 > creates and never needs IAM-admin. Do not create this IAM user for a shared
@@ -73,7 +73,7 @@ fake credentials, no AWS calls).
 
 ## Notes
 - This is a baseline for Lambda + API Gateway + container image deployments.
-- Includes Postgres (RDS) and Redis permissions for serverless Honua stacks.
+- Includes PostgreSQL (RDS) permissions.
 - Includes ACM and Route53 record permissions for the module's optional custom domain (`domain_name` + `route53_zone_id`). Remove them if you do not use one.
 - If you are not using ECR or S3, remove those permissions.
 - If you set `create_access_key`, treat the key as a secret and rotate it out; the certified lane will not accept it.

@@ -185,8 +185,37 @@ variable "gp_job_image" {
   nullable    = false
 }
 
+variable "gp_job_runtime_profile" {
+  description = "Entrypoint of the GP Job image: server for Honua.Server, gdal for the standalone Honua.Worker.Gdal."
+  type        = string
+  default     = "server"
+  nullable    = false
+
+  validation {
+    condition     = contains(["server", "gdal"], var.gp_job_runtime_profile)
+    error_message = "gp_job_runtime_profile must be server or gdal."
+  }
+}
+
+variable "gp_job_database_secret_ref" {
+  description = "Name and key of an externally populated Kubernetes Secret holding the Npgsql connection string for standalone GDAL, in the GP job namespace."
+  type = object({
+    name = string
+    key  = string
+  })
+  default = null
+
+  validation {
+    condition = var.gp_job_database_secret_ref == null ? true : (
+      can(regex("^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$", var.gp_job_database_secret_ref.name)) &&
+      can(regex("^[-a-zA-Z0-9_.]{1,253}$", var.gp_job_database_secret_ref.key))
+    )
+    error_message = "gp_job_database_secret_ref must contain a valid Kubernetes Secret name and data key."
+  }
+}
+
 variable "gp_job_reads_server_secrets" {
-  description = "Let the GP job role read the server's whole secret set (admin password and audit-chain key included). Leave false with a honua-helm chart that carries honua-helm#110 (geoprocessing.kubernetesJobs.environmentScope=worker, its default): the worker then resolves only the database, master key, Redis and key-ring references. Set true for an older chart, or for environmentScope=server, whose workers import the server's whole environment and fail at startup on a reference they cannot read (honua-release#1059)."
+  description = "Let the full Server GP job role read the server's whole secret set (admin password and audit-chain key included). Leave false with a honua-helm chart that carries honua-helm#110 (geoprocessing.kubernetesJobs.environmentScope=worker, its default): the worker then resolves only the database reference. Set true for an older chart, or for environmentScope=server, whose workers import the server's whole environment and fail at startup on a reference they cannot read (honua-release#1059)."
   type        = bool
   default     = false
   nullable    = false
@@ -364,18 +393,6 @@ variable "admin_password" {
   }
 }
 
-variable "connection_encryption_master_key" {
-  description = "Honua connection-encryption master key (Security:ConnectionEncryption:MasterKey), stored in Secrets Manager. Null (default) generates one for a new deployment; an existing deployment must supply its current key."
-  type        = string
-  default     = null
-  sensitive   = true
-
-  validation {
-    condition     = var.connection_encryption_master_key == null || length(coalesce(var.connection_encryption_master_key, "x")) >= 32
-    error_message = "connection_encryption_master_key must be at least 32 characters."
-  }
-}
-
 variable "secrets_kms_key_arn" {
   description = "Customer-managed KMS key ARN for the module's Secrets Manager secrets. Empty uses the AWS-managed aws/secretsmanager key, so an ephemeral cluster never strands a CMK in its 7-day deletion window."
   type        = string
@@ -412,89 +429,16 @@ variable "audit_chain_key_secret_arn" {
   }
 }
 
-variable "operation_key_ring_certificate_secret_kms_key_arn" {
-  description = "Customer-managed KMS key ARN encrypting the operation key-ring certificate secret. Leave empty for the AWS-managed aws/secretsmanager key. Granted only when Redis is enabled."
-  type        = string
-  default     = ""
-  nullable    = false
-
-  validation {
-    condition     = var.operation_key_ring_certificate_secret_kms_key_arn == "" || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$", var.operation_key_ring_certificate_secret_kms_key_arn))
-    error_message = "operation_key_ring_certificate_secret_kms_key_arn must be an exact KMS key ARN or empty."
-  }
-}
-
-variable "operation_key_ring_certificate_secret_arn" {
-  description = "ARN of an existing operator-owned Secrets Manager secret containing base64 PKCS#12 or a JSON {pkcs12,password} bundle with a private key. Required when redis_enabled is true. Only the ARN enters Terraform; the server and GP job roles get read access and the rendered environment carries an aws:secretsmanager: reference."
-  type        = string
-  default     = ""
-  nullable    = false
-
-  validation {
-    condition     = var.operation_key_ring_certificate_secret_arn == "" || can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", var.operation_key_ring_certificate_secret_arn))
-    error_message = "operation_key_ring_certificate_secret_arn must be a complete Secrets Manager secret ARN (including its six-character suffix), not PKCS#12 material, a wildcard, or a JSON-key selector."
-  }
-}
-
-# --- Redis (ElastiCache) --------------------------------------------------------
-
 variable "redis_enabled" {
-  description = "Provision an ElastiCache Redis replication group (TLS in transit, encrypted at rest, AUTH token) reachable from the cluster nodes. Requires operation_key_ring_certificate_secret_arn. Off by default so existing callers keep planning without a key-ring secret."
+  description = "Retired input. Fresh Honua EKS deployments require PostgreSQL shared state."
   type        = bool
   default     = false
   nullable    = false
-}
-
-variable "redis_auth_token" {
-  description = "Redis AUTH token. Empty (default) generates one. Must be 16-128 characters using letters, digits, or ElastiCache-supported special characters (!&#$^<>-)."
-  type        = string
-  default     = ""
-  sensitive   = true
-  nullable    = false
 
   validation {
-    condition = var.redis_auth_token == "" || (
-      length(var.redis_auth_token) >= 16 &&
-      length(var.redis_auth_token) <= 128 &&
-      can(regex("^[A-Za-z0-9!&#$^<>-]+$", var.redis_auth_token))
-    )
-    error_message = "redis_auth_token must be 16-128 characters and contain only letters, digits, or !&#$^<>-."
+    condition     = !var.redis_enabled
+    error_message = "redis_enabled must be false. Fresh Honua EKS deployments use PostgreSQL shared state."
   }
-}
-
-variable "redis_node_type" {
-  description = "ElastiCache node type."
-  type        = string
-  default     = "cache.t3.micro"
-}
-
-variable "redis_engine_version" {
-  description = "Redis engine version."
-  type        = string
-  default     = "7.0"
-}
-
-variable "redis_parameter_group_name" {
-  description = "Redis parameter group name."
-  type        = string
-  default     = "default.redis7"
-}
-
-variable "redis_num_cache_clusters" {
-  description = "Number of cache clusters in the replication group. Use 1 for lowest-cost validation; use >=2 for HA failover."
-  type        = number
-  default     = 1
-
-  validation {
-    condition     = var.redis_num_cache_clusters >= 1
-    error_message = "redis_num_cache_clusters must be >= 1."
-  }
-}
-
-variable "redis_port" {
-  description = "Redis port."
-  type        = number
-  default     = 6379
 }
 
 # --- Operation policy -----------------------------------------------------------
@@ -635,44 +579,6 @@ variable "server_max_replicas" {
   validation {
     condition     = var.server_max_replicas == null || try(var.server_max_replicas >= 1 && floor(var.server_max_replicas) == var.server_max_replicas, false)
     error_message = "server_max_replicas must be null or a whole number of at least 1."
-  }
-}
-
-# --- Redis client timeouts (README: Redis connections) ---
-
-variable "redis_connect_timeout_ms" {
-  description = "connectTimeout (milliseconds) appended to the Redis connection string this module builds. Default 5000 ms, the StackExchange.Redis default. Not applied to a caller-supplied redis_connection_string."
-  type        = number
-  default     = 5000
-  nullable    = false
-
-  validation {
-    condition     = var.redis_connect_timeout_ms >= 1000 && var.redis_connect_timeout_ms <= 60000 && floor(var.redis_connect_timeout_ms) == var.redis_connect_timeout_ms
-    error_message = "redis_connect_timeout_ms must be a whole number from 1000 to 60000."
-  }
-}
-
-variable "redis_sync_timeout_ms" {
-  description = "syncTimeout (milliseconds) appended to the Redis connection string this module builds. Default 10000, twice the StackExchange.Redis default of 5000, which has timed out under load (honua-server PR #4967). Not applied to a caller-supplied redis_connection_string."
-  type        = number
-  default     = 10000
-  nullable    = false
-
-  validation {
-    condition     = var.redis_sync_timeout_ms >= 1000 && var.redis_sync_timeout_ms <= 60000 && floor(var.redis_sync_timeout_ms) == var.redis_sync_timeout_ms
-    error_message = "redis_sync_timeout_ms must be a whole number from 1000 to 60000."
-  }
-}
-
-variable "redis_keep_alive_seconds" {
-  description = "keepAlive (seconds) appended to the Redis connection string this module builds, below the server-side idle timeout so idle connections are not dropped. Not applied to a caller-supplied redis_connection_string."
-  type        = number
-  default     = 60
-  nullable    = false
-
-  validation {
-    condition     = var.redis_keep_alive_seconds >= 1 && var.redis_keep_alive_seconds <= 300 && floor(var.redis_keep_alive_seconds) == var.redis_keep_alive_seconds
-    error_message = "redis_keep_alive_seconds must be a whole number from 1 to 300."
   }
 }
 

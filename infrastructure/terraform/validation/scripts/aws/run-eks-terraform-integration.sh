@@ -105,6 +105,7 @@ Required environment variables:
   AWS_SECRET_ACCESS_KEY
   HONUA_ADMIN_PASSWORD
   HONUA_K8S_IMAGE
+  TF_VAR_managed_key_custody            JSON object with separate retained KMS key ARNs
 USAGE
 }
 
@@ -347,6 +348,10 @@ run_tf() {
       -e TF_VAR_node_max_size \
       -e TF_VAR_node_desired_size \
       -e TF_VAR_tags \
+      -e TF_VAR_managed_key_custody \
+      -e TF_VAR_cluster_endpoint_public_access \
+      -e TF_VAR_cluster_endpoint_public_access_cidrs \
+      -e TF_VAR_enable_cluster_creator_admin_permissions \
       -e TF_IN_AUTOMATION=true \
       -v "$TEMP_TF_ROOT/terraform:/workspace" \
       -w /workspace \
@@ -358,6 +363,20 @@ run_tf() {
     cd "$TEMP_TF_ROOT/terraform"
     TF_IN_AUTOMATION=true terraform "$@"
   )
+}
+
+validate_key_custody() {
+  local key_arn_pattern='^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})$'
+
+  if ! jq -e --arg pattern "$key_arn_pattern" '
+    type == "object"
+    and keys == ["connection_key_arn", "key_ring_key_arn"]
+    and .key_ring_key_arn != .connection_key_arn
+    and all(.[]; type == "string" and test($pattern))
+  ' <<< "${TF_VAR_managed_key_custody:-}" >/dev/null 2>&1; then
+    log_error "TF_VAR_managed_key_custody must contain distinct immutable KMS key ARNs in key_ring_key_arn and connection_key_arn."
+    return 1
+  fi
 }
 
 set_tf_vars() {
@@ -735,12 +754,38 @@ fetch_kubeconfig() {
     --alias "$CLUSTER_NAME" >/dev/null
 }
 
+render_workload_identity_values() {
+  local custody server_account server_annotations gp_account gp_annotations
+  custody="$(run_tf -chdir=examples/aws-eks output -json chart_managed_keys)"
+  server_account="$(run_tf -chdir=examples/aws-eks output -raw server_service_account_name)"
+  server_annotations="$(run_tf -chdir=examples/aws-eks output -json server_service_account_annotations)"
+  gp_account="$(run_tf -chdir=examples/aws-eks output -raw gp_job_service_account_name)"
+  gp_annotations="$(run_tf -chdir=examples/aws-eks output -json gp_job_service_account_annotations)"
+
+  jq -n \
+    --argjson custody "$custody" \
+    --arg server_account "$server_account" --argjson server_annotations "$server_annotations" \
+    --arg gp_account "$gp_account" --argjson gp_annotations "$gp_annotations" '
+    {
+      security: {managedKeys: $custody},
+      serviceAccount: {name: $server_account, annotations: $server_annotations},
+      geoprocessing: {
+        kubernetesJobs: {serviceAccount: {name: $gp_account, annotations: $gp_annotations}}
+      }
+    }
+  '
+}
+
 run_k8s_checks() {
-  local args
+  local args namespace custody_file
+  namespace="$(run_tf -chdir=examples/aws-eks output -raw kubernetes_namespace)"
+  custody_file="$TEMP_TF_ROOT/helm-key-custody.json"
+  render_workload_identity_values > "$custody_file"
   args=(
     --cluster-mode external
     --access-mode port-forward
     --cluster-name "$CLUSTER_NAME"
+    --namespace "$namespace"
     --kubeconfig "$TEMP_KUBECONFIG_PATH"
     --max-ready-seconds "$READY_SLO_SECONDS"
     --max-load-error-rate "$MAX_LOAD_ERROR_RATE_PERCENT"
@@ -783,6 +828,7 @@ run_k8s_checks() {
   fi
 
   HONUA_K8S_IMAGE="$K8S_IMAGE" \
+    HONUA_KEY_CUSTODY_VALUES_FILE="$custody_file" \
     HONUA_USE_AOT="$USE_AOT" \
     KUBECONFIG="$TEMP_KUBECONFIG_PATH" \
     "$SCRIPT_DIR/../k8s/run-k8s-terraform-integration.sh" "${args[@]}"
@@ -1011,6 +1057,8 @@ main() {
   apply_aot_mode
   validate_requested_images
 
+  require_command jq
+  validate_key_custody
   require_command aws
   require_command kubectl
   require_command helm

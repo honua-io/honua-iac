@@ -18,11 +18,11 @@ The workflow below is for a disposable development cell.
 
 1. Choose a target stack. The qualified 2026.1 targets are the two AWS stacks.
    Studio, mixed ECS+Batch, EKS, multi-tenancy, and Helm are outside that
-   scope. Azure is preview and is not qualified.
+   scope. Native Azure Server deployment is outside first-release key custody
+   qualification.
    - `infrastructure/terraform/examples/aws` (AWS ECS/Fargate) — qualified 2026.1 target
    - `infrastructure/terraform/examples/aws-serverless` (AWS Lambda) — qualified 2026.1 target
-   - `infrastructure/terraform/examples/azure` (Azure Container Apps) — preview, not a qualified 2026.1 target
-   - `infrastructure/terraform/examples/azure-functions` (Azure Functions) — preview, not a qualified 2026.1 target
+   - Historical sources are pinned in the [Azure Container Apps archive](infrastructure/terraform/examples/azure/README.md) and [Azure Functions archive](infrastructure/terraform/examples/azure-functions/README.md).
 2. Copy the stack's `terraform.tfvars.example` to `terraform.tfvars` and fill in secrets/images.
 3. For a single-node development cell, add the stack's non-secret `small`
    overlay from `presets/small.tfvars.example`.
@@ -47,7 +47,7 @@ Once the cell shape is known, Terraform runs as a least-privilege, short-lived
 role. The agent does not need IAM-admin, and it cannot widen that role.
 
 1. The agent proposes a topology: `compute` of `ecs`, `eks`, or `lambda`, plus
-   the optional flags `redis`, `custom_domain`, `waf`, and `gp_batch`.
+   the optional flags `static_console` (ECS only), `custom_domain`, `waf`, and `gp_batch`.
 2. An administrator approves that shape and applies `bootstrap/aws-exec-identity`
    with it. This is the only step that needs an identity allowed to create the
    deployment role.
@@ -100,11 +100,13 @@ For integration/QA validation flows (policy gates, live applies, drift checks, A
 
 - [infrastructure/terraform/README.md](infrastructure/terraform/README.md)
 - [docs/devops/terraform-validation.md](docs/devops/terraform-validation.md)
+- [Retained AWS key custody](infrastructure/terraform/bootstrap/aws-honua-key-custody/README.md)
+- [TLS qualification by hop](docs/tls-qualification.md)
 
 ## Beta cloud validation
 
 Apply -> smoke -> destroy runbook execution and structured evidence capture for
-beta sign-off across the AWS/Azure AOT and JIT matrix:
+first-release AWS qualification and historical Azure matrix details:
 
 - [docs/devops/manual-cloud-runbook-validation.md](docs/devops/manual-cloud-runbook-validation.md)
 

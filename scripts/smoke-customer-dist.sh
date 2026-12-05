@@ -17,9 +17,7 @@
 #
 # Requires: terraform on PATH. Runs `terraform init -backend=false` (no cloud
 # credentials or state backend needed). Examples whose module sources are all
-# remote (e.g. the git-source registry-pin consumer) are skipped here because
-# they do not exercise the distribution's relative-path layout and are covered
-# by the dedicated registry-pin handling in the static-validate job.
+# remote are outside the packaged example smoke test.
 
 set -euo pipefail
 

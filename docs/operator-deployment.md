@@ -25,8 +25,9 @@ Qualified 2026.1 targets:
 
 Preview, not a qualified 2026.1 target (same licensing default, no qualification claim):
 
-- Azure containers: `infrastructure/terraform/examples/azure`
-- Azure serverless: `infrastructure/terraform/examples/azure-functions`
+- Historical Azure Container Apps and Functions deployments are documented in their
+  [ACA archive](../infrastructure/terraform/examples/azure/README.md) and
+  [Functions archive](../infrastructure/terraform/examples/azure-functions/README.md).
 
 Studio, mixed ECS+Batch, EKS, multi-tenancy, and Helm are outside the qualified scope.
 
@@ -157,8 +158,7 @@ and [`docs/operator-state.md`](operator-state.md).
 - Use managed secrets and a remote state backend (mandatory for anything shared
   or long-lived; see [`operator-state.md`](operator-state.md))
 - Add mandatory tags (owner, env, cost center)
-- Leave the licensing inputs alone. The 2026.1 AWS roots, and the Azure
-  preview roots, default to `licensing_mode = "Disabled"`, which declares
+- Leave the licensing inputs alone. The 2026.1 AWS roots default to `licensing_mode = "Disabled"`, which declares
   `Licensing__Mode=Disabled` on the deployed server: no license envelope, no
   capacity metering, every capability active. The server's own default is
   Enabled and would boot the Community edition if the variable were omitted.
@@ -166,53 +166,37 @@ and [`docs/operator-state.md`](operator-state.md).
   report `mode=disabled` and `edition=Unlicensed-2026.1`. An `edition=Community`
   there means the mode did not reach the server and paid capabilities are
   gated. Licensing returns in 2026.2; see the `aws-ecs` and `aws-serverless`
-  module READMEs for the licensed path. Azure preview stacks declare the same
-  mode and are still not a qualified target.
+  module READMEs for the licensed path.
 
 ## Horizontal scaling contract
 
-The ECS and Container Apps stacks default to one server task/replica and
-`Deployment__Mode=SingleInstance`. Their Terraform modules fail the plan before
-deployment if the configured scaling ceiling can exceed one without all of the
-MultiNode prerequisites:
+The ECS stack defaults to one task with `Deployment__Mode=SingleInstance`.
+For a scaling ceiling above one, set `deployment_mode = "MultiNode"` and
+configure shared file storage with `AwsS3` and an existing bucket. The module
+grants its task role access to that bucket. Jobs, leases and sessions use
+PostgreSQL. Configure exact managed keys for the Server key ring and saved
+connections through `managed_key_custody` for any task count.
 
-- `deployment_mode = "MultiNode"`;
-- shared cloud file storage: `AwsS3` with an existing bucket for ECS, or
-  `AzureBlob` with an existing storage connection string and container for ACA.
-  The ECS module also requires an operator-owned operation key-ring certificate.
-
-Jobs, leases and sessions are rows in PostgreSQL. The ECS module does not
-provision a cache. The Azure Container Apps module may still take a Redis
-connection; that input is not part of `aws-ecs`.
-
-The modules wire these values into Honua's runtime configuration. The AWS module
-also grants its ECS task role least-privilege access to the named bucket. The
-Azure module keeps the supplied storage connection string in Key Vault. Neither
-module creates the shared file-storage bucket/container, so provision it before
-enabling horizontal scaling.
-
-Treat these settings as one topology change. Do not place
-`Deployment__Mode` or the module-managed `FileStorage__*` keys in
-`additional_env`; use the typed inputs so Terraform can validate the topology.
+Set `deployment_mode = "MultiNode"` and supply an existing S3 bucket for
+shared file storage. The ECS task role receives access to that bucket. Jobs,
+leases and sessions are stored in PostgreSQL. Configure deployment mode and
+file storage with the module's typed arguments so Terraform can validate them.
 
 ## Consuming modules at a pinned version
 
-Operators who template their own root module (instead of using the in-repo
-`examples/*` stacks) can pin a Honua module to a released version via Git source:
+See [Module Versioning](module-versioning.md) to pair a published IaC source
+revision with its qualified Server image digest.
 
 ```hcl
 module "honua" {
-  source = "git::https://github.com/honua-io/honua-iac.git//infrastructure/terraform/modules/aws-ecs?ref=v0.6.1"
-  connection_encryption_master_key = null # New deployments only; upgrades must supply the current key
+  source = "git::https://github.com/honua-io/honua-iac.git//infrastructure/terraform/modules/aws-ecs?ref=<reviewed-managed-key-release>"
+  managed_key_custody = {
+    key_ring_key_arn   = var.key_ring_key_arn
+    connection_key_arn = var.connection_key_arn
+  }
   # ...module inputs...
 }
 ```
-
-Swap `aws-ecs` for any Tier 1 / Tier 2 module and pin the newest release tag
-listed in `CHANGELOG.md`.
-Run `terraform init` (or `terraform init -upgrade` to move to a newer tag). A
-ready-to-copy example lives at
-`infrastructure/terraform/examples/registry-pin/`.
 
 Modules are not published to the public Terraform Registry: the Honua repos are
 licensed under the Fair Core License 1.0, ALv2 Future License (FCL-1.0-ALv2), which the public registry does

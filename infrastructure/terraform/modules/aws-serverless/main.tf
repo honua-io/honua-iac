@@ -13,22 +13,17 @@ locals {
     Environment = var.environment
     ManagedBy   = "terraform"
   }, var.tags)
-  use_existing_vpc   = var.existing_vpc_id != ""
-  vpc_id             = local.use_existing_vpc ? var.existing_vpc_id : module.vpc[0].vpc_id
-  vpc_cidr_block     = local.use_existing_vpc ? var.existing_vpc_cidr : module.vpc[0].vpc_cidr_block
-  public_subnets     = local.use_existing_vpc ? var.existing_public_subnet_ids : module.vpc[0].public_subnets
-  private_subnets    = local.use_existing_vpc ? var.existing_private_subnet_ids : module.vpc[0].private_subnets
-  db_use_existing    = var.existing_db_endpoint != "" && var.existing_db_connection_string != ""
-  db_port            = local.db_use_existing ? var.existing_db_port : 5432
-  redis_enabled      = var.redis_enabled || var.redis_connection_string != ""
-  redis_create       = var.redis_enabled && var.redis_connection_string == ""
-  image_ref          = split("@", var.image)[0]
-  image_repo_path    = join("/", slice(split("/", local.image_ref), 1, length(split("/", local.image_ref))))
-  image_repo_name    = split(":", local.image_repo_path)[0]
-  image_registry     = split("/", local.image_ref)[0]
-  redis_auth_token   = var.redis_auth_token != "" ? var.redis_auth_token : (local.redis_create ? random_password.redis_auth[0].result : "")
-  redis_connection   = var.redis_connection_string != "" ? var.redis_connection_string : (local.redis_create ? "${aws_elasticache_replication_group.redis[0].primary_endpoint_address}:${var.redis_port},password=${local.redis_auth_token},ssl=true${local.redis_client_options}" : "")
-  redis_egress_cidrs = local.redis_create ? [local.vpc_cidr_block] : var.redis_connection_cidrs
+  use_existing_vpc = var.existing_vpc_id != ""
+  vpc_id           = local.use_existing_vpc ? var.existing_vpc_id : module.vpc[0].vpc_id
+  vpc_cidr_block   = local.use_existing_vpc ? var.existing_vpc_cidr : module.vpc[0].vpc_cidr_block
+  public_subnets   = local.use_existing_vpc ? var.existing_public_subnet_ids : module.vpc[0].public_subnets
+  private_subnets  = local.use_existing_vpc ? var.existing_private_subnet_ids : module.vpc[0].private_subnets
+  db_use_existing  = var.existing_db_endpoint != "" && var.existing_db_connection_string != ""
+  db_port          = local.db_use_existing ? var.existing_db_port : 5432
+  image_ref        = split("@", var.image)[0]
+  image_repo_path  = join("/", slice(split("/", local.image_ref), 1, length(split("/", local.image_ref))))
+  image_repo_name  = split(":", local.image_repo_path)[0]
+  image_registry   = split("/", local.image_ref)[0]
   # Database egress shared by the Lambda and GP Batch groups. A reused database
   # inside the VPC is covered by the VPC rule; only a range the operator names
   # outside it gets a rule of its own, and never 0.0.0.0/0.
@@ -37,12 +32,6 @@ locals {
     [{ description = "PostgreSQL access", cidr_blocks = [local.vpc_cidr_block] }],
     length(local.existing_db_outside_vpc_cidrs) > 0 ? [{ description = "Existing PostgreSQL access", cidr_blocks = local.existing_db_outside_vpc_cidrs }] : []
   )
-}
-
-# Client timeouts on the module-built Redis connection string (README: Redis
-# connections). A caller-supplied redis_connection_string is used unchanged.
-locals {
-  redis_client_options = ",connectTimeout=${var.redis_connect_timeout_ms},syncTimeout=${var.redis_sync_timeout_ms},keepAlive=${var.redis_keep_alive_seconds}"
 }
 
 check "existing_db_inputs" {
@@ -65,13 +54,6 @@ check "existing_vpc_inputs" {
   }
 }
 
-check "existing_redis_inputs" {
-  assert {
-    condition     = var.redis_connection_string == "" || length(var.redis_connection_cidrs) > 0
-    error_message = "redis_connection_cidrs must include at least one trusted CIDR when redis_connection_string is set."
-  }
-}
-
 # "=" is excluded: a password that begins with it renders as "Password==..." in the
 # connection string, which Npgsql cannot parse (honua-iac#280).
 resource "random_password" "db" {
@@ -81,31 +63,8 @@ resource "random_password" "db" {
   override_special = "#%*()-_+[]{}:?"
 }
 
-resource "random_password" "redis_auth" {
-  count       = local.redis_create && var.redis_auth_token == "" ? 1 : 0
-  length      = 32
-  special     = true
-  min_upper   = 1
-  min_lower   = 1
-  min_numeric = 1
-  min_special = 1
-  # ElastiCache AUTH accepts only this restricted special-character set.
-  override_special = "!&#$^<>-"
-}
-
-# Connection-encryption master key. Generated independently of the admin
-# password so admin-password rotation cannot break decryption and the two
-# never share a value. Operators may pin it via connection_encryption_master_key.
-resource "random_password" "master_key" {
-  count            = var.connection_encryption_master_key == null ? 1 : 0
-  length           = 32
-  special          = true
-  override_special = "#%*()-_=+[]{}:?"
-}
-
 locals {
   db_password     = var.db_password != null ? var.db_password : (local.db_use_existing ? "" : random_password.db[0].result)
-  master_key      = var.connection_encryption_master_key != null ? var.connection_encryption_master_key : random_password.master_key[0].result
   db_ssl          = var.db_require_ssl ? ";SSL Mode=Require;Trust Server Certificate=false" : ""
   db_endpoint     = local.db_use_existing ? var.existing_db_endpoint : module.rds[0].db_instance_address
   db_conn_options = var.db_connection_string_options != "" ? ";${var.db_connection_string_options}" : ""
@@ -203,26 +162,6 @@ locals {
   # SNS targets for CloudWatch alarm/OK notifications: caller-supplied topic
   # ARNs plus an optional module-created topic (when alarm_email is set).
   alarm_action_arns = concat(var.alarm_sns_topic_arns, aws_sns_topic.alarms[*].arn)
-  # Redis connection is delivered via Secrets Manager indirection (matching the
-  # DB connection) so the value is never a plaintext Lambda env var. The secret
-  # exists whenever local.redis_connection is non-empty (redis_enabled is true).
-  redis_secret_environment = local.redis_connection != "" ? {
-    ConnectionStrings__redis = "aws:secretsmanager:${aws_secretsmanager_secret.redis_connection[0].arn}"
-  } : {}
-  # A connected Redis makes the server compose the durable operation secret
-  # channel, which refuses to start without the key-ring certificate. Lambda
-  # cannot resolve Secrets Manager into env the way ECS `secrets` does, so the
-  # function carries an aws:secretsmanager: REFERENCE that the server resolves
-  # with the function role and materializes privately at startup. Terraform
-  # never reads the bundle.
-  operation_key_ring_certificate_environment = local.redis_enabled && var.operation_key_ring_certificate_secret_arn != "" ? {
-    Operations__SecretChannel__KeyRingCertificatePkcs12 = "aws:secretsmanager:${var.operation_key_ring_certificate_secret_arn}"
-  } : {}
-  # Secret/KMS grants for every Lambda role that composes the server DI from
-  # local.lambda_environment. Empty when Redis is off, so Redis-off cells take
-  # no dependency on the certificate.
-  operation_key_ring_certificate_secret_arns  = local.redis_enabled && var.operation_key_ring_certificate_secret_arn != "" ? [var.operation_key_ring_certificate_secret_arn] : []
-  operation_key_ring_certificate_kms_key_arns = local.redis_enabled && var.operation_key_ring_certificate_secret_kms_key_arn != "" ? [var.operation_key_ring_certificate_secret_kms_key_arn] : []
   # Audit hash-chain key: every process that writes audit rows (API and event
   # functions, GP Batch jobs) must carry the same key, so all of them receive
   # the same aws:secretsmanager: reference and read grant.
@@ -234,15 +173,13 @@ locals {
   # Every secret local.lambda_environment references. The API Lambda role and the
   # control-plane event Lambda role compose the same DI from that environment,
   # so both read exactly this list; a secret granted to one but not the other
-  # crashes the other at init (honua-release e2e-cloud-aws run 38066103745: the
-  # event functions could not read the connection-encryption master key).
+  # can prevent process startup.
   lambda_secret_arns = concat(compact([
     local.runtime_connection_secret.arn,
     aws_secretsmanager_secret.admin_password.arn,
-    aws_secretsmanager_secret.master_key.arn,
-    local.redis_enabled ? aws_secretsmanager_secret.redis_connection[0].arn : null,
-    local.pro_license_effective_secret_arn
-  ]), [for secret in values(aws_secretsmanager_secret.runtime_settings) : secret.arn], local.operation_key_ring_certificate_secret_arns, local.audit_chain_key_secret_arns)
+    local.pro_license_effective_secret_arn,
+    local.pro_license_trusted_keys_secret_arn
+  ]), [for secret in values(aws_secretsmanager_secret.runtime_settings) : secret.arn], local.audit_chain_key_secret_arns)
   # Lambda environment budget: AWS Lambda rejects a function whose environment
   # (every key and value) exceeds 4 KB, and the reference VALUES dominate it. A
   # full Secrets Manager ARN costs 59 bytes more than the secret's name
@@ -262,12 +199,12 @@ locals {
   secret_arn_parts      = "^arn:[^:]+:secretsmanager:([^:]+):([0-9]{12}):secret:(.+)-[A-Za-z0-9]{6}$"
   ambiguous_secret_name = "-[A-Za-z0-9]{6}$"
   lambda_operator_secret_ids = {
-    for arn in compact([
-      var.operation_key_ring_certificate_secret_arn,
+    for arn in distinct(compact([
       var.audit_chain_key_secret_arn,
       (var.oidc_static_jwt == null ? "" : var.oidc_static_jwt.signing_key_secret_arn),
       local.pro_license_adopted ? trimspace(var.pro_license_secret_arn) : "",
-      ]) : arn => try(
+      local.pro_license_trusted_keys_secret_arn,
+      ])) : arn => try(
       (
         regex(local.secret_arn_parts, arn)[0] == data.aws_region.current.name &&
         regex(local.secret_arn_parts, arn)[1] == data.aws_caller_identity.current.account_id &&
@@ -281,22 +218,14 @@ locals {
       {
         connection_string = local.runtime_connection_secret
         admin_password    = aws_secretsmanager_secret.admin_password
-        master_key        = aws_secretsmanager_secret.master_key
         runtime_settings  = aws_secretsmanager_secret.runtime_settings[local.runtime_settings_hash]
       },
-      local.redis_connection != "" ? { redis_connection = aws_secretsmanager_secret.redis_connection[0] } : {},
       local.pro_license_manage_secret ? { pro_license = aws_secretsmanager_secret.pro_license[0] } : {},
     ) : key => can(regex(local.ambiguous_secret_name, secret.name)) ? secret.arn : secret.name
   }
   # Same keys and precedence as the ARN-valued *_environment locals above, which
   # the GP Batch job definitions keep using.
   lambda_secret_reference_environment = merge(
-    local.redis_connection != "" ? {
-      ConnectionStrings__redis = "aws:secretsmanager:${local.lambda_module_secret_ids.redis_connection}"
-    } : {},
-    local.redis_enabled && var.operation_key_ring_certificate_secret_arn != "" ? {
-      Operations__SecretChannel__KeyRingCertificatePkcs12 = "aws:secretsmanager:${local.lambda_operator_secret_ids[var.operation_key_ring_certificate_secret_arn]}"
-    } : {},
     var.audit_chain_key_secret_arn != "" ? {
       AuditLog__ChainVerification__Key = "aws:secretsmanager:${local.lambda_operator_secret_ids[var.audit_chain_key_secret_arn]}"
     } : {},
@@ -334,10 +263,20 @@ locals {
     local.pro_license_manage_secret ? aws_secretsmanager_secret.pro_license[0].arn :
     null
   )
-  pro_license_environment = local.pro_license_enabled ? {
-    Licensing__LicenseContentSecretRef                  = "aws:secretsmanager:${local.pro_license_adopted ? local.lambda_operator_secret_ids[trimspace(var.pro_license_secret_arn)] : local.lambda_module_secret_ids.pro_license}"
+  pro_license_trusted_keys_secret_arn = local.pro_license_enabled && trimspace(var.pro_license_trusted_keys_secret_arn) != "" ? trimspace(var.pro_license_trusted_keys_secret_arn) : null
+  pro_license_inline_trust_environment = {
     "Licensing__TrustedKeys__${var.pro_license_key_id}" = var.pro_license_trusted_public_key
-  } : {}
+  }
+  pro_license_environment = local.pro_license_enabled ? merge({
+    Licensing__LicenseContentSecretRef = "aws:secretsmanager:${local.pro_license_adopted ? local.lambda_operator_secret_ids[trimspace(var.pro_license_secret_arn)] : local.lambda_module_secret_ids.pro_license}"
+    }, local.pro_license_trusted_keys_secret_arn == null ? local.pro_license_inline_trust_environment : {
+    Licensing__TrustedKeysSecretRef = "aws:secretsmanager:${local.lambda_operator_secret_ids[local.pro_license_trusted_keys_secret_arn]}"
+  }) : {}
+  pro_license_batch_environment = local.pro_license_enabled ? merge({
+    Licensing__LicenseContentSecretRef = "aws:secretsmanager:${local.pro_license_effective_secret_arn}"
+    }, local.pro_license_trusted_keys_secret_arn == null ? local.pro_license_inline_trust_environment : {
+    Licensing__TrustedKeysSecretRef = "aws:secretsmanager:${local.pro_license_trusted_keys_secret_arn}"
+  }) : {}
   # Licensing deployment mode (operator ruling, 2026-09-12; honua-server #4721).
   # The 2026.1 candidate ships with licensing DISABLED: no license envelope, no
   # validation, no capacity metering, and every FeatureCatalog entitlement
@@ -402,7 +341,7 @@ locals {
   # batch.region is not emitted: the backend treats it as optional and, when
   # absent, the SDK client uses the function's own AWS_REGION, which is the
   # region the queue was created in.
-  gp_batch_environment = local.gp_batch_enabled ? {
+  gp_batch_environment = local.gp_batch_enabled ? merge({
     ControlPlane__ExecutionWorkloads__0__WorkloadId                 = var.gp_batch_workload_id
     ControlPlane__ExecutionWorkloads__0__WorkloadName               = var.gp_batch_workload_name
     ControlPlane__ExecutionWorkloads__0__TargetKind                 = "AwsBatch"
@@ -419,7 +358,9 @@ locals {
     ControlPlane__ExecutionWorkloads__0__ParameterEntries__3__Value = "${aws_batch_job_definition.gp["l"].name}:${aws_batch_job_definition.gp["l"].revision}"
     ControlPlane__ExecutionWorkloads__0__ParameterEntries__4__Key   = "batch.job_definition_arn.xl"
     ControlPlane__ExecutionWorkloads__0__ParameterEntries__4__Value = "${aws_batch_job_definition.gp["xl"].name}:${aws_batch_job_definition.gp["xl"].revision}"
-  } : {}
+    }, local.gp_batch_uses_standalone_gdal ? {
+    ControlPlane__ExecutionWorkloads__0__RuntimeProfile = "native"
+  } : {}) : {}
   # Browser origins (honua-server cloud-deployments guide lists
   # Cors__AllowedOrigins__0 as required for Console/Studio). Indexed in list
   # order; an empty or null list renders nothing, so API-only cells keep the
@@ -442,14 +383,13 @@ locals {
     var.skip_migrations ? { HONUA_SKIP_MIGRATIONS = "true" } : {},
     var.serve_admin_ui ? { HONUA_SERVE_ADMIN_UI = "true", HONUA_ADMIN_UI = "true" } : {},
     {
-      HostValidation__AllowedHosts__0           = "*.execute-api.${data.aws_region.current.name}.amazonaws.com"
-      SecurityHeaders__HstsHttpsOnly            = "false"
-      ConnectionStrings__DefaultConnection      = "aws:secretsmanager:${local.lambda_module_secret_ids.connection_string}"
-      HONUA_ADMIN_PASSWORD                      = "aws:secretsmanager:${local.lambda_module_secret_ids.admin_password}"
-      Security__ConnectionEncryption__MasterKey = "aws:secretsmanager:${local.lambda_module_secret_ids.master_key}"
-      HONUA_OBSERVABILITY                       = "true"
-      HONUA_SETTINGS_DOCUMENT                   = "aws:secretsmanager:${local.lambda_module_secret_ids.runtime_settings}?versionId=${aws_secretsmanager_secret_version.runtime_settings[local.runtime_settings_hash].version_id}"
-    }, local.gp_batch_environment, local.amazon_location_environment, local.public_base_url_environment, { for key, value in var.additional_env : key => value if var.platform_release == null || !startswith(lower(replace(key, ":", "__")), "controlplane__platformrelease__") }, local.platform_release_environment.api, local.operations_policy_environment, local.studio_end_user_authorization_environment, local.db_pool_environment.lambda, local.lambda_secret_reference_environment, local.xray_environment, local.pro_license_environment, local.licensing_environment, local.request_secret_reference_environment, local.bedrock_ai_environment, local.transcript_signing_environment, local.cors_environment, local.file_storage_environment, local.oidc_static_environment,
+      HostValidation__AllowedHosts__0      = "*.execute-api.${data.aws_region.current.name}.amazonaws.com"
+      SecurityHeaders__HstsHttpsOnly       = "false"
+      ConnectionStrings__DefaultConnection = "aws:secretsmanager:${local.lambda_module_secret_ids.connection_string}"
+      HONUA_ADMIN_PASSWORD                 = "aws:secretsmanager:${local.lambda_module_secret_ids.admin_password}"
+      HONUA_OBSERVABILITY                  = "true"
+      HONUA_SETTINGS_DOCUMENT              = "aws:secretsmanager:${local.lambda_module_secret_ids.runtime_settings}?versionId=${aws_secretsmanager_secret_version.runtime_settings[local.runtime_settings_hash].version_id}"
+    }, local.gp_batch_environment, local.amazon_location_environment, local.public_base_url_environment, { for key, value in var.additional_env : key => value if var.platform_release == null || !startswith(lower(replace(key, ":", "__")), "controlplane__platformrelease__") }, local.platform_release_environment.api, local.operations_policy_environment, local.studio_end_user_authorization_environment, local.db_pool_environment.lambda, local.lambda_secret_reference_environment, local.xray_environment, local.pro_license_environment, local.licensing_environment, local.request_secret_reference_environment, local.bedrock_ai_environment, local.transcript_signing_environment, local.managed_key_custody_environment, local.cors_environment, local.file_storage_environment, local.oidc_static_environment,
     var.oidc_static_jwt == null ? {} : {
       Oidc__TokenValidation__SymmetricSigningKey = "aws:secretsmanager:${local.lambda_operator_secret_ids[var.oidc_static_jwt.signing_key_secret_arn]}${var.oidc_static_jwt.signing_key_secret_version_id == "" ? "" : "?versionId=${var.oidc_static_jwt.signing_key_secret_version_id}"}"
   })
@@ -467,7 +407,7 @@ locals {
   # job definition's revision. Their LENGTHS are known, so the estimate uses
   # same-length stand-ins (a 3-digit revision; Lambda rejects a 4 KB+ revision
   # long before revision 1000 matters), keeping the check a plan-time error.
-  # The environment inherits sensitivity from the Redis inputs; a byte count
+  # Some environment inputs are sensitive. A byte count
   # reveals nothing, so it is unwrapped (sensitive() first, because nonsensitive()
   # refuses an already non-sensitive value on older Terraform) for the message.
   lambda_environment_limit_bytes = 4096
@@ -539,17 +479,6 @@ resource "aws_security_group" "lambda" {
     }
   }
 
-  dynamic "egress" {
-    for_each = local.redis_enabled ? [1] : []
-    content {
-      description = "Redis access"
-      from_port   = var.redis_port
-      to_port     = var.redis_port
-      protocol    = "tcp"
-      cidr_blocks = local.redis_egress_cidrs
-    }
-  }
-
   egress {
     description = "Outbound HTTPS"
     from_port   = 443
@@ -602,76 +531,6 @@ resource "aws_security_group_rule" "rds_from_cidrs" {
   protocol          = "tcp"
   security_group_id = aws_security_group.rds[0].id
   cidr_blocks       = [each.value]
-}
-
-resource "aws_security_group" "redis" {
-  count       = local.redis_create ? 1 : 0
-  name_prefix = "${local.name}-redis-"
-  description = "Redis security group"
-  vpc_id      = local.vpc_id
-
-  ingress {
-    description     = "Redis from Lambda"
-    from_port       = var.redis_port
-    to_port         = var.redis_port
-    protocol        = "tcp"
-    security_groups = [aws_security_group.lambda.id]
-  }
-
-  # GP Batch tasks share the durable Redis job store with the Lambda. Kept
-  # inline (not a standalone aws_security_group_rule) because this group
-  # declares inline ingress, which the provider treats as authoritative; the
-  # Batch SG only references CIDRs, so there is no dependency cycle.
-  dynamic "ingress" {
-    for_each = local.gp_batch_enabled ? [1] : []
-    content {
-      description     = "Redis from GP Batch tasks"
-      from_port       = var.redis_port
-      to_port         = var.redis_port
-      protocol        = "tcp"
-      security_groups = [aws_security_group.batch[0].id]
-    }
-  }
-
-  tags = local.tags
-}
-
-resource "aws_elasticache_subnet_group" "redis" {
-  count       = local.redis_create ? 1 : 0
-  name        = "${local.name}-redis"
-  subnet_ids  = local.private_subnets
-  description = "Redis subnet group"
-  tags        = local.tags
-}
-
-#checkov:skip=CKV2_AWS_50: Single-node Redis is allowed for smaller environments; Multi-AZ activates when cluster count is increased.
-resource "aws_elasticache_replication_group" "redis" {
-  #checkov:skip=CKV2_AWS_50: Single-node Redis is allowed for smaller environments; Multi-AZ activates when cluster count is increased.
-  count                      = local.redis_create ? 1 : 0
-  replication_group_id       = "${local.name}-redis"
-  description                = "Honua Redis"
-  node_type                  = var.redis_node_type
-  engine                     = "redis"
-  engine_version             = var.redis_engine_version
-  port                       = var.redis_port
-  parameter_group_name       = var.redis_parameter_group_name
-  automatic_failover_enabled = var.redis_num_cache_clusters >= 2
-  multi_az_enabled           = var.redis_num_cache_clusters >= 2
-  num_cache_clusters         = var.redis_num_cache_clusters
-  subnet_group_name          = aws_elasticache_subnet_group.redis[0].name
-  security_group_ids         = [aws_security_group.redis[0].id]
-  at_rest_encryption_enabled = true
-  transit_encryption_enabled = true
-  auth_token                 = local.redis_auth_token
-  apply_immediately          = true
-  tags                       = local.tags
-
-  lifecycle {
-    precondition {
-      condition     = var.redis_num_cache_clusters >= 1
-      error_message = "redis_num_cache_clusters must be >= 1."
-    }
-  }
 }
 
 #checkov:skip=CKV_TF_1: Registry modules are version-pinned.
@@ -840,20 +699,19 @@ locals {
   lambda_secret_arns_plan_known = concat(compact([
     "${local.lambda_secret_arn_standin_prefix}${local.name}/${local.rds_proxy_enabled ? "db-proxy-connection" : "connection-string"}-XXXXXX",
     "${local.lambda_secret_arn_standin_prefix}${local.name}/admin-password-XXXXXX",
-    "${local.lambda_secret_arn_standin_prefix}${local.name}/connection-encryption-master-key-XXXXXX",
-    local.redis_enabled ? "${local.lambda_secret_arn_standin_prefix}${local.name}/redis-connection-XXXXXX" : null,
-    local.pro_license_adopted ? trimspace(var.pro_license_secret_arn) : local.pro_license_manage_secret ? "${local.lambda_secret_arn_standin_prefix}${local.name}/license-pro-XXXXXX" : null
-  ]), [for hash in keys(local.runtime_settings_documents) : "${local.lambda_secret_arn_standin_prefix}${local.name}/runtime-settings-${hash}-XXXXXX"], local.operation_key_ring_certificate_secret_arns, local.audit_chain_key_secret_arns)
+    local.pro_license_adopted ? trimspace(var.pro_license_secret_arn) : local.pro_license_manage_secret ? "${local.lambda_secret_arn_standin_prefix}${local.name}/license-pro-XXXXXX" : null,
+    local.pro_license_trusted_keys_secret_arn
+  ]), [for hash in keys(local.runtime_settings_documents) : "${local.lambda_secret_arn_standin_prefix}${local.name}/runtime-settings-${hash}-XXXXXX"], local.audit_chain_key_secret_arns)
   lambda_secrets_policy_plan_known_json = jsonencode({
     Version = "2012-10-17"
     Statement = concat([{
       Effect   = "Allow"
       Action   = ["secretsmanager:GetSecretValue"]
       Resource = concat(local.lambda_secret_arns_plan_known, local.oidc_signing_secret_arns)
-      }], length(concat(local.operation_key_ring_certificate_kms_key_arns, local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)) > 0 ? [{
+      }], length(concat(local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)) > 0 ? [{
       Effect   = "Allow"
       Action   = ["kms:Decrypt", "kms:DescribeKey"]
-      Resource = concat(local.operation_key_ring_certificate_kms_key_arns, local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)
+      Resource = concat(local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)
     }] : [])
   })
   lambda_secrets_policy_json = jsonencode({
@@ -866,10 +724,10 @@ locals {
         ]
         Resource = concat(local.lambda_secret_arns, local.oidc_signing_secret_arns)
       }
-      ], length(concat(local.operation_key_ring_certificate_kms_key_arns, local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)) > 0 ? [{
+      ], length(concat(local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)) > 0 ? [{
         Effect   = "Allow"
         Action   = ["kms:Decrypt", "kms:DescribeKey"]
-        Resource = concat(local.operation_key_ring_certificate_kms_key_arns, local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)
+        Resource = concat(local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)
     }] : [])
   })
 }
@@ -951,34 +809,6 @@ resource "aws_secretsmanager_secret" "admin_password" {
 resource "aws_secretsmanager_secret_version" "admin_password" {
   secret_id     = aws_secretsmanager_secret.admin_password.id
   secret_string = var.admin_password
-}
-
-#checkov:skip=CKV2_AWS_57: Secrets rotation is managed outside this module.
-resource "aws_secretsmanager_secret" "master_key" {
-  #checkov:skip=CKV2_AWS_57: Secrets rotation is managed outside this module.
-  name        = "${local.name}/connection-encryption-master-key"
-  description = "Connection-encryption master key for Honua (independent of the admin password)."
-  tags        = local.tags
-}
-
-resource "aws_secretsmanager_secret_version" "master_key" {
-  secret_id     = aws_secretsmanager_secret.master_key.id
-  secret_string = local.master_key
-}
-
-#checkov:skip=CKV2_AWS_57: Secrets rotation is managed outside this module.
-resource "aws_secretsmanager_secret" "redis_connection" {
-  #checkov:skip=CKV2_AWS_57: Secrets rotation is managed outside this module.
-  count       = local.redis_enabled ? 1 : 0
-  name        = "${local.name}/redis-connection"
-  description = "Redis connection string for Honua."
-  tags        = local.tags
-}
-
-resource "aws_secretsmanager_secret_version" "redis_connection" {
-  count         = local.redis_enabled ? 1 : 0
-  secret_id     = aws_secretsmanager_secret.redis_connection[0].id
-  secret_string = local.redis_connection
 }
 
 # Pro license envelope. Stored in a dedicated secret (rather than inline env) so the
@@ -1077,10 +907,6 @@ resource "aws_lambda_function" "this" {
       error_message = "file_storage_provider=AwsS3 requires file_storage_aws_s3_bucket_name."
     }
 
-    precondition {
-      condition     = !local.redis_enabled || var.operation_key_ring_certificate_secret_arn != ""
-      error_message = "Redis-backed Production functions require operation_key_ring_certificate_secret_arn: supply an existing operator-owned Secrets Manager PKCS#12 bundle with a private key (base64 or JSON {pkcs12,password}); the module passes only its aws:secretsmanager: reference and grants the function role read access. Terraform must not receive private-key material. Without it the server refuses to start whenever Redis is connected."
-    }
   }
 
   depends_on = [
@@ -1097,11 +923,12 @@ resource "aws_lambda_function" "this" {
     # role-defaults mode: start no client before the role carries its defaults.
     null_resource.db_role_session_defaults,
     aws_secretsmanager_secret_version.admin_password,
-    aws_secretsmanager_secret_version.master_key,
     aws_secretsmanager_secret_version.runtime_settings,
-    aws_secretsmanager_secret_version.redis_connection,
     aws_secretsmanager_secret_version.pro_license,
     aws_iam_role_policy.transcript_signing,
+    aws_iam_role_policy.managed_key_custody,
+    aws_vpc_endpoint.kms,
+    terraform_data.managed_key_custody_validation,
     terraform_data.transcript_signing_validation
   ]
 
@@ -1121,8 +948,12 @@ resource "terraform_data" "pro_license_validation" {
 
   lifecycle {
     precondition {
-      condition     = trimspace(var.pro_license_trusted_public_key) != ""
-      error_message = "enable_pro_license is true but pro_license_trusted_public_key (the Ed25519 public key) is empty. The public key is required in every delivery mode; it is not secret and is safe to set in config."
+      condition     = (trimspace(var.pro_license_trusted_public_key) != "") != (local.pro_license_trusted_keys_secret_arn != null)
+      error_message = "enable_pro_license requires exactly one of pro_license_trusted_keys_secret_arn or pro_license_trusted_public_key."
+    }
+    precondition {
+      condition     = local.pro_license_trusted_keys_secret_arn == null ? true : startswith(local.pro_license_trusted_keys_secret_arn, local.lambda_secret_arn_standin_prefix) && local.pro_license_trusted_keys_secret_arn != trimspace(var.pro_license_secret_arn)
+      error_message = "pro_license_trusted_keys_secret_arn must identify a separate secret in the deployment account and region."
     }
     precondition {
       condition     = !(local.pro_license_adopted && trimspace(var.pro_license_content) != "")

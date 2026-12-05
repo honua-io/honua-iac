@@ -334,6 +334,11 @@ resource "kubernetes_deployment_v1" "honua" {
   }
   lifecycle {
     precondition {
+      condition     = local.server_runtime_qualified
+      error_message = "This release has no qualified managed key custody for the native EKS example. See the archive instructions for previous deployments."
+    }
+
+    precondition {
       condition = (local.server_digest == var.artifact_capabilities.server_image_digest &&
         local.gp_job_digest == var.artifact_capabilities.gp_job_image_digest &&
       contains(var.artifact_capabilities.supported_workload_identities, var.workload_identity_mode))

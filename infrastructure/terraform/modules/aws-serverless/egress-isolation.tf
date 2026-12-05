@@ -187,7 +187,7 @@ resource "aws_vpc_endpoint" "customcode_sts" {
 }
 
 # Secrets Manager interface endpoint so the EXECUTION phase can resolve the
-# aws:secretsmanager: references (DB connection string, master key) with NO open
+# aws:secretsmanager: references with no open
 # egress. Reuses the dedicated endpoint SG.
 resource "aws_vpc_endpoint" "customcode_secretsmanager" {
   count               = local.egress_isolation_enabled ? 1 : 0
@@ -272,8 +272,7 @@ resource "aws_security_group" "batch_provisioning" {
 # PHASE 2 security group — EXECUTION (runs user custom code).
 #
 # Egress posture (NO dependency-registry / open-internet egress):
-#   - 443 to the in-VPC endpoint SG ONLY (Secrets Manager for the DB/master-key
-#     references, STS, and — via private DNS — the Honua API path if it is fronted
+#   - 443 to the in-VPC endpoint SG ONLY (Secrets Manager, STS, and — via private DNS — the Honua API path if it is fronted
 #     by an in-VPC endpoint / private hostname).
 #   - S3 gateway prefix-list for the artifact bucket (consume the dependency layer
 #     the provisioning job wrote; read/write job I/O).
@@ -331,7 +330,7 @@ resource "aws_security_group_rule" "rds_from_batch_execution" {
 # IAM — dependency restore only.
 #
 # The provisioning job restores packages. It must not hold the platform
-# database, admin, or master-key secrets that aws_iam_role.batch_job carries,
+# database/admin secrets or wrapping-key grants that aws_iam_role.batch_job carries,
 # and it has no path to PostgreSQL. The execution phase is the spatial GP job
 # definition, which still uses batch_job because that phase reads the database.
 
@@ -345,7 +344,7 @@ resource "aws_iam_role" "egress_isolation_job" {
 
 # The provisioning job writes the dependency layer to the same artifact bucket
 # the spatial job already uses. This grant is that bucket only. It does not
-# attach the database, admin, or master-key policies from aws_iam_role.batch_job.
+# attach the database, admin, or wrapping-key policies from aws_iam_role.batch_job.
 resource "aws_iam_role_policy" "egress_isolation_artifacts" {
   count = local.egress_isolation_enabled && var.gp_batch_data_bucket_enabled ? 1 : 0
   name  = "${local.egress_isolation_name}-job-artifacts"

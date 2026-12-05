@@ -116,6 +116,22 @@ locals {
     Statement = [for statement in jsondecode(policy).Statement : statement if statement.Effect == "Allow" && !contains(local.cert_demo_sids, statement.Sid)]
   }) }
   guardrail_policy = jsonencode({ Version = "2012-10-17", Statement = local.guardrails })
+  runtime_managed_key_statements = var.runtime_managed_key_custody == null ? [] : [
+    {
+      Sid       = "UseOperationKeyRingWrappingKey"
+      Effect    = "Allow"
+      Action    = ["kms:Encrypt", "kms:Decrypt"]
+      Resource  = [var.runtime_managed_key_custody.key_ring_key_arn]
+      Condition = { StringEquals = { "kms:EncryptionContext:HonuaPurpose" = "Honua.Server.DataProtectionKeyRing.v1" } }
+    },
+    {
+      Sid       = "UseSavedConnectionWrappingKey"
+      Effect    = "Allow"
+      Action    = ["kms:Encrypt", "kms:Decrypt"]
+      Resource  = [var.runtime_managed_key_custody.connection_key_arn]
+      Condition = { StringEquals = { "kms:EncryptionContext:HonuaPurpose" = "Honua.Server.SavedConnection.v1" } }
+    }
+  ]
   runtime_boundary = jsonencode({
     Version = "2012-10-17"
     Statement = concat([for statement in jsondecode(templatefile("${path.module}/policies/runtime.json.tftpl", local.template_vars)).Statement :
@@ -132,27 +148,24 @@ locals {
         Action   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
         Resource = var.runtime_bedrock_model_arns
       }],
-      # The operator-owned key-ring certificate lives outside the cell namespaces (it must
-      # outlive every cell), so CellRuntime's honuar*/honuan* secret ceiling would deny it.
-      length(var.runtime_operation_key_ring_certificate_secret_arns) == 0 ? [] : [{
-        Sid      = "ReadOperationKeyRingCertificate"
-        Effect   = "Allow"
-        Action   = ["secretsmanager:GetSecretValue"]
-        Resource = var.runtime_operation_key_ring_certificate_secret_arns
-      }],
-      length(var.runtime_operation_key_ring_certificate_kms_key_arns) == 0 ? [] : [{
-        Sid      = "DecryptOperationKeyRingCertificate"
-        Effect   = "Allow"
-        Action   = ["kms:Decrypt", "kms:DescribeKey"]
-        Resource = var.runtime_operation_key_ring_certificate_kms_key_arns
-      }],
+      local.runtime_managed_key_statements,
       # The operator-owned audit hash-chain key likewise outlives every cell.
       length(var.runtime_audit_chain_key_secret_arns) == 0 ? [] : [{
         Sid      = "ReadAuditChainKey"
         Effect   = "Allow"
         Action   = ["secretsmanager:GetSecretValue"]
         Resource = var.runtime_audit_chain_key_secret_arns
-      }]
+      }],
+      length(var.runtime_audit_chain_key_secret_arns) == 0 || length(var.runtime_audit_chain_key_kms_key_arns) == 0 ? [] : [{
+        Sid      = "DecryptAuditChainKey"
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt"]
+        Resource = var.runtime_audit_chain_key_kms_key_arns
+        Condition = { StringEquals = {
+          "kms:ViaService"                  = "secretsmanager.${var.region}.amazonaws.com"
+          "kms:EncryptionContext:SecretARN" = var.runtime_audit_chain_key_secret_arns
+        } }
+      }],
     )
   })
 }

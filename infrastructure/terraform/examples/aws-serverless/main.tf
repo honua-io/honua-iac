@@ -3,6 +3,7 @@ provider "aws" {
 }
 
 module "honua" {
+  managed_key_custody           = var.managed_key_custody
   transcript_signing            = var.transcript_signing
   permissions_boundary_arn      = var.permissions_boundary_arn
   product_release_executor      = var.product_release_executor
@@ -47,9 +48,6 @@ module "honua" {
   rds_proxy_idle_client_timeout_seconds       = var.rds_proxy_idle_client_timeout_seconds
   rds_proxy_max_idle_connections_percent      = var.rds_proxy_max_idle_connections_percent
   rds_proxy_connection_borrow_timeout_seconds = var.rds_proxy_connection_borrow_timeout_seconds
-  redis_enabled                               = var.redis_enabled
-  redis_connection_string                     = var.redis_connection_string
-  redis_connection_cidrs                      = var.redis_connection_cidrs
   skip_migrations                             = var.skip_migrations
   serving_closed                              = var.serving_closed
   migration_image                             = var.migration_image
@@ -58,9 +56,6 @@ module "honua" {
   migration_create_secretsmanager_endpoint    = var.migration_create_secretsmanager_endpoint
   tags                                        = var.tags
 
-  # Required with Redis: the Lambda receives only an aws:secretsmanager: reference.
-  operation_key_ring_certificate_secret_arn         = var.operation_key_ring_certificate_secret_arn
-  operation_key_ring_certificate_secret_kms_key_arn = var.operation_key_ring_certificate_secret_kms_key_arn
 
   # Recommended: audit rows are hash-chained under this key (reference only).
   audit_chain_key_secret_arn         = var.audit_chain_key_secret_arn
@@ -70,11 +65,13 @@ module "honua" {
   enable_xray_tracing    = var.enable_xray_tracing
   enable_lambda_insights = var.enable_lambda_insights
 
-  licensing_mode                 = var.licensing_mode
-  enable_pro_license             = var.enable_pro_license
-  pro_license_content            = var.pro_license_content
-  pro_license_key_id             = var.pro_license_key_id
-  pro_license_trusted_public_key = var.pro_license_trusted_public_key
+  licensing_mode                      = var.licensing_mode
+  enable_pro_license                  = var.enable_pro_license
+  pro_license_content                 = var.pro_license_content
+  pro_license_key_id                  = var.pro_license_key_id
+  pro_license_secret_arn              = var.pro_license_secret_arn
+  pro_license_trusted_keys_secret_arn = var.pro_license_trusted_keys_secret_arn
+  pro_license_trusted_public_key      = var.pro_license_trusted_public_key
 
 
   enable_control_plane_events            = var.enable_control_plane_events
@@ -98,6 +95,7 @@ module "honua" {
   gp_batch_retain_prior_definitions = var.gp_batch_retain_prior_definitions
   enable_gp_batch                   = var.enable_gp_batch
   gp_batch_image                    = var.gp_batch_image
+  gp_batch_runtime_profile          = var.gp_batch_runtime_profile
   gp_batch_cpu_architecture         = var.gp_batch_cpu_architecture
   gp_batch_max_vcpus                = var.gp_batch_max_vcpus
   gp_batch_data_bucket_arn          = var.gp_batch_data_bucket_arn
@@ -218,11 +216,6 @@ output "admin_password_secret_arn" {
   value       = module.honua.admin_password_secret_arn
 }
 
-output "redis_connection_string" {
-  value     = module.honua.redis_connection_string
-  sensitive = true
-}
-
 output "licensing_mode" {
   value = module.honua.licensing_mode
 }
@@ -270,7 +263,7 @@ output "control_plane_batch_event_rule_arn" {
 check "gp_batch_image_is_generic" {
   assert {
     condition     = !var.enable_gp_batch || var.gp_batch_image != ""
-    error_message = "enable_gp_batch is true but gp_batch_image is empty, so the Batch job definitions fall back to honua_image_uri (the Lambda image). The job definitions run the image's own entrypoint; pass the digest-pinned generic (ECS) server image as gp_batch_image."
+    error_message = "enable_gp_batch is true but gp_batch_image is empty, so the Batch job definitions fall back to honua_image_uri (the Lambda image). The job definitions run the image's own entrypoint; pass a digest-pinned image matching gp_batch_runtime_profile as gp_batch_image."
   }
 }
 
@@ -363,11 +356,6 @@ output "migrate_db_connection_secret_arn" {
 output "migrate_admin_password_secret_arn" {
   description = "Secrets Manager ARN of the admin password the server expects as HONUA_ADMIN_PASSWORD."
   value       = module.honua.admin_password_secret_arn
-}
-
-output "migrate_master_key_secret_arn" {
-  description = "Secrets Manager ARN of the connection-encryption master key the server expects as Security__ConnectionEncryption__MasterKey."
-  value       = module.honua.master_key_secret_arn
 }
 
 output "migrate_vpc_id" {

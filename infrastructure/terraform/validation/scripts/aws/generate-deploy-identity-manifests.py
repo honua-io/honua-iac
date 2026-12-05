@@ -34,32 +34,17 @@ EXEC_ROOT = BOOTSTRAP / "aws-exec-identity"
 
 FEATURE_SERVICES = {
     "static-console": {"cloudfront"},
-    "redis": {"elasticache"},
     "custom-domain": {"acm", "route53"},
     "waf": {"wafv2"},
     "gp-batch": {"batch"},
 }
 
 # Provider lifecycle and tag calls for these feature resources. See:
-# https://docs.aws.amazon.com/service-authorization/latest/reference/list_elasticache.html
 # https://docs.aws.amazon.com/service-authorization/latest/reference/list_batch.html
-# https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/elasticache_replication_group
-# https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/elasticache_subnet_group
 # https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/batch_compute_environment
 # https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/batch_job_queue
 # https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/batch_job_definition
 FEATURE_EXACT_ACTIONS = {
-    "redis": [
-        "elasticache:AddTagsToResource", "elasticache:RemoveTagsFromResource",
-        "elasticache:ListTagsForResource", "elasticache:CreateCacheSubnetGroup",
-        "elasticache:DeleteCacheSubnetGroup", "elasticache:DescribeCacheSubnetGroups",
-        "elasticache:ModifyCacheSubnetGroup", "elasticache:CreateReplicationGroup",
-        "elasticache:DeleteReplicationGroup", "elasticache:DescribeReplicationGroups",
-        "elasticache:DescribeCacheClusters", "elasticache:ModifyReplicationGroup",
-        "elasticache:ModifyReplicationGroupShardConfiguration",
-        "elasticache:IncreaseReplicaCount", "elasticache:DecreaseReplicaCount",
-        "elasticache:DisassociateGlobalReplicationGroup",
-    ],
     "gp-batch": [
         "batch:CreateComputeEnvironment", "batch:DeleteComputeEnvironment",
         "batch:DescribeComputeEnvironments", "batch:UpdateComputeEnvironment",
@@ -279,7 +264,6 @@ PREFIX_SERVICE = sorted(
     [
         ("aws_appautoscaling_", "application-autoscaling"),
         ("aws_apigatewayv2_", "apigateway"),
-        ("aws_elasticache_", "elasticache"),
         ("aws_lb_", "elasticloadbalancing"),
         ("aws_lb", "elasticloadbalancing"),
         ("aws_ecs_", "ecs"),
@@ -548,7 +532,6 @@ SIMULATE = {
     "aws-ecs": ["ecs:CreateCluster", "ecs:RegisterTaskDefinition", "elasticloadbalancing:CreateLoadBalancer"],
     "aws-eks": ["eks:CreateCluster", "eks:DescribeCluster", "autoscaling:CreateAutoScalingGroup"],
     "aws-serverless": ["lambda:CreateFunction", "lambda:UpdateFunctionCode", "apigateway:POST"],
-    "redis": ["elasticache:CreateReplicationGroup"],
     "custom-domain": ["acm:RequestCertificate", "route53:ChangeResourceRecordSets"],
     "waf": ["wafv2:AssociateWebACL", "elasticloadbalancing:CreateWebACLAssociation", "elasticloadbalancing:GetLoadBalancerWebACL"],
     "gp-batch": ["batch:CreateComputeEnvironment"],
@@ -616,16 +599,6 @@ FEATURE_SPECS = {
         "sids_by_template": {},
         "pass_role_services": [],
         "service_linked_roles": [],
-        "attachable_policies": [],
-    },
-    "redis": {
-        "sids_by_template": {
-            BOOTSTRAP / "aws-ecs" / "main.tf": ["EcsCoreInfra"],
-            BOOTSTRAP / "aws-eks" / "main.tf": ["EksCellDataPlane"],
-            BOOTSTRAP / "aws-serverless" / "main.tf": ["ServerlessCoreInfra"],
-        },
-        "pass_role_services": [],
-        "service_linked_roles": ["elasticache.amazonaws.com"],
         "attachable_policies": [],
     },
     "custom-domain": {
@@ -779,7 +752,9 @@ def resource_types_in(directory: Path) -> set[str]:
     return types
 
 
-def nested_directories(module_dir: Path) -> list[Path]:
+def module_resource_types(module_rel: str | Path) -> set[str]:
+    module_dir = REPO / module_rel
+    types = resource_types_in(module_dir)
     manifest = module_dir / ".terraform" / "modules" / "modules.json"
     if not manifest.exists():
         raise SystemExit(
@@ -787,22 +762,20 @@ def nested_directories(module_dir: Path) -> list[Path]:
             "so registry modules can be scanned."
         )
     data = json.loads(manifest.read_text(encoding="utf-8"))
-    found = []
     for entry in data.get("Modules", []):
         key = entry.get("Key") or ""
         if key == "":
             continue
         directory = (module_dir / entry["Dir"]).resolve()
         if directory.is_dir():
-            found.append(directory)
-    return found
-
-
-def module_resource_types(module_rel: str) -> set[str]:
-    module_dir = REPO / module_rel
-    types = resource_types_in(module_dir)
-    for directory in nested_directories(module_dir):
-        types.update(resource_types_in(directory))
+            nested = resource_types_in(directory)
+            if (key, entry.get("Source"), entry.get("Version")) == (
+                "vpc", "registry.terraform.io/terraform-aws-modules/vpc/aws", "5.21.0"
+            ):
+                # Its subnet group has count zero with the default empty subnets.
+                # The topology policy rejects all ElastiCache inputs to this module.
+                nested.discard("aws_elasticache_subnet_group")
+            types.update(nested)
     return types
 
 

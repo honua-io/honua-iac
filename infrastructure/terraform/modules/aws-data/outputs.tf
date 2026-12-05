@@ -29,15 +29,3 @@ output "db_connection_string" {
   value       = local.db_connection_string
   sensitive   = true
 }
-
-output "redis_connection_string" {
-  description = "Redis connection string (empty if redis_enabled=false)."
-  value       = local.redis_connection
-  sensitive   = true
-}
-
-output "redis_primary_endpoint" {
-  description = "Redis primary endpoint address (null if redis_enabled=false)."
-  value       = var.redis_enabled ? aws_elasticache_replication_group.redis[0].primary_endpoint_address : null
-  sensitive   = true
-}

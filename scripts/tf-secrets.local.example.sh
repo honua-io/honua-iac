@@ -13,8 +13,7 @@
 # The local file (scripts/tf-secrets.local.sh) is git-ignored.
 
 # Shared secrets
-# Used for both HONUA_ADMIN_PASSWORD and Security__ConnectionEncryption__MasterKey.
-# Keep this at 32+ characters.
+# Use at least 32 characters for the Honua admin password.
 export HONUA_ADMIN_PASSWORD="<admin-password-at-least-32-chars>"
 # Postgres admin password for live validation.
 # Safe default: 32+ chars with mixed case, numbers, and a special from:
@@ -44,10 +43,13 @@ export AWS_SESSION_TOKEN="<session-token-if-applicable>"
 #   HONUA_AWS_ECS_IMAGE
 #   HONUA_AWS_SERVERLESS_IMAGE
 
+# Required by AWS application stacks. Supply the immutable ARNs of retained keys.
+export HONUA_AWS_KEY_RING_KMS_KEY_ARN="<key-ring-kms-key-arn>"
+export HONUA_AWS_CONNECTION_KMS_KEY_ARN="<connection-kms-key-arn>"
+
 # Optional existing AWS data stack reuse
 # export HONUA_AWS_EXISTING_DB_ENDPOINT="<rds-endpoint>"
 # export HONUA_AWS_EXISTING_DB_CONNECTION_STRING="Host=...;Port=5432;Database=honua;Username=honua;Password=...;SSL Mode=Require;Trust Server Certificate=false"
-# export HONUA_AWS_EXISTING_REDIS_CONNECTION_STRING="<host>:6379,password=...,ssl=true"
 # export HONUA_AWS_EXISTING_VPC_ID="<vpc-id>"
 # export HONUA_AWS_EXISTING_VPC_CIDR="<vpc-cidr>"
 # export HONUA_AWS_EXISTING_PUBLIC_SUBNET_IDS='["subnet-...","subnet-..."]'

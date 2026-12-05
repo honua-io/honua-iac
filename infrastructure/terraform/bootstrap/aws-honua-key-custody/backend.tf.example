@@ -1,0 +1,12 @@
+# Copy to backend.tf and use a dedicated locked state object for this deployment.
+# Keep the state bucket and the KMS key used to encrypt it independently managed.
+# use_lockfile requires Terraform 1.10 or later.
+terraform {
+  backend "s3" {
+    bucket       = "REPLACE_WITH_STATE_BUCKET_NAME"
+    key          = "bootstrap/aws-honua-key-custody/REPLACE_WITH_DEPLOYMENT_NAME.tfstate"
+    region       = "us-east-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+}

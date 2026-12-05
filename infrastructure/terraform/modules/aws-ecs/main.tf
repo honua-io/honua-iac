@@ -54,7 +54,6 @@ locals {
   canary_weight              = local.canary_enabled ? var.canary_weight_percentage : 0
   primary_weight             = local.canary_enabled ? 100 - local.canary_weight : 100
   effective_canary_image     = trimspace(var.canary_image) != "" ? var.canary_image : var.image
-  master_key                 = var.connection_encryption_master_key != null ? var.connection_encryption_master_key : random_password.master_key[0].result
   # Licensing (operator ruling 2026-09-12; honua-server #4721, honua-iac #191).
   # The 2026.1 candidate ships with licensing DISABLED: no envelope, no
   # validation, no capacity metering, every FeatureCatalog entitlement active.
@@ -68,14 +67,18 @@ locals {
   # Enabled, injects the envelope as an ECS Secrets Manager reference, grants the
   # execution role read access to that exact ARN, and declares the edition. With
   # no envelope none of that exists — no secret, no grant, no Licensing__Edition.
-  pro_license_enabled = trimspace(var.pro_license_secret_arn) != ""
-  licensing_mode      = local.pro_license_enabled ? "Enabled" : var.licensing_mode
+  pro_license_enabled                 = trimspace(var.pro_license_secret_arn) != ""
+  pro_license_trusted_keys_secret_arn = local.pro_license_enabled && trimspace(var.pro_license_trusted_keys_secret_arn) != "" ? trimspace(var.pro_license_trusted_keys_secret_arn) : null
+  licensing_mode                      = local.pro_license_enabled ? "Enabled" : var.licensing_mode
   licensing_environment = merge({
     Licensing__Mode = local.licensing_mode
-    }, local.pro_license_enabled ? {
-    Licensing__Edition                                  = var.licensing_edition
-    "Licensing__TrustedKeys__${var.pro_license_key_id}" = var.pro_license_trusted_public_key
-  } : {})
+    }, local.pro_license_enabled ? merge({
+      Licensing__Edition = var.licensing_edition
+      }, local.pro_license_trusted_keys_secret_arn == null ? {
+      "Licensing__TrustedKeys__${var.pro_license_key_id}" = var.pro_license_trusted_public_key
+      } : {
+      Licensing__TrustedKeysSecretRef = "aws:secretsmanager:${local.pro_license_trusted_keys_secret_arn}"
+  }) : {})
   # Allowlist for request-supplied secret references (honua-server #5055):
   # indexed Security__RequestSecretReferences__<List>__<n> entries in list order.
   # Empty lists render nothing, which keeps the server's deny-by-default policy.
@@ -171,7 +174,7 @@ locals {
     FileStorage__AwsS3__BucketName = local.file_storage_bucket_name
     FileStorage__AwsS3__Region     = local.file_storage_aws_s3_region
     FileStorage__AwsS3__KeyPrefix  = var.file_storage_aws_s3_key_prefix
-  } : {}, local.licensing_environment, local.operations_policy_environment, local.studio_end_user_authorization_environment, local.request_secret_reference_environment, local.bedrock_ai_environment, local.transcript_signing_environment, local.cors_environment, local.alb_tls_environment, local.public_base_url_environment, local.import_limits_environment, local.cdn_environment, local.health_check_environment, local.oidc_static_environment, local.browser_auth_environment, local.scim_environment, local.migration_safety_environment, local.migration_task_serving_environment, local.deploy_control_plane_environment)
+  } : {}, local.licensing_environment, local.operations_policy_environment, local.studio_end_user_authorization_environment, local.request_secret_reference_environment, local.bedrock_ai_environment, local.transcript_signing_environment, local.managed_key_custody_environment, local.cors_environment, local.alb_tls_environment, local.public_base_url_environment, local.import_limits_environment, local.cdn_environment, local.health_check_environment, local.oidc_static_environment, local.browser_auth_environment, local.scim_environment, local.migration_safety_environment, local.migration_task_serving_environment, local.deploy_control_plane_environment)
   primary_container_environment = [
     for key, value in merge(local.db_pool_sizing_environment, { for key, value in var.additional_env : key => value if var.platform_release == null || !startswith(lower(replace(key, ":", "__")), "controlplane__platformrelease__") }, local.runtime_environment, local.platform_release_environment.primary) : {
       name  = key
@@ -184,10 +187,7 @@ locals {
       value = value
     }
   ]
-  container_secrets = concat(var.transcript_signing == null ? [] : [{
-    name      = "HONUA_TRANSCRIPT_SIGNING_KEY"
-    valueFrom = "${var.transcript_signing.secret_arn}${var.transcript_signing.version_id == "" ? "" : ":::${var.transcript_signing.version_id}"}"
-    }], [
+  container_secrets = concat([
     {
       name      = "ConnectionStrings__DefaultConnection"
       valueFrom = aws_secretsmanager_secret.db_connection.arn
@@ -195,12 +195,7 @@ locals {
     {
       name      = "HONUA_ADMIN_PASSWORD"
       valueFrom = aws_secretsmanager_secret.admin_password.arn
-    },
-    {
-      name      = "Security__ConnectionEncryption__MasterKey"
-      valueFrom = aws_secretsmanager_secret.master_key.arn
-    }
-    ], var.ai_provider_secret_arn != "" ? [
+    }], var.ai_provider_secret_arn != "" ? [
     {
       name      = "HONUA_AI_PROVIDER_API_KEY"
       valueFrom = var.ai_provider_secret_arn
@@ -213,14 +208,6 @@ locals {
       # around and the server needs no in-process secret resolver.
       name      = "Licensing__LicenseContent"
       valueFrom = trimspace(var.pro_license_secret_arn)
-    }
-    ] : [], var.operation_key_ring_certificate_secret_arn != "" ? [
-    {
-      # ECS resolves the operator's bundle; Terraform never reads its value.
-      # Production persists the operation key ring in PostgreSQL and refuses
-      # to start without this certificate.
-      name      = "Operations__SecretChannel__KeyRingCertificatePkcs12"
-      valueFrom = var.operation_key_ring_certificate_secret_arn
     }
     ] : [], var.audit_chain_key_secret_arn != "" ? [
     {
@@ -343,11 +330,6 @@ resource "aws_security_group" "alb" {
         (var.existing_vpc_id != "" && var.existing_vpc_cidr != "" && length(var.existing_public_subnet_ids) > 0 && length(var.existing_private_subnet_ids) > 0)
       )
       error_message = "existing_vpc_id, existing_vpc_cidr, existing_public_subnet_ids, and existing_private_subnet_ids must be set together."
-    }
-
-    precondition {
-      condition     = var.operation_key_ring_certificate_secret_arn != ""
-      error_message = "Production tasks require operation_key_ring_certificate_secret_arn: supply an existing operator-owned Secrets Manager PKCS#12 bundle with a private key. Terraform must not receive private-key material."
     }
 
     precondition {
@@ -495,6 +477,12 @@ resource "aws_lb" "this" {
   drop_invalid_header_fields = var.alb_drop_invalid_headers
 
   access_logs {
+    enabled = var.alb_access_logs_enabled
+    bucket  = local.alb_logs_bucket_name
+    prefix  = var.alb_access_logs_prefix
+  }
+
+  connection_logs {
     enabled = var.alb_access_logs_enabled
     bucket  = local.alb_logs_bucket_name
     prefix  = var.alb_access_logs_prefix
@@ -662,7 +650,7 @@ resource "aws_lb_listener" "https" {
   load_balancer_arn = aws_lb.this.arn
   port              = 443
   protocol          = "HTTPS"
-  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
   certificate_arn   = local.certificate_arn
 
   dynamic "default_action" {
@@ -907,6 +895,20 @@ resource "aws_iam_role_policy" "file_storage_s3" {
   })
 }
 
+resource "aws_iam_role_policy" "task_license_trust" {
+  count = local.pro_license_trusted_keys_secret_arn == null ? 0 : 1
+  name  = "${local.name}-license-trust"
+  role  = aws_iam_role.task.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue"]
+      Resource = [local.pro_license_trusted_keys_secret_arn]
+    }]
+  })
+}
+
 resource "aws_iam_policy" "secrets" {
   name        = "${local.name}-secrets"
   description = "Allow ECS task to read Honua secrets"
@@ -921,10 +923,8 @@ resource "aws_iam_policy" "secrets" {
           aws_secretsmanager_secret.db_connection.arn,
           var.postgis_bootstrap_image == null ? null : aws_secretsmanager_secret.postgis_password[0].arn,
           aws_secretsmanager_secret.admin_password.arn,
-          aws_secretsmanager_secret.master_key.arn,
           var.ai_provider_secret_arn != "" ? var.ai_provider_secret_arn : null,
           local.pro_license_enabled ? trimspace(var.pro_license_secret_arn) : null,
-          var.operation_key_ring_certificate_secret_arn != "" ? var.operation_key_ring_certificate_secret_arn : null,
           var.audit_chain_key_secret_arn != "" ? var.audit_chain_key_secret_arn : null,
           var.oidc_static_jwt == null ? null : var.oidc_static_jwt.signing_key_secret_arn,
           var.generic_oidc == null ? null : var.generic_oidc.client_secret_arn,
@@ -944,10 +944,6 @@ resource "aws_iam_policy" "secrets" {
         Effect   = "Allow"
         Action   = ["kms:Decrypt", "kms:DescribeKey"]
         Resource = [trimspace(var.pro_license_secret_kms_key_arn)]
-        }] : [], var.operation_key_ring_certificate_secret_kms_key_arn != "" ? [{
-        Effect   = "Allow"
-        Action   = ["kms:Decrypt", "kms:DescribeKey"]
-        Resource = [var.operation_key_ring_certificate_secret_kms_key_arn]
         }] : [], var.audit_chain_key_secret_arn != "" && var.audit_chain_key_secret_kms_key_arn != "" ? [{
         Effect   = "Allow"
         Action   = ["kms:Decrypt", "kms:DescribeKey"]
@@ -1007,13 +1003,6 @@ resource "random_password" "db" {
   lifecycle {
     ignore_changes = [length, special, override_special]
   }
-}
-
-resource "random_password" "master_key" {
-  count            = var.connection_encryption_master_key == null ? 1 : 0
-  length           = 32
-  special          = true
-  override_special = "#%*()-_=+[]{}:?"
 }
 
 resource "random_id" "alb_logs_suffix" {
@@ -1203,20 +1192,6 @@ resource "aws_secretsmanager_secret_version" "admin_password" {
   secret_string = var.admin_password
 }
 
-#checkov:skip=CKV2_AWS_57: Secrets rotation is handled through the Honua key-rotation procedure.
-resource "aws_secretsmanager_secret" "master_key" {
-  #checkov:skip=CKV2_AWS_57: Secrets rotation is handled through the Honua key-rotation procedure.
-  name_prefix = "${local.name}-connection-encryption-"
-  description = "Honua connection-encryption master key (independent of the admin password)"
-  kms_key_id  = local.kms_key_arn
-  tags        = local.tags
-}
-
-resource "aws_secretsmanager_secret_version" "master_key" {
-  secret_id     = aws_secretsmanager_secret.master_key.id
-  secret_string = local.master_key
-}
-
 resource "aws_ecs_task_definition" "this" {
   lifecycle {
     precondition {
@@ -1263,8 +1238,9 @@ resource "aws_ecs_task_definition" "this" {
     aws_secretsmanager_secret_version.db_connection,
     aws_secretsmanager_secret_version.postgis_password,
     aws_secretsmanager_secret_version.admin_password,
-    aws_secretsmanager_secret_version.master_key,
     aws_iam_role_policy.transcript_signing,
+    aws_iam_role_policy.managed_key_custody,
+    terraform_data.managed_key_custody_validation,
     terraform_data.transcript_signing_validation
   ]
 
@@ -1310,8 +1286,9 @@ resource "aws_ecs_task_definition" "canary" {
     aws_secretsmanager_secret_version.db_connection,
     aws_secretsmanager_secret_version.postgis_password,
     aws_secretsmanager_secret_version.admin_password,
-    aws_secretsmanager_secret_version.master_key,
     aws_iam_role_policy.transcript_signing,
+    aws_iam_role_policy.managed_key_custody,
+    terraform_data.managed_key_custody_validation,
     terraform_data.transcript_signing_validation
   ]
 
@@ -1372,12 +1349,16 @@ resource "aws_ecs_service" "this" {
     # the envelope cannot be validated, and a paid deployment that cannot resolve
     # a valid license refuses to start.
     precondition {
-      condition     = !local.pro_license_enabled || trimspace(var.pro_license_trusted_public_key) != ""
-      error_message = "pro_license_secret_arn is set but pro_license_trusted_public_key (the Ed25519 public key) is empty. The public key is required to verify the envelope; it is not secret and is safe to set in config."
+      condition     = !local.pro_license_enabled || ((trimspace(var.pro_license_trusted_public_key) != "") != (local.pro_license_trusted_keys_secret_arn != null))
+      error_message = "pro_license_secret_arn requires exactly one of pro_license_trusted_keys_secret_arn or pro_license_trusted_public_key."
+    }
+    precondition {
+      condition     = local.pro_license_trusted_keys_secret_arn == null ? true : startswith(local.pro_license_trusted_keys_secret_arn, "arn:${data.aws_partition.current.partition}:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:") && local.pro_license_trusted_keys_secret_arn != trimspace(var.pro_license_secret_arn)
+      error_message = "pro_license_trusted_keys_secret_arn must identify a separate secret in the deployment account and region."
     }
   }
 
-  depends_on = [aws_lb_listener.https, aws_lb_listener.http, aws_lb_listener.http_redirect]
+  depends_on = [aws_lb_listener.https, aws_lb_listener.http, aws_lb_listener.http_redirect, aws_iam_role_policy.task_license_trust]
 
   tags = local.tags
 }
@@ -1415,7 +1396,7 @@ resource "aws_ecs_service" "canary" {
     }
   }
 
-  depends_on = [aws_lb_listener.https, aws_lb_listener.http, aws_lb_listener.http_redirect]
+  depends_on = [aws_lb_listener.https, aws_lb_listener.http, aws_lb_listener.http_redirect, aws_iam_role_policy.task_license_trust]
 
   tags = merge(local.tags, {
     DeploymentSlot = "canary"

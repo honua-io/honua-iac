@@ -1,23 +1,21 @@
 ---
 type: reference
 title: "Deployment presets"
-description: "The small, medium and large presets the four primary deployable roots ship, what each sizes for, and when to depart from them."
+description: "Size a fresh AWS ECS or Lambda development installation with its small Terraform preset."
 resource: "https://github.com/honua-io/honua-iac/tree/trunk/infrastructure/terraform/modules"
 tags: [presets, sizing, terraform]
 ---
 # Deployment presets
 
-The four primary deployable roots ship a `small` infrastructure preset for a
-single-node development cell. The qualified 2026.1 targets are AWS ECS/Fargate
-and AWS Lambda. The Azure roots ship the same preset shape as preview and are
-not qualified.
+The AWS ECS/Fargate and AWS Lambda roots ship a `small` infrastructure preset
+for a fresh development installation. For earlier Azure installations, use the
+archived instructions for [Container Apps](../infrastructure/terraform/examples/azure/README.md)
+or [Functions](../infrastructure/terraform/examples/azure-functions/README.md).
 
 | Target | Terraform root | Preset behavior | Serving units |
 | --- | --- | --- | --- |
 | AWS ECS/Fargate (`aws-ecs`) | `infrastructure/terraform/examples/aws` | One ECS task, one-task scaling ceiling, no canary, development ALB retention settings | 1 |
-| Azure Container Apps (`azure-aca`) | `infrastructure/terraform/examples/azure` | One replica, one-replica scaling ceiling, Redis off, locally redundant development backup posture | 1 |
-| AWS Lambda (`aws-serverless`) | `infrastructure/terraform/examples/aws-serverless` | Core Lambda cell, Redis off, optional dashboards/tracing/event worker off | 1 |
-| Azure Functions (`azure-functions`) | `infrastructure/terraform/examples/azure-functions` | One EP1 container plan, Redis off, deployment slot off, locally redundant development backup posture | 1 |
+| AWS Lambda (`aws-serverless`) | `infrastructure/terraform/examples/aws-serverless` | Core Lambda cell with optional dashboards, tracing and event worker disabled | 1 |
 
 The target names in parentheses are module or operator names. The paths in the
 second column are the actual deployable roots; for example, `aws-ecs` maps to
@@ -27,7 +25,7 @@ for what that means for the server's separate deployment profile.
 
 ## Two files per stack
 
-Each of the four roots ships two committed inputs with different jobs:
+Both AWS roots ship these inputs.
 
 | File | Contents | Committed secrets |
 | --- | --- | --- |
@@ -63,7 +61,7 @@ non-secret overlay:
 stack=aws
 cp infrastructure/terraform/examples/$stack/terraform.tfvars.example \
   infrastructure/terraform/examples/$stack/terraform.tfvars
-# Replace the image and secret placeholders in terraform.tfvars.
+# Set the image, admin password and both managed KMS key ARNs in terraform.tfvars.
 
 terraform -chdir=infrastructure/terraform/examples/$stack init
 terraform -chdir=infrastructure/terraform/examples/$stack plan \
@@ -84,9 +82,9 @@ state contains infrastructure metadata and can contain sensitive values.
 ### Terraform version
 
 Use a Terraform version that satisfies the roots' declared constraint:
-`required_version = ">= 1.5, < 2.0"`. CI validates the primary operator roots
-and the optional connection-encryption master-key flow on Terraform 1.5 as well
-as on the current Terraform release.
+`required_version = ">= 1.5, < 2.0"`. AWS application roots require two distinct immutable KMS key ARNs in
+`managed_key_custody`. The bootstrap root retains the keys independently of
+the workload's Terraform state.
 
 ## Infrastructure size versus capability profile
 
@@ -108,7 +106,7 @@ python scripts/deployment/generate-capability-profile.py \
 The two decisions line up at exactly one point: `--serving-units`. Each `small`
 preset provisions a single serving unit, which is the bottom of the profile
 generator's `Starter` band (up to 3 units). Nothing else is shared — the
-capability keys you select are independent of which of the four roots you
+capability keys you select are independent of which AWS root you
 deployed, and the profile never emits a license or an edition grant. If you
 change the preset's replica or task counts, restate `--serving-units` to match;
 Terraform will not do it for you.

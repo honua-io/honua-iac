@@ -2,10 +2,20 @@
 
 This folder contains helper scripts for local Kubernetes ingress testing with the Honua Helm chart.
 The workflow uses k3d (Traefik) and optionally deploys a PostGIS database for migrations.
+Set `HONUA_KEY_CUSTODY_VALUES_FILE` to a readable Helm values file before running the
+installer or the Kubernetes Terraform integration runner. Use the chart's
+`security.managedKeys` settings for AWS KMS or Vault Transit and configure the
+matching workload identity. AWS KMS requires separate retained immutable key ARNs
+for the key ring and saved connections.
+
+The EKS runner accepts `TF_VAR_managed_key_custody` as a JSON object with
+`key_ring_key_arn` and `connection_key_arn`. It builds this values file from the
+Terraform outputs and installs in the namespace used by the workload identity.
 
 ## Quick start (k3d)
 
 ```bash
+export HONUA_KEY_CUSTODY_VALUES_FILE=/path/to/key-custody-values.yaml
 ./k3d-up.sh
 INGRESS_CLASS=traefik ./helm-install.sh
 ```
@@ -51,7 +61,7 @@ HONUA_SKIP_MIGRATIONS=true INGRESS_CLASS=traefik ./helm-install.sh
 - `POSTGIS_IMAGE` (default: `imresamu/postgis:17-3.5-bookworm`)
 - `HONUA_IMAGE_REPOSITORY`, `HONUA_IMAGE_TAG`, `HONUA_IMAGE_PULL_POLICY`
 - `HONUA_SKIP_MIGRATIONS` (`true`/`false`)
-- `SECURITY_MASTER_KEY`
+- `HONUA_KEY_CUSTODY_VALUES_FILE` (required)
 - `HONUA_ADMIN_PASSWORD`
 - `CHART_PATH`, `RELEASE_NAME`, `NAMESPACE`
 
