@@ -781,7 +781,6 @@ run_tf() {
       -e TF_VAR_honua_image \
       -e TF_VAR_honua_image_uri \
       -e TF_VAR_enable_postgis \
-      -e TF_VAR_redis_enabled \
       -e TF_VAR_db_publicly_accessible \
       -e TF_VAR_db_additional_ingress_cidrs \
       -e TF_VAR_desired_count \
@@ -2126,13 +2125,11 @@ set_ecs_tf_vars() {
 
   unset TF_VAR_honua_image_uri
   unset TF_VAR_skip_migrations
-  unset TF_VAR_redis_enabled
 }
 
 set_serverless_tf_vars() {
   ensure_existing_vpc_private_egress
   set_common_tf_vars "serverless"
-  export TF_VAR_redis_enabled="false"
   export TF_VAR_name_prefix="$SERVERLESS_NAME_PREFIX"
   export TF_VAR_honua_image_uri="$SERVERLESS_IMAGE"
   export TF_VAR_skip_migrations="true"
@@ -2160,7 +2157,6 @@ set_data_tf_vars() {
   export TF_VAR_existing_private_subnet_ids="[]"
   export TF_VAR_db_publicly_accessible="true"
   export TF_VAR_db_additional_ingress_cidrs="[\"$DB_INGRESS_CIDR\"]"
-  export TF_VAR_redis_enabled="false"
   unset TF_VAR_managed_key_custody
 
   unset TF_VAR_honua_image
@@ -2614,6 +2610,11 @@ cleanup() {
 
 main() {
   parse_args "$@"
+  if [[ "${TF_VAR_redis_enabled:-false}" != "false" ]]; then
+    log_error "Redis is retired. Omit TF_VAR_redis_enabled or set it to false."
+    exit 1
+  fi
+  unset TF_VAR_redis_enabled
   apply_aot_mode
   validate_requested_images
   validate_ecs_canary_inputs

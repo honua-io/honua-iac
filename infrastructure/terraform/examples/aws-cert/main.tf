@@ -159,7 +159,6 @@ module "honua" {
   db_instance_class          = "db.t4g.micro"
   db_multi_az                = false
   db_apply_immediately       = true
-  redis_enabled              = false
   audit_chain_key_secret_arn = var.audit_chain_key_secret_arn
   # Licensing (operator ruling 2026-09-12; honua-iac #191, honua-server #4721):
   # the 2026.1 candidate certifies with licensing DISABLED — no envelope, no

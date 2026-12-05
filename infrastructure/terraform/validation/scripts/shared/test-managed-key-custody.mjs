@@ -19,6 +19,7 @@ const custody = {
   connection_key_arn: 'arn:aws:kms:us-east-1:123456789012:key/mrk-00000000000000000000000000000002',
 };
 const retiredKind = 'connection_encryption_master_key';
+const archivedRedis = 'redis_connection';
 
 function managed() {
   const envelope = structuredClone(historical);
@@ -26,7 +27,15 @@ function managed() {
   envelope.operations_contract.key_custody = { ...custody };
   delete envelope.deployment_contract.secret_refs[retiredKind];
   delete envelope.operations_contract.secrets.references[retiredKind];
+  delete envelope.deployment_contract.secret_refs[archivedRedis];
+  delete envelope.operations_contract.secrets.references[archivedRedis];
+  envelope.deployment_contract.dependencies.cache = { kind: 'none', enabled: false, secret_ref: null };
+  envelope.operations_contract.resilience.cache_enabled = false;
+  envelope.operations_contract.resilience.protection_profile.durable_state.cache_enabled = false;
+  return bindDigest(envelope);
+}
 
+function bindDigest(envelope) {
   for (const contract of Object.values(envelope)) delete contract.identity.contract_digest;
   const bytes = canonicalize({ schema_version: 'honua.operator-contract/v2', ...envelope });
   const digest = createHash('sha256').update(bytes).digest('hex');
@@ -69,4 +78,34 @@ test('managed custody requires distinct exact keys and cannot carry retired secr
   assert(validateDocument(document, options).some(finding => finding.message.includes('retired key custody')));
   document.operations_contract.key_custody.connection_key_arn = 'arn:aws:kms:us-east-1:123456789012:alias/honua';
   assert(validateDocument(document, options).some(finding => finding.code === 'E_SCHEMA' && finding.path.endsWith('.connection_key_arn')));
+});
+
+test('managed contracts refuse Redis in every deployment and operations projection', async (t) => {
+  const historicalRef = historical.operations_contract.secrets.references[archivedRedis];
+  const cases = [
+    ['$.deployment_contract.dependencies.cache.kind', 'aws-elasticache-redis'],
+    ['$.deployment_contract.dependencies.cache.enabled', true],
+    ['$.deployment_contract.dependencies.cache.secret_ref', historicalRef.id],
+    ['$.deployment_contract.secret_refs.redis_connection', historicalRef.id],
+    ['$.operations_contract.resilience.cache_enabled', true],
+    ['$.operations_contract.resilience.protection_profile.durable_state.cache_enabled', true],
+    ['$.operations_contract.secrets.references.redis_connection', historicalRef],
+    ['$.operations_contract.secrets.references.stale_cache', historicalRef],
+  ];
+
+  for (const [path, value] of cases) {
+    await t.test(path, () => {
+      const document = managed();
+      const fields = path.split('.').slice(1);
+      const name = fields.pop();
+      fields.reduce((parent, key) => parent[key], document)[name] = value;
+      bindDigest(document);
+
+      for (const flags of [{ schema }, options]) {
+        const findings = validateDocument(document, flags);
+        assert(findings.some(finding => finding.code === 'E_RETIRED_CACHE' && finding.path === path),
+          JSON.stringify(findings));
+      }
+    });
+  }
 });

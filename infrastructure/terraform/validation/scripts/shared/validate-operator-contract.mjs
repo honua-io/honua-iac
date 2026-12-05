@@ -574,6 +574,37 @@ const RETIRED_KEY_CUSTODY_SECRET_KINDS = new Set([
   'operation_key_ring_certificate',
 ]);
 
+function checkRetiredCache(envelope, findings) {
+  const deployment = envelope.deployment_contract;
+  const operations = envelope.operations_contract;
+  const report = path => findings.push({
+    code: 'E_RETIRED_CACHE',
+    path: `$.${path}`,
+    message: 'managed deployments use PostgreSQL shared state and cannot declare a cache dependency',
+  });
+
+  const cache = deployment.dependencies?.cache;
+  for (const [name, expected] of Object.entries({ kind: 'none', enabled: false, secret_ref: null })) {
+    if (cache?.[name] !== expected) report(`deployment_contract.dependencies.cache.${name}`);
+  }
+
+  const resilience = operations.resilience;
+  if (resilience?.cache_enabled !== false) report('operations_contract.resilience.cache_enabled');
+  const profile = resilience?.protection_profile;
+  if (profile && profile.durable_state?.cache_enabled !== false) {
+    report('operations_contract.resilience.protection_profile.durable_state.cache_enabled');
+  }
+
+  if (Object.hasOwn(deployment.secret_refs ?? {}, 'redis_connection')) {
+    report('deployment_contract.secret_refs.redis_connection');
+  }
+  for (const [name, ref] of Object.entries(operations.secrets?.references ?? {})) {
+    if (name === 'redis_connection' || ref?.kind === 'redis_connection') {
+      report(`operations_contract.secrets.references.${name}`);
+    }
+  }
+}
+
 function checkManagedKeyCustody(envelope, findings, required) {
   const deployment = envelope.deployment_contract;
   const operations = envelope.operations_contract;
@@ -610,6 +641,7 @@ function checkManagedKeyCustody(envelope, findings, required) {
       message: 'a managed key custody contract cannot contain retired key custody secret references',
     });
   }
+  checkRetiredCache(envelope, findings);
 }
 
 function checkQualified(envelope, findings) {

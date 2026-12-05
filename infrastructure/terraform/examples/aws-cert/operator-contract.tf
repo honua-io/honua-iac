@@ -245,12 +245,8 @@ locals {
   operator_contract_mcp_path    = local.operator_contract_mcp_enabled ? var.operator_contract_validation.mcp_path : null
   operator_contract_ttl_hours   = try(var.operator_contract_validation.ttl_hours, null)
 
-  # Derived from state rather than from the literal `redis_enabled = false` in
-  # main.tf, so flipping the module input cannot silently falsify the contract.
   operator_contract_secret_refs      = module.honua.operator_contract_facts.secret_refs
   operator_contract_secret_registry  = module.honua.operator_contract_facts.secret_registry
-  operator_contract_redis_secret_arn = lookup(local.operator_contract_secret_refs, "redis_connection", null)
-  operator_contract_cache_enabled    = local.operator_contract_redis_secret_arn != null
   operator_contract_database_managed = module.honua.operator_contract_facts.database_managed
 
   # Additive certification facts. Extensions may add facts; they must never
@@ -370,9 +366,9 @@ locals {
         secret_ref = module.honua.db_connection_secret_arn
       }
       cache = {
-        kind       = "aws-elasticache-redis"
-        enabled    = local.operator_contract_cache_enabled
-        secret_ref = local.operator_contract_redis_secret_arn
+        kind       = "none"
+        enabled    = false
+        secret_ref = null
       }
       ingress = {
         kind     = "aws-apigatewayv2-http"
@@ -493,7 +489,7 @@ locals {
       # modules/aws-serverless always configures stage access logging.
       ingress_access_logs_enabled = true
       database_managed            = local.operator_contract_database_managed
-      cache_enabled               = local.operator_contract_cache_enabled
+      cache_enabled               = false
     }
     grouping = {
       resource_group = local.name

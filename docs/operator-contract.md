@@ -55,8 +55,9 @@ contracts as the ECS root. Its stack ID is `aws-lambda`, runtime is `lambda`,
 and actuator is `honua-gitops-aws-lambda`. It projects the actual alias and API
 Gateway/custom domain, runtime database secret (including RDS Proxy when
 enabled), external database ownership and configured shared S3 storage.
-Fresh Honua installations use PostgreSQL for shared state. For historical
-installations, the cache fields also report any configured Redis secret reference.
+Fresh Honua installations use PostgreSQL for shared state. Their cache kind
+is `none`, with `enabled` set to `false` and `secret_ref` set to `null`.
+Historical receipts can record a configured Redis cache and its secret reference.
 Certification-only ECS and scratch-bucket resources are not part of this root.
 
 When immutable identity is supplied, Terraform verifies that the configured
@@ -225,9 +226,10 @@ are invalid in these fields.
 
 Validate fresh contracts with `--require-managed-key-custody` and the schema
 from the exact IaC revision that generated the deployment. Historical v2 handoffs
-remain valid under ordinary validation. Those can have
-`operation_key_ring_certificate` or `connection_encryption_master_key` in the
-secret registry, which are excluded from the managed custody handoff.
+remain valid under ordinary validation. Managed handoffs require the disabled
+cache projection in both contracts and reject `redis_connection`,
+`operation_key_ring_certificate`, and `connection_encryption_master_key`
+secret references.
 
 When `audit_chain_key_secret_arn` is set, the operator-owned audit hash-chain
 key appears in both surfaces as `audit_chain_key` (`kind = "audit_chain_key"`,

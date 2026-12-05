@@ -180,6 +180,10 @@ run "cert_capture_exact_secret_set" {
     error_message = "Both emitted contracts must inventory exactly the runtime/capture secret set."
   }
   assert {
+    condition     = output.deployment_contract.dependencies.cache.kind == "none" && !output.deployment_contract.dependencies.cache.enabled && output.deployment_contract.dependencies.cache.secret_ref == null && !output.operations_contract.resilience.cache_enabled
+    error_message = "The fresh Lambda certification receipt must describe PostgreSQL shared state without a cache dependency."
+  }
+  assert {
     condition     = output.operations_contract.key_custody.key_ring_key_arn == var.managed_key_custody.key_ring_key_arn && output.operations_contract.secrets.references.audit_chain_key.managed_by == "operator" && output.operations_contract.secrets.references.audit_chain_key.kind == "audit_chain_key"
     error_message = "The key-ring and audit-key contract entries must retain their operator ownership and typed secret kinds."
   }
