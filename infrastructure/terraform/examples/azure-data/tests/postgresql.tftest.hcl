@@ -11,7 +11,7 @@ mock_provider "null" {}
 mock_provider "time" {}
 
 variables {
-  honua_admin_password = "fixture-password-for-planning"
+  honua_admin_password = "test-test-test"
 }
 
 run "postgresql_data_stack" {
