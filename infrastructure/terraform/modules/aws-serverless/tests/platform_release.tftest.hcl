@@ -109,9 +109,6 @@ variables {
   image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
 
-  # ElastiCache validates the auth token in-provider and the random provider is
-  # mocked here, so supply one explicitly instead of auto-generating it.
-  redis_auth_token = "aaaaAAAA1111&&&&aaaaAAAA1111&&&&"
 
 }
 

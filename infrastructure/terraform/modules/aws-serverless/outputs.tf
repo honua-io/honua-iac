@@ -135,25 +135,9 @@ output "db_connection_string" {
   sensitive = true
 }
 
-output "redis_connection_string" {
-  value     = local.redis_connection
-  sensitive = true
-}
-
 output "audit_chain_key_secret_arn" {
   description = "Operator-owned audit hash-chain key secret the functions and GP jobs reference; null when unset."
   value       = var.audit_chain_key_secret_arn != "" ? var.audit_chain_key_secret_arn : null
-}
-
-locals {
-  # The Redis connection value is sensitive; its presence and the secret ARN
-  # may be included in an operator contract.
-  redis_connection_secret_arn = local.redis_connection != "" ? aws_secretsmanager_secret.redis_connection[0].arn : null
-}
-
-output "redis_connection_secret_arn" {
-  value     = local.redis_connection_secret_arn
-  sensitive = true
 }
 
 output "licensing_mode" {

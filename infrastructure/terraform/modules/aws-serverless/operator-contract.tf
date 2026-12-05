@@ -4,7 +4,6 @@ locals {
   operator_contract_secret_refs = { for name, arn in {
     admin_password    = aws_secretsmanager_secret.admin_password.arn
     db_connection     = local.runtime_connection_secret.arn
-    redis_connection  = nonsensitive(local.redis_connection_secret_arn)
     audit_chain_key   = one(local.audit_chain_key_secret_arns)
     pro_license       = local.pro_license_effective_secret_arn
     pro_license_trust = local.pro_license_trusted_keys_secret_arn
@@ -43,7 +42,6 @@ output "operator_contract_facts" {
     database_managed  = !nonsensitive(local.db_use_existing)
     database_kind     = nonsensitive(local.db_use_existing) ? "postgres" : "aws-rds-postgres"
     database_endpoint = nonsensitive(local.rds_proxy_enabled ? aws_db_proxy.this[0].endpoint : local.db_endpoint)
-    cache_kind        = nonsensitive(local.redis_create) ? "aws-elasticache-redis" : "redis"
     secret_refs       = local.operator_contract_secret_refs
     secret_registry   = local.operator_contract_secret_registry
     key_custody = {

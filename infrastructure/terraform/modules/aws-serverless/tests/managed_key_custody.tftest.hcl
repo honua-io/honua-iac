@@ -119,10 +119,6 @@ override_resource {
   target = aws_secretsmanager_secret.admin_password
   values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test/admin-password-Ab12Cd" }
 }
-override_resource {
-  target = aws_secretsmanager_secret.redis_connection
-  values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test/redis-connection-Ab12Cd" }
-}
 variables {
   managed_key_custody = {
     key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
@@ -131,13 +127,7 @@ variables {
   image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
 
-  # ElastiCache validates the auth token in-provider and the random provider is
-  # mocked here, so supply one explicitly instead of auto-generating it.
-  redis_auth_token = "aaaaAAAA1111&&&&aaaaAAAA1111&&&&"
 
-  # The failing cell's shape: Redis on, key ring and audit chain key set,
-  # control-plane events and GP Batch enabled.
-  redis_enabled               = true
   audit_chain_key_secret_arn  = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
   enable_control_plane_events = true
   enable_gp_batch             = true
@@ -161,23 +151,24 @@ run "control_plane_event_role_reads_the_api_secret_set" {
       ])) == toset([
       "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test/connection-string-Ab12Cd",
       "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test/admin-password-Ab12Cd",
-      "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test/redis-connection-Ab12Cd",
       aws_secretsmanager_secret.runtime_settings[local.runtime_settings_hash].arn,
       "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123",
     ])
-    error_message = "The API Lambda role must read exactly its connection string, admin password, optional Redis, runtime settings and audit-chain secrets."
+    error_message = "The API Lambda role must read exactly its connection string, admin password, runtime settings and audit-chain secrets."
   }
 
   assert {
     condition = (
+      !contains(keys(aws_lambda_function.this.environment[0].variables), "ConnectionStrings__redis") &&
       alltrue([
         for fn in [aws_lambda_function.control_plane_reconcile[0], aws_lambda_function.control_plane_backstop[0], aws_lambda_function.control_plane_tick[0]] :
+        !contains(keys(fn.environment[0].variables), "ConnectionStrings__redis") &&
         fn.environment[0].variables["Operations__SecretChannel__AwsKmsKeyArn"] == var.managed_key_custody.key_ring_key_arn &&
         fn.environment[0].variables["Operations__SecretChannel__AwsKmsConnectionKeyArn"] == var.managed_key_custody.connection_key_arn
       ]) &&
       aws_iam_role_policy.managed_key_custody_events[0].policy == aws_iam_role_policy.managed_key_custody.policy
     )
-    error_message = "Every control-plane event function must use the API wrapping keys and exact context-scoped KMS grants."
+    error_message = "Every control-plane event function must use the API wrapping keys and exact context-scoped KMS grants without injecting Redis."
   }
 }
 
@@ -210,9 +201,8 @@ run "no_request_secret_references_grants_nothing" {
   }
 }
 
-run "gp_batch_server_uses_both_managed_keys_with_redis_off" {
+run "gp_batch_server_uses_both_managed_keys" {
   command = apply
-  variables { redis_enabled = false }
 
   assert {
     condition = (
@@ -223,14 +213,13 @@ run "gp_batch_server_uses_both_managed_keys_with_redis_off" {
       ]) &&
       aws_iam_role_policy.managed_key_custody_batch[0].policy == aws_iam_role_policy.managed_key_custody.policy
     )
-    error_message = "Every full Server Batch tier must retain the API wrapping keys and context-scoped KMS grants with Redis off."
+    error_message = "Every full Server Batch tier must retain the API wrapping keys and context-scoped KMS grants."
   }
 }
 
 run "gp_batch_gdal_only_reads_the_operation_key_ring" {
   command = apply
   variables {
-    redis_enabled            = false
     gp_batch_runtime_profile = "gdal"
     gp_batch_image           = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-worker-gdal@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   }
@@ -326,4 +315,40 @@ run "reject_reusing_the_same_wrapping_key" {
     }
   }
   expect_failures = [var.managed_key_custody]
+}
+
+run "reject_redis_enabled" {
+  command = plan
+  variables { redis_enabled = true }
+  expect_failures = [var.redis_enabled]
+}
+
+run "reject_redis_connection_string" {
+  command = plan
+  variables { redis_connection_string = "redis.example.internal:6379,ssl=true" }
+  expect_failures = [var.redis_connection_string]
+}
+
+run "reject_redis_connection_cidrs" {
+  command = plan
+  variables { redis_connection_cidrs = ["10.0.0.0/16"] }
+  expect_failures = [var.redis_connection_cidrs]
+}
+
+run "reject_redis_environment_connection_string" {
+  command = plan
+  variables { additional_env = { "ConnectionStrings:Redis" = "redis.example.internal:6379" } }
+  expect_failures = [var.additional_env]
+}
+
+run "reject_redis_environment_connection_string_prefix" {
+  command = plan
+  variables { additional_env = { REDISCACHECONNSTR_redis = "redis.example.internal:6379" } }
+  expect_failures = [var.additional_env]
+}
+
+run "reject_redis_environment_custom_connection_string_prefix" {
+  command = plan
+  variables { additional_env = { CUSTOMCONNSTR_redis = "redis.example.internal:6379" } }
+  expect_failures = [var.additional_env]
 }

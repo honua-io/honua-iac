@@ -1,6 +1,6 @@
 # AWS Lambda (Serverless) Module
 
-Deploys Honua Server to AWS Lambda (container image) behind an API Gateway HTTP API, with RDS PostgreSQL. The Redis switches support older pinned images.
+Deploys Honua Server to AWS Lambda (container image) behind an API Gateway HTTP API, with RDS PostgreSQL. PostgreSQL stores durable Honua state and AWS KMS protects the key ring and saved connections.
 
 The opt-in migration function has its own role. Its database read is pinned to
 one secret version; ENI creation is limited to this deployment's subnets and
@@ -164,16 +164,12 @@ module "honua" {
 | `db_instance_class` | `db.t3.micro` | RDS instance class. |
 | `lambda_db_max_pool_size` / `control_plane_db_max_pool_size` / `gp_batch_db_max_pool_size` | derived (else `8`) / `2` / `4` | PostgreSQL pool cap per warm API Lambda instance, per warm control-plane Lambda instance and per running GP Batch job. The API cap is derived from `db_instance_class` and `lambda_reserved_concurrent_executions`; see [Database connection sizing](#database-connection-sizing). |
 | `db_max_connections_override` / `db_pools_per_process` / `db_connection_safety_fraction` | `null` / `2` / `0.85` | Inputs to the derived API pool; see [Database connection sizing](#database-connection-sizing). |
-| `redis_connect_timeout_ms` / `redis_sync_timeout_ms` / `redis_keep_alive_seconds` | `10000` / `10000` / `60` | Client timeouts appended to the module-built Redis string; see [Redis connections](#redis-connections). |
 | `db_connection_idle_lifetime_seconds` | `60` | Idle pooled connection lifetime (10-3600). |
 | `enable_rds_proxy` | `false` | Put RDS Proxy in front of the module-managed PostgreSQL and route the Lambda functions and GP Batch jobs through it; migrations keep the direct endpoint. See [Database connection budget](#database-connection-budget). |
 | `rds_proxy_max_connections_percent` / `rds_proxy_max_idle_connections_percent` | `90` / `50` | Proxy ceiling and idle connections, as a percentage of the instance's `max_connections`. |
 | `rds_proxy_connection_borrow_timeout_seconds` / `rds_proxy_idle_client_timeout_seconds` | `120` / `600` | How long a client waits for a connection at the ceiling, and how long an idle client connection (a frozen Lambda environment's) is kept. |
 | `rds_proxy_set_role_session_defaults` | `null` | With the proxy: run `ALTER ROLE <db_username> SET` for the server's session timeouts during apply (psql, like `enable_postgis`). Null follows `enable_postgis`. See [Database connection budget](#database-connection-budget), Pinning. |
 | `db_multi_az` | false | Enable Multi-AZ failover. |
-| `redis_enabled` | `false` | Provision ElastiCache Redis for an older pinned image. |
-| `redis_connection_string` | `""` | Supply an existing Redis endpoint for an older pinned image. |
-| `redis_connection_cidrs` | `[]` | Trusted CIDRs for Redis egress when `redis_connection_string` points to an existing endpoint. |
 | `managed_key_custody` | Required | Two immutable AWS KMS key ARNs for the PostgreSQL operation key ring and saved connections. |
 | `audit_chain_key_secret_arn` | `""` | **Recommended.** ARN of an operator-owned Secrets Manager secret holding the base64 audit hash-chain key; see [Audit hash-chain key](#audit-hash-chain-key). |
 | `audit_chain_key_secret_kms_key_arn` | `""` | Customer-managed KMS key encrypting that secret; empty for the AWS-managed key. |
@@ -441,7 +437,7 @@ defaults of us-west-2/4096/120) so the AI console routes to Bedrock. Optional
 `MaxRequestBytes`, `MaxEventBytes` and `MaxResponseBytes` in the runtime
 settings document for the fields that are set. A genuine-model turn exceeds
 the server's 128,000-character default, and the four values as Lambda
-environment variables push the historical Redis-on cell past 4096 bytes. The server
+environment variables exceeded the 4096-byte budget on an earlier release cell. The server
 loads that document as configuration underneath environment variables.
 Control-plane event functions still drop `StudioAiProxy__Max*` environment
 keys. The `WorkflowGeneration__*` settings are no longer emitted: honua-server removed the
@@ -731,7 +727,7 @@ Outputs (cross-repo contract the server consumes; opaque ARNs): `customcode_job_
 
 ## Control-plane event triggers (TriggerMode=Event)
 
-Optional, **off by default**. When `enable_control_plane_events = true`, the module wires the control plane to reconcile **event-driven** instead of on an in-process timer (which has no always-on host on Lambda). Set `ControlPlane__TriggerMode=Event` is injected automatically. Two extra Lambdas are created, both reusing the server image (`control_plane_events_image`, defaulting to `var.image`) and the API host's environment and network (database and admin secret references, optional legacy Redis, and the same managed key ARNs):
+Optional, **off by default**. When `enable_control_plane_events = true`, the module wires the control plane to reconcile **event-driven** instead of on an in-process timer (which has no always-on host on Lambda). Set `ControlPlane__TriggerMode=Event` is injected automatically. Two extra Lambdas are created, both reusing the server image (`control_plane_events_image`, defaulting to `var.image`) and the API host's environment and network (database and admin secret references and the same managed key ARNs):
 
 - **Reconcile Lambda** (`HONUA_CONTROL_PLANE_LAMBDA_HANDLER=batch-event`) — fired by an `aws_cloudwatch_event_rule` matching `source = ["aws.batch"]` / `detail-type = ["Batch Job State Change"]`. The fast path: the moment a GP/import job transitions, the reconciler advances the control plane. EventBridge is granted `lambda:InvokeFunction` via an `aws_lambda_permission` scoped to the rule ARN.
 - **Backstop Lambda** (`HONUA_CONTROL_PLANE_LAMBDA_HANDLER=backstop`) — fired every ~2 minutes by an `aws_scheduler_schedule` (`rate(2 minutes)`, `flexible_time_window { mode = "OFF" }`) through a dedicated scheduler IAM role. Catches anything the event path missed (dropped events, jobs with no terminal transition, drift).
@@ -809,7 +805,7 @@ functions carry the API function's environment minus its HTTP-only settings
   endpoints), whatever their source, `additional_env` included.
 
 `tests/lambda_environment_budget.tftest.hcl` exercises realistic release cell
-names, account identifiers, Redis, GP Batch, shared file storage, RDS Proxy,
+names, account identifiers, GP Batch, shared file storage, RDS Proxy,
 optional AI services and Pro licensing. It checks the rendered environments
 against the existing hard limit and required headroom, and verifies that an
 oversized operator environment fails at plan time. The version-pinned registry
@@ -911,16 +907,16 @@ drop them when it moves to a module revision with this change, and set
 `lambda_db_max_pool_size` only to pin a value. honua-demo-infra pins module
 ref `e02ed05` deliberately; the bump is a separate demo-infra PR.
 
-## Redis connections
+## Existing deployments that use Redis
 
-Current Honua images use PostgreSQL with the two managed wrapping keys. Fresh
-installs leave `redis_enabled = false` and `redis_connection_string` empty.
-Older pinned images can explicitly keep the module-managed ElastiCache instance
-or supply `redis_connection_string` and the corresponding egress CIDRs.
-The generated string retains `connectTimeout=10000`, `syncTimeout=10000`, and
-`keepAlive=60` by default, with overrides for each value. The module preserves a
-supplied connection string verbatim. Redis settings do not change the managed
-key requirements.
+The current module accepts only the disabled defaults for `redis_enabled`,
+`redis_connection_string` and `redis_connection_cidrs`. Supplying a Redis
+connection string through `additional_env` also fails validation.
+
+For an existing Redis-backed stack, keep the exact Terraform revision, image,
+state and inputs that provisioned it for rollback or teardown. Use separate
+state for a fresh installation. Review the plan before applying any retained
+configuration so its changes match the intended rollback or teardown.
 
 ## Database connection budget
 
@@ -1141,7 +1137,7 @@ runs `PREPARE` on one pooled connection about 5 s after start, and
 environment keeps that pinned connection in its pool until the proxy reaps it
 (`rds_proxy_idle_client_timeout_seconds`), so the proxy can serve no more API
 environments than it has database connections. On honua-release e2e-cloud-aws
-run 40865466550 (aws-serverless/redis-on, db.t3.micro) the proxy's pinned
+historical run 40865466550 (aws-serverless/redis-on, db.t3.micro) the proxy's pinned
 count equalled its borrowed count all run; a demo burst took the API to 39
 concurrent environments, all 25 allowed database connections were pinned,
 `DatabaseConnectionsBorrowLatency` reached 29 s, API invocations and inits hit
@@ -1287,7 +1283,7 @@ Server settings behind the custom domain, compared with the ECS module's
   `Public__BaseUrl` or `PUBLIC_BASE_URL` already in `additional_env` is kept and
   wins; setting both fails the `public_base_url_single_source` check. The entry
   is about 30 bytes plus the host name against the 4 KB budget; the release
-  Redis-on cell on a 55-character customer domain keeps its 256-byte margin
+  fixture on a 55-character customer domain keeps its 256-byte margin
   (`tests/lambda_environment_budget.tftest.hcl`). If `public_base_url` names a
   host other than `domain_name` that reaches the Lambda with its own `Host`
   header, add it to `additional_allowed_hosts`.

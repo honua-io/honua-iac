@@ -127,7 +127,6 @@ variables {
   # checkov:skip=CKV_SECRET_6: Synthetic test-only database password.
   db_password = "Synthetic-Terraform-Test-Db-4721aA1"
 
-  redis_auth_token = "aaaaAAAA1111&&&&aaaaAAAA1111&&&&"
 
 }
 

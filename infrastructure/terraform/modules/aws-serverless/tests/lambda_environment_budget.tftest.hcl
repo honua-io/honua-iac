@@ -111,10 +111,6 @@ override_resource {
   values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honuarawsse380460-it/admin-password-Ab12Cd" }
 }
 override_resource {
-  target = aws_secretsmanager_secret.redis_connection
-  values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honuarawsse380460-it/redis-connection-Ab12Cd" }
-}
-override_resource {
   target = aws_batch_job_queue.gp
   values = { arn = "arn:aws:batch:us-east-1:123456789012:job-queue/honuarawsse380460-it-gp-queue" }
 }
@@ -141,15 +137,13 @@ variables {
     connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
   }
   # The failing cell's inputs (run 38046060497).
-  name_prefix      = "honuarawsse380460"
-  environment      = "it"
-  image            = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:acae8755a327933e11718de3b0317b6a420a2444ec21135debcb6087adf3f12b"
-  gp_batch_image   = "ghcr.io/honua-io/honua-server@sha256:961b983de43ede21d315770dd2e4e1f3bf41dc358ce8ed156ddcb3101a3b6bcc"
-  admin_password   = "Synthetic-Terraform-Test-Admin-4721!aA1"
-  redis_auth_token = "aaaaAAAA1111&&&&aaaaAAAA1111&&&&"
-  redis_enabled    = true
-  enable_gp_batch  = true
-  licensing_mode   = "Disabled"
+  name_prefix     = "honuarawsse380460"
+  environment     = "it"
+  image           = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:acae8755a327933e11718de3b0317b6a420a2444ec21135debcb6087adf3f12b"
+  gp_batch_image  = "ghcr.io/honua-io/honua-server@sha256:961b983de43ede21d315770dd2e4e1f3bf41dc358ce8ed156ddcb3101a3b6bcc"
+  admin_password  = "Synthetic-Terraform-Test-Admin-4721!aA1"
+  enable_gp_batch = true
+  licensing_mode  = "Disabled"
 
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/audit-chain-key-RLtpME"
 
@@ -160,12 +154,12 @@ variables {
   }
 }
 
-run "release_redis_on_cell_fits_with_margin" {
+run "release_cell_fits_with_margin" {
   command = apply
 
   assert {
     condition     = nonsensitive(sum([for k, v in aws_lambda_function.this.environment[0].variables : length(k) + length(v) + 6]) + 1) <= 4096 - 256
-    error_message = "The release aws-serverless/redis-on cell's Lambda environment is ${nonsensitive(sum([for k, v in aws_lambda_function.this.environment[0].variables : length(k) + length(v) + 6]) + 1)} bytes; it must stay at least 256 bytes under Lambda's 4096-byte cap."
+    error_message = "The release aws-serverless cell's Lambda environment is ${nonsensitive(sum([for k, v in aws_lambda_function.this.environment[0].variables : length(k) + length(v) + 6]) + 1)} bytes; it must stay at least 256 bytes under Lambda's 4096-byte cap."
   }
 
   assert {
@@ -185,7 +179,6 @@ run "release_redis_on_cell_fits_with_margin" {
   assert {
     condition = alltrue([
       aws_lambda_function.this.environment[0].variables["HONUA_ADMIN_PASSWORD"] == "aws:secretsmanager:honuarawsse380460-it/admin-password",
-      aws_lambda_function.this.environment[0].variables["ConnectionStrings__redis"] == "aws:secretsmanager:honuarawsse380460-it/redis-connection",
       aws_lambda_function.this.environment[0].variables["ConnectionStrings__DefaultConnection"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honuarawsse380460-it/connection-string-Ab12Cd",
     ])
     error_message = "Module secrets must be referenced by name unless the name ends in '-' plus six characters (ambiguous with an ARN suffix)."
@@ -224,7 +217,7 @@ run "release_cell_budget_is_known_at_plan" {
 # The same release cell on its per-run HTTPS name, and on a long customer
 # domain: the custom domain adds a HostValidation entry and Public__BaseUrl
 # (honua-io/honua-release#450). Both must keep the 256-byte margin.
-run "release_redis_on_cell_with_custom_domain_fits_with_margin" {
+run "release_cell_with_custom_domain_fits_with_margin" {
   command = plan
 
   override_resource {
@@ -233,8 +226,8 @@ run "release_redis_on_cell_with_custom_domain_fits_with_margin" {
     values = {
       arn = "arn:aws:acm:us-east-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"
       domain_validation_options = [{
-        domain_name           = "honuarawsse380460-aws-serverless-redis-on.cert.demo.honua.io"
-        resource_record_name  = "_abc.honuarawsse380460-aws-serverless-redis-on.cert.demo.honua.io."
+        domain_name           = "honuarawsse380460-aws-serverless-pg-state.cert.demo.honua.io"
+        resource_record_name  = "_abc.honuarawsse380460-aws-serverless-pg-state.cert.demo.honua.io."
         resource_record_type  = "CNAME"
         resource_record_value = "_def.acm-validations.aws."
       }]
@@ -242,12 +235,12 @@ run "release_redis_on_cell_with_custom_domain_fits_with_margin" {
   }
 
   variables {
-    domain_name     = "honuarawsse380460-aws-serverless-redis-on.cert.demo.honua.io"
+    domain_name     = "honuarawsse380460-aws-serverless-pg-state.cert.demo.honua.io"
     route53_zone_id = "Z089181827C9GKIKHXUTT"
   }
 
   assert {
-    condition     = local.lambda_environment["Public__BaseUrl"] == "https://honuarawsse380460-aws-serverless-redis-on.cert.demo.honua.io"
+    condition     = local.lambda_environment["Public__BaseUrl"] == "https://honuarawsse380460-aws-serverless-pg-state.cert.demo.honua.io"
     error_message = "The custom domain must render Public__BaseUrl."
   }
 
@@ -257,7 +250,7 @@ run "release_redis_on_cell_with_custom_domain_fits_with_margin" {
   }
 }
 
-run "release_redis_on_cell_on_a_long_customer_domain_fits" {
+run "release_cell_on_a_long_customer_domain_fits" {
   command = plan
 
   override_resource {
@@ -408,7 +401,7 @@ run "pro_license_on_top_of_every_feature_fits" {
 # Shared S3 file storage (file_storage_provider = AwsS3) adds FileStorage__Provider,
 # __AwsS3__BucketName, __AwsS3__Region and __AwsS3__KeyPrefix: 214 bytes with the
 # release bucket and the harness prefix release-cells/<name_prefix>. This is the
-# full release Redis-on cell (key ring, audit key, GP Batch, control-plane events,
+# full release cell (key ring, audit key, GP Batch, control-plane events,
 # the import threshold, one CORS origin, Studio end-user authorization, the two
 # release operation policy rules and the per-run custom domain) with it on. The
 # control-plane event functions carry no HTTP-serving settings
@@ -421,8 +414,8 @@ run "release_cell_with_shared_file_storage_fits" {
     values = {
       arn = "arn:aws:acm:us-east-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"
       domain_validation_options = [{
-        domain_name           = "honuarawsse380460-aws-serverless-redis-on.cert.demo.honua.io"
-        resource_record_name  = "_abc.honuarawsse380460-aws-serverless-redis-on.cert.demo.honua.io."
+        domain_name           = "honuarawsse380460-aws-serverless-pg-state.cert.demo.honua.io"
+        resource_record_name  = "_abc.honuarawsse380460-aws-serverless-pg-state.cert.demo.honua.io."
         resource_record_type  = "CNAME"
         resource_record_value = "_def.acm-validations.aws."
       }]
@@ -438,7 +431,7 @@ run "release_cell_with_shared_file_storage_fits" {
       { operation_id = "*", role = "scoped-admin-key", decision = "Allow", reason = "Release cell: scoped admin keys run typed operations" },
       { operation_id = "*", role = "admin", decision = "Allow", reason = "Release cell: bootstrap and full admins run typed operations" },
     ]
-    domain_name                     = "honuarawsse380460-aws-serverless-redis-on.cert.demo.honua.io"
+    domain_name                     = "honuarawsse380460-aws-serverless-pg-state.cert.demo.honua.io"
     route53_zone_id                 = "Z089181827C9GKIKHXUTT"
     file_storage_provider           = "AwsS3"
     file_storage_aws_s3_bucket_name = "release-cells-file-storage-123456789012"
@@ -523,12 +516,10 @@ run "oversized_environment_fails_at_plan" {
 }
 
 # Genuine-model serverless cell (honua-iac#282, honua-release#1061). The harness
-# turns Bedrock on for aws-serverless redis-on and redis-off and, once this root
-# declares studio_ai_proxy_limits, passes the canary sizes. That is the release
-# Redis-on shape (file storage, custom domain, RDS Proxy, control-plane events).
-# The four limits are published in the settings document: as Lambda environment
-# variables this shape measured 4155 bytes.
-run "release_redis_on_bedrock_canary_limits_fit" {
+# passes the canary sizes in studio_ai_proxy_limits. This test combines file
+# storage, a custom domain, RDS Proxy and control-plane events. The four limits
+# go into the settings document to preserve Lambda environment headroom.
+run "release_bedrock_canary_limits_fit" {
   # Bedrock, the proxy, and file storage each change the retained settings
   # document. A fresh state keeps this plan from trying to destroy the one
   # the earlier runs published. Apply, like the file-storage and RDS Proxy
@@ -549,8 +540,8 @@ run "release_redis_on_bedrock_canary_limits_fit" {
     values = {
       arn = "arn:aws:acm:us-east-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"
       domain_validation_options = [{
-        domain_name           = "honuarawsse380460-aws-serverless-redis-on.cert.demo.honua.io"
-        resource_record_name  = "_abc.honuarawsse380460-aws-serverless-redis-on.cert.demo.honua.io."
+        domain_name           = "honuarawsse380460-aws-serverless-pg-state.cert.demo.honua.io"
+        resource_record_name  = "_abc.honuarawsse380460-aws-serverless-pg-state.cert.demo.honua.io."
         resource_record_type  = "CNAME"
         resource_record_value = "_def.acm-validations.aws."
       }]
@@ -572,7 +563,7 @@ run "release_redis_on_bedrock_canary_limits_fit" {
       { operation_id = "*", role = "scoped-admin-key", decision = "Allow", reason = "Release cell: scoped admin keys run typed operations" },
       { operation_id = "*", role = "admin", decision = "Allow", reason = "Release cell: bootstrap and full admins run typed operations" },
     ]
-    domain_name                     = "honuarawsse380460-aws-serverless-redis-on.cert.demo.honua.io"
+    domain_name                     = "honuarawsse380460-aws-serverless-pg-state.cert.demo.honua.io"
     route53_zone_id                 = "Z089181827C9GKIKHXUTT"
     file_storage_provider           = "AwsS3"
     file_storage_aws_s3_bucket_name = "release-cells-file-storage-123456789012"
@@ -588,6 +579,6 @@ run "release_redis_on_bedrock_canary_limits_fit" {
       nonsensitive(sum([for k, v in aws_lambda_function.control_plane_tick[0].environment[0].variables : length(k) + length(v) + 6]) + 1) <= 4096 &&
       length([for key in keys(aws_lambda_function.control_plane_tick[0].environment[0].variables) : key if startswith(key, "StudioAiProxy__Max")]) == 0
     )
-    error_message = "The Bedrock redis-on cell with canary proxy limits is ${nonsensitive(sum([for k, v in aws_lambda_function.this.environment[0].variables : length(k) + length(v) + 6]) + 1)} bytes on the API and ${nonsensitive(sum([for k, v in aws_lambda_function.control_plane_tick[0].environment[0].variables : length(k) + length(v) + 6]) + 1)} bytes on the scheduled tick; both must stay within 4096, the limits must be in the settings document, and neither function may carry StudioAiProxy__Max* environment variables."
+    error_message = "The Bedrock release fixture with canary proxy limits is ${nonsensitive(sum([for k, v in aws_lambda_function.this.environment[0].variables : length(k) + length(v) + 6]) + 1)} bytes on the API and ${nonsensitive(sum([for k, v in aws_lambda_function.control_plane_tick[0].environment[0].variables : length(k) + length(v) + 6]) + 1)} bytes on the scheduled tick; both must stay within 4096, the limits must be in the settings document, and neither function may carry StudioAiProxy__Max* environment variables."
   }
 }

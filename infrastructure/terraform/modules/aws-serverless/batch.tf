@@ -175,7 +175,7 @@ resource "aws_iam_role" "batch_job" {
 }
 
 # Standalone GDAL reads only the optional license envelope and trust map.
-# The full Server also resolves the database, admin, Redis and audit references.
+# The full Server also resolves the database, admin and audit references.
 resource "aws_iam_role_policy" "batch_job_secrets" {
   count = local.gp_batch_enabled && (!local.gp_batch_uses_standalone_gdal || local.pro_license_enabled) ? 1 : 0
   name  = "${local.gp_batch_name}-job-secrets"
@@ -187,11 +187,10 @@ resource "aws_iam_role_policy" "batch_job_secrets" {
       Action = ["secretsmanager:GetSecretValue"]
       Resource = concat(
         compact([local.pro_license_effective_secret_arn, local.pro_license_trusted_keys_secret_arn]),
-        local.gp_batch_uses_standalone_gdal ? [] : concat(compact([
+        local.gp_batch_uses_standalone_gdal ? [] : concat([
           local.runtime_connection_secret.arn,
           aws_secretsmanager_secret.admin_password.arn,
-          local.redis_enabled ? aws_secretsmanager_secret.redis_connection[0].arn : null
-        ]), local.audit_chain_key_secret_arns)
+        ], local.audit_chain_key_secret_arns)
       )
       }], !local.gp_batch_uses_standalone_gdal && length(local.audit_chain_key_kms_key_arns) > 0 ? [{
       Effect   = "Allow"
@@ -250,9 +249,8 @@ resource "aws_iam_role_policy" "batch_job_s3" {
   })
 }
 
-# Security group — egress only (DB + Redis + HTTPS for ECR/Secrets/S3).
-# The GP container needs the same DB and Redis reach as the Lambda; ingress to
-# RDS is granted below, ingress to module-managed Redis on aws_security_group.redis.
+# Security group with PostgreSQL and HTTPS egress (ECR, Secrets Manager, S3 and CloudWatch).
+# The GP container uses the same PostgreSQL egress rules as the API Lambda.
 
 #checkov:skip=CKV2_AWS_5: Security group is attached to Batch Fargate tasks via the compute environment.
 resource "aws_security_group" "batch" {
@@ -270,19 +268,6 @@ resource "aws_security_group" "batch" {
       to_port     = local.db_port
       protocol    = "tcp"
       cidr_blocks = egress.value.cidr_blocks
-    }
-  }
-
-  # The GP worker reports job state through the same durable Redis job store
-  # the Lambda uses, so it needs the same Redis reach (mirrors the Lambda SG).
-  dynamic "egress" {
-    for_each = local.redis_enabled ? [1] : []
-    content {
-      description = "Redis access"
-      from_port   = var.redis_port
-      to_port     = var.redis_port
-      protocol    = "tcp"
-      cidr_blocks = local.redis_egress_cidrs
     }
   }
 
@@ -437,7 +422,6 @@ resource "aws_batch_job_definition" "gp" {
           local.operations_policy_environment,
           local.request_secret_reference_environment,
           local.request_secret_reference_batch_values,
-          local.redis_secret_environment,
         ),
         local.gp_batch_custody_environment,
         local.file_storage_environment,

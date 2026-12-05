@@ -128,7 +128,6 @@ variables {
   image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
 
-  redis_enabled = false
 }
 
 run "unbounded_concurrency_keeps_the_previous_cap" {
@@ -322,37 +321,4 @@ run "safety_fraction_out_of_range_is_rejected" {
   }
 
   expect_failures = [var.db_connection_safety_fraction]
-}
-
-# Redis client timeouts (README: Redis connections): the module-built string
-# carries explicit connectTimeout, syncTimeout and keepAlive; a caller's
-# string is stored unchanged. The value lives in Secrets Manager, not in the
-# 4 KB Lambda environment.
-run "module_built_redis_string_carries_client_timeouts" {
-  command = apply
-
-  variables {
-    redis_enabled = true
-    # checkov:skip=CKV_SECRET_6: Synthetic test-only Redis token for mocked providers, not a credential.
-    redis_auth_token = "SyntheticRedisToken0123456789abcdef"
-  }
-
-  assert {
-    condition     = endswith(aws_secretsmanager_secret_version.redis_connection[0].secret_string, ",ssl=true,connectTimeout=10000,syncTimeout=10000,keepAlive=60")
-    error_message = "The module-built Redis string must end with the serverless client timeouts."
-  }
-}
-
-run "caller_redis_string_is_not_rewritten" {
-  command = apply
-
-  variables {
-    redis_connection_string = "redis.example.internal:6379,password=test,ssl=true"
-    redis_connection_cidrs  = ["10.0.0.0/16"]
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_version.redis_connection[0].secret_string == "redis.example.internal:6379,password=test,ssl=true"
-    error_message = "A caller-supplied Redis connection string must be stored unchanged."
-  }
 }

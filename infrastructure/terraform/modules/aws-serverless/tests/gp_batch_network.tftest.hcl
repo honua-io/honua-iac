@@ -121,64 +121,12 @@ variables {
   image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
 
-  # ElastiCache validates the auth token in-provider and the random provider is
-  # mocked here, so supply one explicitly instead of auto-generating it.
-  redis_auth_token = "aaaaAAAA1111&&&&aaaaAAAA1111&&&&"
 
   enable_gp_batch = true
 }
 
-run "redis_on_gp_job_carries_redis_reference" {
+run "gp_job_uses_postgresql_state" {
   command = apply
-
-  variables {
-    redis_enabled = true
-  }
-
-  assert {
-    condition = alltrue([
-      for tier, jd in aws_batch_job_definition.gp :
-      # Same secret: the job definition by ARN, the Lambda by name (4 KB environment cap).
-      one([for e in jsondecode(jd.container_properties).environment : e.value if e.name == "ConnectionStrings__redis"]) == "aws:secretsmanager:${aws_secretsmanager_secret.redis_connection[0].arn}"
-    ])
-    error_message = "Every GP job-definition tier must carry the same ConnectionStrings__redis reference as the Lambda."
-  }
-
-  assert {
-    condition     = aws_lambda_function.this.environment[0].variables["ConnectionStrings__redis"] == "aws:secretsmanager:${aws_secretsmanager_secret.redis_connection[0].name}"
-    error_message = "The Lambda must reference the same Redis secret, by name."
-  }
-
-  assert {
-    condition = alltrue([
-      for tier, jd in aws_batch_job_definition.gp :
-      startswith(one([for e in jsondecode(jd.container_properties).environment : e.value if e.name == "ConnectionStrings__redis"]), "aws:secretsmanager:")
-    ])
-    error_message = "The GP job must receive Redis as an aws:secretsmanager: reference, never the connection string."
-  }
-
-  assert {
-    condition     = length([for e in aws_security_group.batch[0].egress : e if e.from_port == 6379 && e.to_port == 6379]) == 1
-    error_message = "The GP Batch security group must allow egress to Redis."
-  }
-
-  assert {
-    condition     = contains(flatten([for i in aws_security_group.redis[0].ingress : i.security_groups if i.from_port == 6379]), aws_security_group.batch[0].id)
-    error_message = "The module-managed Redis security group must admit the GP Batch security group."
-  }
-
-  assert {
-    condition     = local.db_port == 5432 && length([for rule in aws_security_group.batch[0].egress : rule if rule.description == "PostgreSQL access"]) == 1 && alltrue([for rule in aws_security_group.batch[0].egress : rule.from_port == 5432 && rule.to_port == 5432 if rule.description == "PostgreSQL access"])
-    error_message = "GP Batch must retain narrow port 5432 egress for the module-managed database."
-  }
-}
-
-run "redis_off_gp_job_omits_redis_reference" {
-  command = apply
-
-  variables {
-    redis_enabled = false
-  }
 
   assert {
     condition = alltrue([
@@ -187,7 +135,7 @@ run "redis_off_gp_job_omits_redis_reference" {
         if contains(["ConnectionStrings__redis", "Operations__SecretChannel__KeyRingCertificatePkcs12"], e.name)
       ]) == 0
     ])
-    error_message = "Redis-off GP jobs must carry no Redis connection reference."
+    error_message = "GP jobs must omit both the retired Redis reference and the key-ring certificate."
   }
 
   assert {
@@ -195,12 +143,17 @@ run "redis_off_gp_job_omits_redis_reference" {
       flatten([for s in jsondecode(aws_iam_role_policy.batch_job_secrets[0].policy).Statement : s.Resource]),
       "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
     )
-    error_message = "Redis-off must not grant the GP job role read on the unused certificate secret."
+    error_message = "The GP job role must exclude the retired certificate secret."
   }
 
   assert {
     condition     = length([for e in aws_security_group.batch[0].egress : e if e.from_port == 6379]) == 0
-    error_message = "Redis-off must not open Redis egress from the GP Batch security group."
+    error_message = "The GP Batch security group must omit port 6379 egress."
+  }
+
+  assert {
+    condition     = local.db_port == 5432 && length([for rule in aws_security_group.batch[0].egress : rule if rule.description == "PostgreSQL access"]) == 1 && alltrue([for rule in aws_security_group.batch[0].egress : rule.from_port == 5432 && rule.to_port == 5432 if rule.description == "PostgreSQL access"])
+    error_message = "GP Batch must retain narrow port 5432 egress for the module-managed database."
   }
 }
 

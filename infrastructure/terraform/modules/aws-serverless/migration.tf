@@ -1,5 +1,5 @@
 # Opt-in until matching migration images and cloud execution are qualified.
-# A migration function has no HTTP trigger, Redis credentials, license, admin
+# A migration function has no HTTP trigger, license, admin
 # API password, wrapping key access, or authority to promote a serving alias.
 data "aws_partition" "current" {}
 

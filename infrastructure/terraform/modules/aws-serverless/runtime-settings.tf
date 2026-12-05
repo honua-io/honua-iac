@@ -5,7 +5,7 @@
 # (local.db_proxy_settings_document, rds-proxy.tf); without the proxy the
 # document is unchanged.
 # studio_ai_proxy_limits, with Bedrock on, adds StudioAiProxy:Max* (bedrock.tf).
-# Those limits do not fit in the Lambda environment on the Redis-on cell.
+# Keeping these limits in the settings document saves space in the 4 KiB Lambda environment.
 # This document contains configuration identifiers, not credential material.
 # Pin each function version to its document version so rolling back a function
 # does not silently read a newer deployment target configuration.

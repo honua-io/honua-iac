@@ -1,15 +1,21 @@
 # AWS serverless root (Lambda + optional GP on Batch)
 
 Deployable root for the `modules/aws-serverless` module: Honua on AWS Lambda
-behind API Gateway, with RDS PostgreSQL/PostGIS, optional ElastiCache Redis and,
-when `enable_gp_batch = true`, geoprocessing/import jobs on a scale-to-zero AWS
-Batch (Fargate Spot) queue. Lambda plus Batch is the 2026.1 Lambda+Batch cell.
+behind API Gateway with RDS PostgreSQL/PostGIS and two AWS KMS wrapping keys. Set
+`enable_gp_batch = true` for geoprocessing and import jobs on a scale-to-zero
+AWS Batch (Fargate Spot) queue. Lambda plus Batch is the 2026.1 Lambda+Batch cell.
 
 ```bash
 cp terraform.tfvars.example terraform.tfvars   # fill in image + secrets
 terraform init
 terraform plan -var-file=presets/small.tfvars.example
 ```
+
+Fresh deployments use PostgreSQL for durable Honua state. Terraform rejects
+Redis provisioning, external Redis endpoints and Redis egress CIDRs. For a
+stack created by an earlier Redis-enabled revision, retain that revision and
+its exact inputs and state for teardown. Provision a fresh stack in separate
+state. See [existing Redis deployments](../../modules/aws-serverless/README.md#existing-deployments-that-use-redis).
 
 ## Agent handoff
 
@@ -141,7 +147,7 @@ Studio content, and a non-admin gets HTTP 403 from routes such as
 
 | Variable | Default | Notes |
 |----------|---------|-------|
-| `import_background_job_threshold_bytes` | `null` | Upload size in bytes above which honua-server runs an import as a background job instead of inline. Rendered as `Import__Limits__BackgroundJobThresholdBytes` on the API Lambda and the GP Batch job definitions (not on the control-plane event functions, which serve no uploads); `null` renders nothing and keeps the server default (100 MiB). Must be a whole number greater than 0. Adds about 57 bytes to each Lambda environment. The release harness sets `67108864` (64 MiB) on Redis-on cells so the S10 large-import fixture has a background window under the 100 MiB staging cap. |
+| `import_background_job_threshold_bytes` | `null` | Upload size in bytes above which honua-server runs an import as a background job instead of inline. Rendered as `Import__Limits__BackgroundJobThresholdBytes` on the API Lambda and the GP Batch job definitions (not on the control-plane event functions, which serve no uploads); `null` renders nothing and keeps the server default (100 MiB). Must be a whole number greater than 0. Adds about 57 bytes to each Lambda environment. A value of `67108864` (64 MiB) leaves a background import window under a 100 MiB staging cap. |
 | `layer_publishing_materialization_timeout_seconds` | `null` | Budget, in whole seconds (1–3600), for the canonical snapshot copy a layer publish makes; rendered as `LayerPublishing__MaterializationTimeoutSeconds` through the root's `additional_env` on the server processes. `null` renders nothing and keeps honua-server's default (300 s). Adds about 50 bytes to each Lambda environment when set. **Known issue (2026.1-rc.2, honua-server#6917):** publishing a very large layer (about 300,000 features or more) can exceed the default budget and fail; set `600`. |
 
 ## Shared file storage (background imports on GP Batch)
@@ -153,16 +159,10 @@ Studio content, and a non-admin gets HTTP 403 from routes such as
 | `file_storage_aws_s3_region` | `""` (→ `region`) | Region of the bucket, rendered as `FileStorage__AwsS3__Region`. |
 | `file_storage_aws_s3_key_prefix` | `honua` | Object-key prefix; the object grants are scoped to `<bucket>/<prefix>/*`. |
 
-The settings add about 214 bytes to each Lambda environment. On the full release
-Redis-on cell (custom domain, operation policy rules, control-plane events) the
-API function measures 4077 bytes, under Lambda's 4 KB cap with 19 bytes to
-spare, and the control-plane event functions (which carry no HTTP-only
-settings) 3787-3793; see the module README, "Lambda environment budget". Outputs
-`file_storage_shared` and `file_storage_environment_rendered` report what each
-process carries. The release harness passes `file_storage_provider`,
-`file_storage_aws_s3_bucket_name` and `file_storage_aws_s3_key_prefix` on
-Redis-on cells (`REDIS_ON_SCALE_INPUTS`) only when the root declares every
-input in that set.
+The settings add about 214 bytes to each Lambda environment. The plan checks the
+4 KiB environment limit. Outputs `file_storage_shared` and
+`file_storage_environment_rendered` report the storage configuration for each
+workload. See [Lambda environment budget](../../modules/aws-serverless/README.md#lambda-environment-budget).
 
 ## Migrations on the serverless root
 
@@ -212,7 +212,7 @@ serving deployment proceeds. This is an explicit operator action, not an
 automatic retry or a live AWS qualification claim.
 
 The migration role can read only the direct database secret's pinned version; it
-has no admin/Redis/license secret or alias-update authority. Reused VPCs and
+has no admin or license secret access or alias-update authority. Reused VPCs and
 module-created no-NAT VPCs reuse the custom-code Secrets Manager endpoint or
 create a dedicated endpoint. A reused VPC's NAT routing is unknown to this
 module, even when `enable_nat_gateway` retains its default. Set

@@ -48,9 +48,6 @@ module "honua" {
   rds_proxy_idle_client_timeout_seconds       = var.rds_proxy_idle_client_timeout_seconds
   rds_proxy_max_idle_connections_percent      = var.rds_proxy_max_idle_connections_percent
   rds_proxy_connection_borrow_timeout_seconds = var.rds_proxy_connection_borrow_timeout_seconds
-  redis_enabled                               = var.redis_enabled
-  redis_connection_string                     = var.redis_connection_string
-  redis_connection_cidrs                      = var.redis_connection_cidrs
   skip_migrations                             = var.skip_migrations
   serving_closed                              = var.serving_closed
   migration_image                             = var.migration_image
@@ -59,7 +56,6 @@ module "honua" {
   migration_create_secretsmanager_endpoint    = var.migration_create_secretsmanager_endpoint
   tags                                        = var.tags
 
-  # Required with Redis: the Lambda receives only an aws:secretsmanager: reference.
 
   # Recommended: audit rows are hash-chained under this key (reference only).
   audit_chain_key_secret_arn         = var.audit_chain_key_secret_arn
@@ -218,11 +214,6 @@ output "db_endpoint" {
 output "admin_password_secret_arn" {
   description = "Secrets Manager ARN for the admin password."
   value       = module.honua.admin_password_secret_arn
-}
-
-output "redis_connection_string" {
-  value     = module.honua.redis_connection_string
-  sensitive = true
 }
 
 output "licensing_mode" {

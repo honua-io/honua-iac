@@ -1,8 +1,6 @@
 # Import background-job threshold (import_background_job_threshold_bytes).
 #
-# The release harness passes import_background_job_threshold_bytes=67108864 on
-# the Redis-on cells when the root declares it (honua-release#548, S10
-# large-import), so an upload between 64 MiB and the 100 MiB staging cap runs
+# A 64 MiB threshold lets an upload below the 100 MiB staging cap run
 # as a background import. The root passes it to the module, which renders
 # Import__Limits__BackgroundJobThresholdBytes on every server process; null
 # (default) renders nothing and keeps the server default (100 MiB).
@@ -121,10 +119,8 @@ variables {
   honua_image_uri      = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   honua_admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
   # checkov:skip=CKV_SECRET_6: Synthetic test-only database password for mocked providers, not a credential.
-  db_password      = "Synthetic-Terraform-Test-Db-4721aA1"
-  redis_enabled    = true
-  redis_auth_token = "aaaaAAAA1111&&&&aaaaAAAA1111&&&&"
-  enable_postgis   = false
+  db_password    = "Synthetic-Terraform-Test-Db-4721aA1"
+  enable_postgis = false
 }
 
 

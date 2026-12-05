@@ -16,7 +16,7 @@
 #
 # Both handlers live in the SAME server image as the API Lambda and select their
 # behaviour via HONUA_CONTROL_PLANE_LAMBDA_HANDLER (batch-event | backstop). They
-# compose DI identically to the API host (same DB connection, Redis connection,
+# compose DI identically to the API host (same database connection,
 # admin secret references and managed key ARNs) so the reconcile host can read state and persist
 # transitions exactly as the API host would, plus ControlPlane__TriggerMode=Event
 # to switch the server off its in-process timer.
@@ -151,7 +151,7 @@ resource "aws_iam_role_policy_attachment" "control_plane_events_vpc" {
 }
 
 # Same secret grants the API host gets (local.lambda_secret_arns: DB connection
-# string, admin password, optional Redis connection, Pro license and audit-chain
+# string, admin password, Pro license and audit-chain
 # key) so the reconcile host builds its DI exactly like
 # the API host, plus batch:DescribeJobs to observe Batch job transitions.
 #checkov:skip=CKV_AWS_355: KMS Decrypt/GenerateDataKey target the AWS-managed Secrets Manager key, whose ARN is not knowable in-module; no CMK var/resource exists to scope the resource to.
@@ -183,7 +183,7 @@ resource "aws_iam_role_policy" "control_plane_events" {
         Resource = ["*"]
       },
       {
-        # The connection-string / admin-password secrets and the redis connection
+        # The connection-string and admin-password secrets
         # are encrypted with the AWS-managed Secrets Manager KMS key (no CMK is
         # provisioned here). The AWS-managed key ARN is outside this module.
         # Direct KMS custody calls use a separate, context-scoped role policy.
@@ -253,7 +253,7 @@ resource "aws_cloudwatch_log_group" "control_plane_backstop" {
 
 # Reconcile Lambda — the EventBridge "Batch Job State Change" target
 # (HONUA_CONTROL_PLANE_LAMBDA_HANDLER=batch-event). Same image, VPC, security
-# group, and DI env as the API Lambda so it can reach Redis + Postgres.
+# group, and DI env as the API Lambda so it can reach PostgreSQL.
 
 #checkov:skip=CKV_AWS_50: X-Ray tracing is optional and can be enabled by the deployment environment.
 #checkov:skip=CKV_AWS_116: DLQ wiring is environment-specific and not required for every deployment target.
@@ -320,7 +320,6 @@ resource "aws_lambda_function" "control_plane_reconcile" {
     null_resource.db_role_session_defaults,
     aws_secretsmanager_secret_version.admin_password,
     aws_secretsmanager_secret_version.runtime_settings,
-    aws_secretsmanager_secret_version.redis_connection,
     aws_secretsmanager_secret_version.pro_license
   ]
 
@@ -396,7 +395,6 @@ resource "aws_lambda_function" "control_plane_backstop" {
     null_resource.db_role_session_defaults,
     aws_secretsmanager_secret_version.admin_password,
     aws_secretsmanager_secret_version.runtime_settings,
-    aws_secretsmanager_secret_version.redis_connection,
     aws_secretsmanager_secret_version.pro_license
   ]
 
@@ -486,7 +484,6 @@ resource "aws_lambda_function" "control_plane_tick" {
     null_resource.db_role_session_defaults,
     aws_secretsmanager_secret_version.admin_password,
     aws_secretsmanager_secret_version.runtime_settings,
-    aws_secretsmanager_secret_version.redis_connection,
     aws_secretsmanager_secret_version.pro_license
   ]
 

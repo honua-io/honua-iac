@@ -147,9 +147,6 @@ variables {
   # checkov:skip=CKV_SECRET_6: Synthetic test-only database password.
   db_password = "Synthetic-Terraform-Test-Db-4721aA1"
 
-  # ElastiCache validates the auth token in-provider and the random provider is
-  # mocked here, so supply one explicitly instead of auto-generating it.
-  redis_auth_token = "aaaaAAAA1111&&&&aaaaAAAA1111&&&&"
 
 }
 

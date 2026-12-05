@@ -430,6 +430,15 @@ variable "additional_env" {
     ]))) == 0
     error_message = "Set the audit-chain key and static OIDC signing key through audit_chain_key_secret_arn and oidc_static_jwt. Key material belongs in Secrets Manager."
   }
+  validation {
+    condition = alltrue([
+      for name in keys(var.additional_env) : !can(regex(
+        "^((aspnetcore_|dotnet_)?connectionstrings__|[a-z]+connstr_)redis$",
+        lower(replace(name, ":", "__"))
+      ))
+    ])
+    error_message = "A Redis connection string cannot be supplied in additional_env. Use PostgreSQL for durable Honua state."
+  }
 }
 
 variable "operations_policy_rules" {
@@ -519,35 +528,27 @@ variable "file_storage_aws_s3_key_prefix" {
 }
 
 variable "redis_connection_string" {
-  description = "Redis connection string for multi-node mode. Leave empty to create Redis."
+  description = "Retired input. Omit this setting or leave it at its default."
   type        = string
   default     = ""
-  sensitive   = true
-}
-
-variable "redis_connection_cidrs" {
-  description = "Trusted CIDR ranges allowed for Redis egress when reusing an existing Redis endpoint."
-  type        = list(string)
-  default     = []
-}
-
-variable "redis_auth_token" {
-  description = "Redis auth token (used when creating Redis). Leave empty to auto-generate. Must be 16-128 characters using letters, digits, or ElastiCache-supported special characters (!&#$^<>-)."
-  type        = string
-  default     = ""
+  nullable    = false
   sensitive   = true
 
   validation {
-    condition = var.redis_auth_token == "" || (
-      length(var.redis_auth_token) >= 16 &&
-      length(var.redis_auth_token) <= 128 &&
-      can(regex("^[A-Za-z0-9!&#$^<>-]+$", var.redis_auth_token)) &&
-      length([
-        for pattern in ["[A-Z]", "[a-z]", "[0-9]", "[!&#$^<>-]"] : pattern
-        if can(regex(pattern, var.redis_auth_token))
-      ]) >= 3
-    )
-    error_message = "redis_auth_token must be 16-128 characters, contain only letters, digits, or !&#$^<>-, and use at least three character classes."
+    condition     = var.redis_connection_string == ""
+    error_message = "An external Redis endpoint is unsupported for AWS serverless. Use PostgreSQL for durable Honua state."
+  }
+}
+
+variable "redis_connection_cidrs" {
+  description = "Retired input. Omit this setting or leave it at its default."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = length(var.redis_connection_cidrs) == 0
+    error_message = "Redis egress CIDRs are unsupported for AWS serverless. Remove redis_connection_cidrs."
   }
 }
 
@@ -582,39 +583,15 @@ variable "audit_chain_key_secret_arn" {
 }
 
 variable "redis_enabled" {
-  description = "Provision Redis (ElastiCache) for multi-node mode."
+  description = "Retired input. Omit this setting or leave it at its default."
   type        = bool
   default     = false
-}
+  nullable    = false
 
-variable "redis_node_type" {
-  description = "ElastiCache node type."
-  type        = string
-  default     = "cache.t3.micro"
-}
-
-variable "redis_engine_version" {
-  description = "Redis engine version."
-  type        = string
-  default     = "7.0"
-}
-
-variable "redis_parameter_group_name" {
-  description = "Redis parameter group name."
-  type        = string
-  default     = "default.redis7"
-}
-
-variable "redis_num_cache_clusters" {
-  description = "Number of cache clusters in the replication group. Use 1 for lowest-cost validation; use >=2 for HA failover."
-  type        = number
-  default     = 1
-}
-
-variable "redis_port" {
-  description = "Redis port."
-  type        = number
-  default     = 6379
+  validation {
+    condition     = var.redis_enabled == false
+    error_message = "Provisioning Redis is unsupported for AWS serverless. Use PostgreSQL for durable Honua state."
+  }
 }
 
 variable "log_retention_days" {
@@ -1319,7 +1296,7 @@ variable "bedrock_ai_timeout_seconds" {
 }
 
 variable "studio_ai_proxy_limits" {
-  description = "Optional Studio AI proxy size limits, published in the runtime settings document only when Bedrock is enabled. Null fields keep the server defaults (MaxPromptCharacters 128000, MaxRequestBytes/MaxEventBytes/MaxResponseBytes per StudioAiProxyConfiguration). The genuine-model canary raises all four; the release harness passes this object when the root declares it. The Lambda environment cannot hold the four variables on the Redis-on cell."
+  description = "Optional Studio AI proxy size limits, published in the runtime settings document only when Bedrock is enabled. Null fields keep the server defaults (MaxPromptCharacters 128000, MaxRequestBytes/MaxEventBytes/MaxResponseBytes per StudioAiProxyConfiguration). The genuine-model canary raises all four; the release harness passes this object when the root declares it."
   type = object({
     max_prompt_characters = optional(number)
     max_request_bytes     = optional(number)
@@ -1651,43 +1628,5 @@ variable "rds_proxy_idle_client_timeout_seconds" {
   validation {
     condition     = var.rds_proxy_idle_client_timeout_seconds >= 1 && var.rds_proxy_idle_client_timeout_seconds <= 28800 && floor(var.rds_proxy_idle_client_timeout_seconds) == var.rds_proxy_idle_client_timeout_seconds
     error_message = "rds_proxy_idle_client_timeout_seconds must be a whole number from 1 to 28800."
-  }
-}
-
-# --- Redis client timeouts (README: Redis connections) ---
-
-variable "redis_connect_timeout_ms" {
-  description = "connectTimeout (milliseconds) appended to the Redis connection string this module builds. Default 10000 ms: a cold Lambda instance opens its first TLS connection during startup, often in parallel with the database. Not applied to a caller-supplied redis_connection_string."
-  type        = number
-  default     = 10000
-  nullable    = false
-
-  validation {
-    condition     = var.redis_connect_timeout_ms >= 1000 && var.redis_connect_timeout_ms <= 60000 && floor(var.redis_connect_timeout_ms) == var.redis_connect_timeout_ms
-    error_message = "redis_connect_timeout_ms must be a whole number from 1000 to 60000."
-  }
-}
-
-variable "redis_sync_timeout_ms" {
-  description = "syncTimeout (milliseconds) appended to the Redis connection string this module builds. Default 10000, twice the StackExchange.Redis default of 5000, which has timed out under load (honua-server PR #4967). Not applied to a caller-supplied redis_connection_string."
-  type        = number
-  default     = 10000
-  nullable    = false
-
-  validation {
-    condition     = var.redis_sync_timeout_ms >= 1000 && var.redis_sync_timeout_ms <= 60000 && floor(var.redis_sync_timeout_ms) == var.redis_sync_timeout_ms
-    error_message = "redis_sync_timeout_ms must be a whole number from 1000 to 60000."
-  }
-}
-
-variable "redis_keep_alive_seconds" {
-  description = "keepAlive (seconds) appended to the Redis connection string this module builds, below the server-side idle timeout so idle connections are not dropped. Not applied to a caller-supplied redis_connection_string."
-  type        = number
-  default     = 60
-  nullable    = false
-
-  validation {
-    condition     = var.redis_keep_alive_seconds >= 1 && var.redis_keep_alive_seconds <= 300 && floor(var.redis_keep_alive_seconds) == var.redis_keep_alive_seconds
-    error_message = "redis_keep_alive_seconds must be a whole number from 1 to 300."
   }
 }

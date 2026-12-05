@@ -207,8 +207,6 @@ locals {
 
   operator_contract_secret_refs      = module.honua.operator_contract_facts.secret_refs
   operator_contract_secret_registry  = module.honua.operator_contract_facts.secret_registry
-  operator_contract_redis_secret_arn = lookup(local.operator_contract_secret_refs, "redis_connection", null)
-  operator_contract_cache_enabled    = local.operator_contract_redis_secret_arn != null
   operator_contract_database_managed = module.honua.operator_contract_facts.database_managed
 
   operator_contract_deployment_base = {
@@ -269,9 +267,9 @@ locals {
         secret_ref = module.honua.runtime_db_connection_secret_arn
       }
       cache = {
-        kind       = module.honua.operator_contract_facts.cache_kind
-        enabled    = local.operator_contract_cache_enabled
-        secret_ref = local.operator_contract_redis_secret_arn
+        kind       = "none"
+        enabled    = false
+        secret_ref = null
       }
       ingress = {
         kind            = "aws-apigatewayv2-http"
@@ -369,7 +367,7 @@ locals {
       ingress_deletion_protection = false
       ingress_access_logs_enabled = true
       database_managed            = local.operator_contract_database_managed
-      cache_enabled               = local.operator_contract_cache_enabled
+      cache_enabled               = false
     }
     grouping = {
       resource_group = module.honua.operator_contract_facts.resource_group

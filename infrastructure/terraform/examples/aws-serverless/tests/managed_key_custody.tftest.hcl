@@ -116,29 +116,18 @@ variables {
   enable_postgis = false
 }
 
-run "custody_with_cache_disabled" {
+run "fresh_install_custody" {
   command = apply
-  variables { redis_enabled = false }
   assert {
     condition = (
       output.deploy_contract.key_custody.provider == "aws-kms" &&
       output.deploy_contract.key_custody.key_ring_key_arn == var.managed_key_custody.key_ring_key_arn &&
       output.deploy_contract.key_custody.connection_key_arn == var.managed_key_custody.connection_key_arn &&
-      !contains(keys(output.deploy_contract.secret_refs), "operation_key_ring_certificate")
-    )
-    error_message = "The deployed application requires both retained KMS wrapping keys."
-  }
-}
-
-run "custody_with_cache_enabled" {
-  command = apply
-  variables { redis_enabled = true }
-  assert {
-    condition = (
-      output.deploy_contract.key_custody.provider == "aws-kms" &&
-      output.deploy_contract.key_custody.key_ring_key_arn == var.managed_key_custody.key_ring_key_arn &&
-      output.deploy_contract.key_custody.connection_key_arn == var.managed_key_custody.connection_key_arn &&
-      !contains(keys(output.deploy_contract.secret_refs), "operation_key_ring_certificate")
+      !contains(keys(output.deploy_contract.secret_refs), "operation_key_ring_certificate") &&
+      !contains(keys(output.deploy_contract.secret_refs), "redis_connection") &&
+      output.deployment_contract.dependencies.cache.kind == "none" &&
+      !output.deployment_contract.dependencies.cache.enabled &&
+      output.deployment_contract.dependencies.cache.secret_ref == null
     )
     error_message = "The deployed application requires both retained KMS wrapping keys."
   }
@@ -170,7 +159,6 @@ run "deploy_contract_lists_the_audit_chain_key" {
   command = apply
 
   variables {
-    redis_enabled              = false
     audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
   }
 
@@ -178,4 +166,22 @@ run "deploy_contract_lists_the_audit_chain_key" {
     condition     = output.deploy_contract.secret_refs["audit_chain_key"] == "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
     error_message = "The deploy contract must advertise the operator-owned audit-chain key."
   }
+}
+
+run "reject_redis_enabled" {
+  command = plan
+  variables { redis_enabled = true }
+  expect_failures = [var.redis_enabled]
+}
+
+run "reject_redis_connection_string" {
+  command = plan
+  variables { redis_connection_string = "redis.example.internal:6379,ssl=true" }
+  expect_failures = [var.redis_connection_string]
+}
+
+run "reject_redis_connection_cidrs" {
+  command = plan
+  variables { redis_connection_cidrs = ["10.0.0.0/16"] }
+  expect_failures = [var.redis_connection_cidrs]
 }

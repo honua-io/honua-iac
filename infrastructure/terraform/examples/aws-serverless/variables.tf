@@ -173,22 +173,40 @@ variable "audit_chain_key_secret_arn" {
 }
 
 variable "redis_enabled" {
-  description = "Provision ElastiCache Redis."
+  description = "Retired input. Omit this setting or leave it at its default."
   type        = bool
   default     = false
+  nullable    = false
+
+  validation {
+    condition     = var.redis_enabled == false
+    error_message = "Provisioning Redis is unsupported for AWS serverless. Use PostgreSQL for durable Honua state."
+  }
 }
 
 variable "redis_connection_string" {
-  description = "Existing Redis connection string to reuse."
+  description = "Retired input. Omit this setting or leave it at its default."
   type        = string
-  sensitive   = true
   default     = ""
+  nullable    = false
+  sensitive   = true
+
+  validation {
+    condition     = var.redis_connection_string == ""
+    error_message = "An external Redis endpoint is unsupported for AWS serverless. Use PostgreSQL for durable Honua state."
+  }
 }
 
 variable "redis_connection_cidrs" {
-  description = "Trusted CIDR ranges allowed for Redis egress when reusing an existing Redis endpoint."
+  description = "Retired input. Omit this setting or leave it at its default."
   type        = list(string)
   default     = []
+  nullable    = false
+
+  validation {
+    condition     = length(var.redis_connection_cidrs) == 0
+    error_message = "Redis egress CIDRs are unsupported for AWS serverless. Remove redis_connection_cidrs."
+  }
 }
 
 variable "migration_image" {
