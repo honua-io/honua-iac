@@ -165,6 +165,7 @@ jobs:
             "infrastructure/terraform/bootstrap/aws-gate-runtime"
             "infrastructure/terraform/bootstrap/aws-audit"
             "infrastructure/terraform/bootstrap/aws-light-runners"
+            "infrastructure/terraform/modules/aws-managed-key-custody"
             "infrastructure/terraform/bootstrap/aws-release-cells"
             "infrastructure/terraform/bootstrap/aws-validation-reaper"
             "infrastructure/terraform/bootstrap/aws-drift-plan"
@@ -359,6 +360,7 @@ jobs:
           terraform -chdir=infrastructure/terraform/bootstrap/aws-ci-events test -no-color
           python3 -m unittest discover -s infrastructure/terraform/bootstrap/aws-ci-events/lambda -p 'test_*.py'
           terraform -chdir=infrastructure/terraform/components/operator-host-access test -no-color
+          terraform -chdir=infrastructure/terraform/modules/aws-managed-key-custody test -no-color
           terraform -chdir=infrastructure/terraform/bootstrap/aws-release-cells test -no-color
           terraform -chdir=infrastructure/terraform/bootstrap/aws-validation-reaper test -no-color
           terraform -chdir=infrastructure/terraform/bootstrap/aws-drift-plan test -no-color

@@ -289,8 +289,8 @@ locals {
     github_oidc_role_arn = module.github_oidc.role_arn
   }
 
-  operator_contract_key_custody_projection = var.managed_key_custody == null ? {} : {
-    key_custody = merge(var.managed_key_custody, { provider = "aws-kms" })
+  operator_contract_key_custody_projection = module.managed_key_custody.keys == null ? {} : {
+    key_custody = merge(module.managed_key_custody.keys, { provider = "aws-kms" })
   }
 
   operator_contract_deployment_base = merge({

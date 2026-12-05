@@ -54,8 +54,8 @@ locals {
   }
   ecs_alb_honua_environment = {
     Operations__SecretChannel__KeyRingProvider        = "AwsKms"
-    Operations__SecretChannel__AwsKmsKeyArn           = var.managed_key_custody.key_ring_key_arn
-    Operations__SecretChannel__AwsKmsConnectionKeyArn = var.managed_key_custody.connection_key_arn
+    Operations__SecretChannel__AwsKmsKeyArn           = module.managed_key_custody.keys.key_ring_key_arn
+    Operations__SecretChannel__AwsKmsConnectionKeyArn = module.managed_key_custody.keys.connection_key_arn
     HONUA_ADMIN_UI                                    = "false"
     HONUA_SERVE_ADMIN_UI                              = "false"
     HONUA_OBSERVABILITY                               = "true"

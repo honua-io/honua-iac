@@ -207,14 +207,6 @@ run "two_managed_keys_are_scoped_to_their_own_purpose" {
   }
 }
 
-run "reject_reused_wrapping_key" {
-  command = plan
-  variables {
-    managed_key_custody = { key_ring_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000008", connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000008" }
-  }
-  expect_failures = [var.managed_key_custody]
-}
-
 run "signing_cannot_bypass_lambda_environment_budget" {
   command = plan
   variables {

@@ -129,7 +129,7 @@ locals {
     }
     current_revision = module.honua.control_plane_current_revision
     desired_revision = module.honua.control_plane_desired_revision
-    key_custody      = merge({ provider = "aws-kms" }, var.managed_key_custody)
+    key_custody      = merge({ provider = "aws-kms" }, module.honua.managed_key_custody)
     secret_refs = { for k, v in {
       admin_password  = module.honua.admin_password_secret_arn
       db_connection   = module.honua.db_connection_secret_arn

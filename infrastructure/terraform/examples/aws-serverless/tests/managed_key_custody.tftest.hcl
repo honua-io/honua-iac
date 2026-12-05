@@ -133,28 +133,6 @@ run "fresh_install_custody" {
   }
 }
 
-run "reject_alias" {
-  command = plan
-  variables {
-    managed_key_custody = {
-      key_ring_key_arn   = "alias/replace"
-      connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
-    }
-  }
-  expect_failures = [var.managed_key_custody]
-}
-
-run "reject_shared" {
-  command = plan
-  variables {
-    managed_key_custody = {
-      key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
-      connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
-    }
-  }
-  expect_failures = [var.managed_key_custody]
-}
-
 run "deploy_contract_lists_the_audit_chain_key" {
   command = apply
 

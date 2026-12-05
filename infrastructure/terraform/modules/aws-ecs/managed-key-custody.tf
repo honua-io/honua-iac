@@ -5,26 +5,23 @@ variable "managed_key_custody" {
     connection_key_arn = string
   })
   nullable = false
+}
 
-  validation {
-    condition = (
-      var.managed_key_custody.key_ring_key_arn != var.managed_key_custody.connection_key_arn &&
-      alltrue([for arn in values(var.managed_key_custody) : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})$", arn))])
-    )
-    error_message = "managed_key_custody requires two distinct immutable KMS key ARNs."
-  }
+module "managed_key_custody" {
+  source = "../aws-managed-key-custody"
+  keys   = var.managed_key_custody
 }
 
 locals {
   managed_key_custody_environment = {
     Operations__SecretChannel__KeyRingProvider        = "AwsKms"
-    Operations__SecretChannel__AwsKmsKeyArn           = var.managed_key_custody.key_ring_key_arn
-    Operations__SecretChannel__AwsKmsConnectionKeyArn = var.managed_key_custody.connection_key_arn
+    Operations__SecretChannel__AwsKmsKeyArn           = module.managed_key_custody.keys.key_ring_key_arn
+    Operations__SecretChannel__AwsKmsConnectionKeyArn = module.managed_key_custody.keys.connection_key_arn
   }
 
   managed_key_custody_resources = {
-    "Honua.Server.DataProtectionKeyRing.v1" = var.managed_key_custody.key_ring_key_arn
-    "Honua.Server.SavedConnection.v1"       = var.managed_key_custody.connection_key_arn
+    "Honua.Server.DataProtectionKeyRing.v1" = module.managed_key_custody.keys.key_ring_key_arn
+    "Honua.Server.SavedConnection.v1"       = module.managed_key_custody.keys.connection_key_arn
   }
 
   managed_key_custody_policy = jsonencode({
@@ -66,4 +63,9 @@ resource "aws_iam_role_policy" "managed_key_custody" {
   name   = "${local.name}-managed-key-custody"
   role   = aws_iam_role.task.id
   policy = local.managed_key_custody_policy
+}
+
+output "managed_key_custody" {
+  description = "Validated retained KMS key ARNs by purpose."
+  value       = module.managed_key_custody.keys
 }

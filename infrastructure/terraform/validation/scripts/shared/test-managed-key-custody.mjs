@@ -80,6 +80,21 @@ test('managed custody requires distinct exact keys and cannot carry retired secr
   assert(validateDocument(document, options).some(finding => finding.code === 'E_SCHEMA' && finding.path.endsWith('.connection_key_arn')));
 });
 
+test('managed handoffs reject multi-Region replicas even during ordinary v2 validation', () => {
+  const document = managed();
+  const ring = 'arn:aws:kms:us-west-2:123456789012:key/mrk-00000000000000000000000000000001';
+  for (const contract of [document.deployment_contract, document.operations_contract]) {
+    contract.key_custody.key_ring_key_arn = ring;
+  }
+  assert.deepEqual(validateDocument(bindDigest(document), { schema }), []);
+  for (const contract of [document.deployment_contract, document.operations_contract]) {
+    contract.key_custody.connection_key_arn = ring.replace('us-west-2', 'us-east-1');
+  }
+  const findings = validateDocument(bindDigest(document), { schema });
+  assert(findings.some(finding => finding.code === 'E_MANAGED_KEY_CUSTODY'
+    && finding.message.includes('distinct KMS keys')), JSON.stringify(findings));
+});
+
 test('managed contracts refuse Redis in every deployment and operations projection', async (t) => {
   const historicalRef = historical.operations_contract.secrets.references[archivedRedis];
   const cases = [

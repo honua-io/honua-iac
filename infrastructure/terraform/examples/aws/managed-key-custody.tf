@@ -5,12 +5,4 @@ variable "managed_key_custody" {
     connection_key_arn = string
   })
   nullable = false
-
-  validation {
-    condition = (
-      var.managed_key_custody.key_ring_key_arn != var.managed_key_custody.connection_key_arn &&
-      alltrue([for arn in values(var.managed_key_custody) : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})$", arn))])
-    )
-    error_message = "managed_key_custody requires two distinct immutable KMS key ARNs."
-  }
 }

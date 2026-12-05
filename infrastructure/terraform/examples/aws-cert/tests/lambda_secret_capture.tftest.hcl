@@ -209,27 +209,6 @@ run "runtime_custody_uses_exact_keys_and_contexts" {
   }
 }
 
-run "reject_keyring_shorthand" {
-  command = plan
-  variables {
-    managed_key_custody = {
-      key_ring_key_arn   = "hck"
-      connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
-    }
-  }
-  expect_failures = [var.managed_key_custody]
-}
-run "reject_keyring_wildcard" {
-  command = plan
-  variables {
-    managed_key_custody = {
-      key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/*"
-      connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
-    }
-  }
-  expect_failures = [var.managed_key_custody]
-}
-
 run "optional_2026_2_license_is_explicit" {
   command = apply
   variables {

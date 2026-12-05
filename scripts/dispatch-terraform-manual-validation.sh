@@ -32,7 +32,7 @@ Options:
   --deployment-profile <name>      ephemeral or persistent (default: ephemeral)
   --apply-confirmation <value>     Apply confirmation string for persistent runs
   --run-live <true|false>          Run live validation jobs (default: true)
-  --run-k8s <true|false>           Run local k8s validation job (default: false)
+  --run-k8s <true|false>           Run dedicated-cluster k8s validation (default: false)
   --run-eks <true|false>           Run EKS validation job (default: false)
   --run-drift <true|false>         Run drift detection job (default: false)
   --reuse-data-stack <true|false>  Reuse shared PostGIS data stacks across runs (default: true)

@@ -46,8 +46,8 @@ output "operator_contract_facts" {
     secret_registry   = local.operator_contract_secret_registry
     key_custody = {
       provider           = "aws-kms"
-      key_ring_key_arn   = var.managed_key_custody.key_ring_key_arn
-      connection_key_arn = var.managed_key_custody.connection_key_arn
+      key_ring_key_arn   = module.managed_key_custody.keys.key_ring_key_arn
+      connection_key_arn = module.managed_key_custody.keys.connection_key_arn
     }
     object_storage = {
       kind    = local.file_storage_shared ? "aws-s3" : null

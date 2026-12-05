@@ -605,12 +605,15 @@ function checkRetiredCache(envelope, findings) {
   }
 }
 
-function checkManagedKeyCustody(envelope, findings, required) {
+function keyMaterialIdentity(arn) {
+  return arn.toLowerCase().replace(/:kms:[^:]+:([0-9]{12}:key\/mrk-)/, ':kms:$1');
+}
+
+function checkManagedKeyCustody(envelope, findings) {
   const deployment = envelope.deployment_contract;
   const operations = envelope.operations_contract;
   const custody = deployment?.key_custody;
   const operationsCustody = operations?.key_custody;
-  if (!required && custody === undefined && operationsCustody === undefined) return;
 
   if (typeOf(custody) !== 'object' || typeOf(operationsCustody) !== 'object' || !deepEqual(custody, operationsCustody)) {
     findings.push({
@@ -623,7 +626,7 @@ function checkManagedKeyCustody(envelope, findings, required) {
 
   if (typeof custody.key_ring_key_arn === 'string' &&
       typeof custody.connection_key_arn === 'string' &&
-      custody.key_ring_key_arn.toLowerCase() === custody.connection_key_arn.toLowerCase()) {
+      keyMaterialIdentity(custody.key_ring_key_arn) === keyMaterialIdentity(custody.connection_key_arn)) {
     findings.push({
       code: 'E_MANAGED_KEY_CUSTODY',
       path: '$.operations_contract.key_custody',
@@ -820,7 +823,11 @@ export function validateDocument(raw, { schema, requireQualified = false, requir
   checkPlatformAgreement(envelope, findings);
   checkEndpointAgreement(envelope, findings);
   checkSecretRefAgreement(envelope, findings);
-  checkManagedKeyCustody(envelope, findings, requireManagedKeyCustody);
+  if (requireManagedKeyCustody ||
+      envelope.deployment_contract?.key_custody !== undefined ||
+      envelope.operations_contract?.key_custody !== undefined) {
+    checkManagedKeyCustody(envelope, findings);
+  }
   checkProtectionProfile(envelope, findings);
   if (requireQualified) checkQualified(envelope, findings);
 

@@ -173,7 +173,7 @@ def main():
         payload = dict(ActionNames=[action], ResourceArns=resources, ContextEntries=entries)
         if lane == 'runtime':
             payload['PolicyInputList'] = [json.dumps({'Version': '2012-10-17', 'Statement': [{'Effect': 'Allow', 'Action': '*', 'Resource': '*'}]})]
-            payload['PermissionsBoundaryPolicyInputList'] = [output['runtime_boundary']]
+            payload['PermissionsBoundaryPolicyInputList'] = [output['runtime_boundary_iam']]
         else:
             payload['PolicyInputList'] = [output['policies'][lane]]
         response = aws(payload)['EvaluationResults']

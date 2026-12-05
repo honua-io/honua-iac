@@ -45,7 +45,7 @@ The workflow and scripts cover:
 - Static validation: `terraform fmt`, `terraform init -backend=false`, `terraform validate`
 - Policy/security gates: `tflint`, `checkov`, and custom guard checks in `infrastructure/terraform/validation/scripts/shared/terraform-policy-gate.sh`. `tfsec` is an **optional, opt-in** scanner: it is disabled by default (it cannot parse this repository's Terraform `check` blocks) and is not installed or run in CI. Enable it locally with `HONUA_TERRAFORM_ENABLE_TFSEC=true` once a tfsec build that supports `check` blocks is available.
 - AWS live integration: `examples/aws-data` bootstrap (RDS and VPC, shared by ECS and Lambda) by default, then ECS + serverless using those existing connections/VPC; includes PostGIS + raster checks, protocol/admin smoke checks, admin CRUD/query smoke (`create connection -> publish layer -> query`), idempotency, quick scale check, DB resilience drill, plan artifacts, and compute auto-destroy with reusable data-stack retention
-- Kubernetes live integration: k3d + Helm + observability Terraform module, Helm static validation (`lint` + `template` + `kubeconform`), PostGIS + raster checks, protocol/admin smoke checks, admin CRUD/query smoke (`create connection -> publish layer -> query`), idempotency, quick scale check, and optional DB resilience drill
+- Kubernetes live integration: dedicated external cluster with managed workload identity, Helm and the observability Terraform module, Helm static validation (`lint` + `template` + `kubeconform`), PostGIS + raster checks, protocol/admin smoke checks, admin CRUD/query smoke (`create connection -> publish layer -> query`), idempotency, quick scale check, and optional DB resilience drill
 - Managed Kubernetes integration: EKS Terraform cluster provisioning, then Kubernetes validation, auto-destroy and a leak check
 - Cross-repo platform validation: AWS and EKS live jobs also check out `honua-server` and run its post-apply platform suite against the deployed environment before cleanup; this exercises deploy preflight, migration observability, admin OpenAPI, and optional cloud-staged import checks against real cloud infrastructure
 - Seeded JS cloud demo smoke: a scheduled and manually dispatchable lane checks out `honua-sdk-js` and runs `npm run test:cloud-demo:config` plus credential-gated `npm run test:cloud-demo:staging` against the seeded demo tenant from `honua-sdk-js/examples/cloud-demo-services.json`
@@ -63,7 +63,7 @@ Dispatch inputs (11 total, within GitHub's 25-input `workflow_dispatch` limit):
 - `apply_confirmation`: must be `APPROVED` when `deployment_profile=persistent`
 - `run_live`: enable/disable live apply tests
 - `reuse_data_stack`: reuse shared PostGIS data stacks across runs (default `true`)
-- `run_k8s`: include local k3d Kubernetes validation
+- `run_k8s`: opt in to the dedicated Kubernetes cluster (default `false`)
 - `run_eks`: include EKS validation
 - `run_drift`: include drift detection job
 - `no_destroy`: keep live resources after tests
@@ -87,11 +87,14 @@ Seeded cloud demo smoke:
 - `HONUA_CLOUD_DEMO_RESET_URL` (server-side smoke only; use a secret when it embeds reset credentials)
 - Optional browser read credentials: `VITE_HONUA_QUICKSTART_API_KEY`, `VITE_HONUA_QUICKSTART_BEARER_TOKEN`, `VITE_HONUA_SERVICE_EXPLORER_API_KEY`, `VITE_HONUA_SERVICE_EXPLORER_BEARER_TOKEN`, `VITE_HONUA_25D_API_KEY`, `HONUA_DEMO_API_KEY`, `HONUA_DEMO_BEARER_TOKEN`, `VITE_HONUA_EDIT_WORKFLOW_API_KEY`, and `VITE_HONUA_EDIT_WORKFLOW_BEARER_TOKEN`
 
-AWS live / EKS:
+Kubernetes live, when `run_k8s=true`:
 
-- `AWS_ACCESS_KEY_ID`
-- `AWS_SECRET_ACCESS_KEY`
-- `AWS_SESSION_TOKEN` (optional)
+- `HONUA_K8S_KUBECONFIG` is a kubeconfig for a disposable validation cluster whose API is reachable from the runner. Supply credentials valid for the job and its cleanup.
+- `HONUA_K8S_KEY_CUSTODY_VALUES_JSON` supplies the Helm `security.managedKeys` overlay with `AwsKms` or `VaultTransit`, two distinct wrapping keys and any required workload service-account configuration. For AWS, arrange workload identity and key policies for the service account. For Vault, arrange JWT authentication and purpose-scoped Transit policies. Follow the [chart's managed-key configuration](https://github.com/honua-io/honua-helm/tree/a10a005dda6f08afc170327099051e7b1ef9d1ce/honua).
+
+The Kubernetes job runs installs, cleanup and optional rollback or resilience drills in its validation namespaces. Reserve the supplied cluster for this workload.
+
+For AWS live and EKS, configure the protected workflow environment's OIDC deploy and separate cleanup roles. Populate `HONUA_AWS_KEY_RING_KMS_KEY_ARN` and `HONUA_AWS_CONNECTION_KMS_KEY_ARN` with retained keys usable by the deployed workload identity.
 
 ## Image configuration
 
@@ -244,7 +247,7 @@ gh workflow run terraform-manual-validation.yml \
   -f deployment_profile=ephemeral \
   -f apply_confirmation= \
   -f run_live=true \
-  -f run_k8s=true \
+  -f run_k8s=false \
   -f run_eks=true \
   -f run_drift=true \
   -f reuse_data_stack=true \
@@ -276,14 +279,19 @@ Local script entry points:
   --stack ecs \
   --existing-db-endpoint mydb.xxxxxxxxxxxx.us-east-1.rds.amazonaws.com \
   --existing-db-connection "Host=mydb.xxxxxxxxxxxx.us-east-1.rds.amazonaws.com;Port=5432;Database=honua;Username=honua;Password=***;SSL Mode=Require;Trust Server Certificate=false"
-./infrastructure/terraform/validation/scripts/k8s/run-k8s-terraform-integration.sh
-./infrastructure/terraform/validation/scripts/k8s/run-k8s-terraform-integration.sh --aot
+HONUA_KEY_CUSTODY_VALUES_FILE=/path/to/managed-key-values.yaml \
+  ./scripts/run-k8s-terraform-integration.sh --cluster-mode external \
+    --access-mode port-forward --kubeconfig "$KUBECONFIG"
 ./infrastructure/terraform/validation/scripts/aws/run-eks-terraform-integration.sh
 ./scripts/run-eks-terraform-integration.sh
-./scripts/run-k8s-terraform-integration.sh
 ./infrastructure/terraform/validation/scripts/shared/terraform-policy-gate.sh
 ./infrastructure/terraform/validation/scripts/shared/run-terraform-drift-detection.sh --root infrastructure/terraform/examples/aws
 ```
+
+For a local EKS run, export `TF_VAR_managed_key_custody` as a JSON object with
+`key_ring_key_arn` and `connection_key_arn`. For the external Kubernetes
+script, check out the managed-key Helm chart and set `HONUA_HELM_CHART_PATH`
+if it is outside a sibling or nested `honua-helm` checkout.
 
 ## Historical Azure workload validation
 

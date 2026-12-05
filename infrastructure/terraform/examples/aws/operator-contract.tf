@@ -237,8 +237,8 @@ locals {
     }
   } : name => ref if ref != null }
 
-  operator_contract_key_custody_projection = var.managed_key_custody == null ? {} : {
-    key_custody = merge(var.managed_key_custody, { provider = "aws-kms" })
+  operator_contract_key_custody_projection = module.honua.managed_key_custody == null ? {} : {
+    key_custody = merge(module.honua.managed_key_custody, { provider = "aws-kms" })
   }
 
   operator_contract_deployment_base = merge({

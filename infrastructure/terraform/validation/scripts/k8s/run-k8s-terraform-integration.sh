@@ -152,9 +152,8 @@ resolve_helm_chart_path() {
   fi
 
   candidates+=(
-    "$REPO_ROOT/infrastructure/helm/honua"
-    "$REPO_ROOT/honua-server/infrastructure/helm/honua"
-    "$(dirname "$REPO_ROOT")/honua-server/infrastructure/helm/honua"
+    "$REPO_ROOT/honua-helm/honua"
+    "$(dirname "$REPO_ROOT")/honua-helm/honua"
   )
 
   for candidate in "${candidates[@]}"; do
@@ -164,7 +163,7 @@ resolve_helm_chart_path() {
     fi
   done
 
-  log_error "Could not resolve Helm chart path. Set HONUA_HELM_CHART_PATH or check out honua-server inside or next to honua-terraform."
+  log_error "Could not resolve Helm chart path. Set HONUA_HELM_CHART_PATH or check out honua-helm inside or next to honua-iac."
   return 1
 }
 

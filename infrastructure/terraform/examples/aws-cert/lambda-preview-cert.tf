@@ -202,12 +202,12 @@ locals {
     {
       ProtectKeyRing = {
         actions    = ["kms:Encrypt", "kms:Decrypt"]
-        arn        = var.managed_key_custody.key_ring_key_arn
+        arn        = module.managed_key_custody.keys.key_ring_key_arn
         conditions = { "kms:EncryptionContext:HonuaPurpose" = "Honua.Server.DataProtectionKeyRing.v1" }
       }
       ProtectSavedConnections = {
         actions    = ["kms:Encrypt", "kms:Decrypt"]
-        arn        = var.managed_key_custody.connection_key_arn
+        arn        = module.managed_key_custody.keys.connection_key_arn
         conditions = { "kms:EncryptionContext:HonuaPurpose" = "Honua.Server.SavedConnection.v1" }
       }
     },
@@ -510,7 +510,7 @@ resource "aws_iam_role_policy" "lambda_preview_certification" {
 
   lifecycle {
     precondition {
-      condition     = alltrue([for arn in values(var.managed_key_custody) : startswith(arn, "arn:${data.aws_partition.lambda_preview.partition}:kms:${var.region}:${data.aws_caller_identity.current.account_id}:key/")])
+      condition     = alltrue([for arn in values(module.managed_key_custody.keys) : startswith(arn, "arn:${data.aws_partition.lambda_preview.partition}:kms:${var.region}:${data.aws_caller_identity.current.account_id}:key/")])
       error_message = "Both custody keys must belong to the certification account and region."
     }
 

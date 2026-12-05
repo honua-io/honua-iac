@@ -5,27 +5,24 @@ variable "managed_key_custody" {
     connection_key_arn = string
   })
   nullable = false
+}
 
-  validation {
-    condition = (
-      var.managed_key_custody.key_ring_key_arn != var.managed_key_custody.connection_key_arn &&
-      alltrue([for arn in values(var.managed_key_custody) : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})$", arn))])
-    )
-    error_message = "managed_key_custody requires two distinct immutable KMS key ARNs."
-  }
+module "managed_key_custody" {
+  source = "../aws-managed-key-custody"
+  keys   = var.managed_key_custody
 }
 
 locals {
   managed_key_custody_environment = {
     Operations__SecretChannel__KeyRingProvider        = "AwsKms"
-    Operations__SecretChannel__AwsKmsKeyArn           = var.managed_key_custody.key_ring_key_arn
-    Operations__SecretChannel__AwsKmsConnectionKeyArn = var.managed_key_custody.connection_key_arn
+    Operations__SecretChannel__AwsKmsKeyArn           = module.managed_key_custody.keys.key_ring_key_arn
+    Operations__SecretChannel__AwsKmsConnectionKeyArn = module.managed_key_custody.keys.connection_key_arn
   }
 
   managed_key_ring_purpose = "Honua.Server.DataProtectionKeyRing.v1"
   managed_key_custody_resources = {
-    (local.managed_key_ring_purpose)  = var.managed_key_custody.key_ring_key_arn
-    "Honua.Server.SavedConnection.v1" = var.managed_key_custody.connection_key_arn
+    (local.managed_key_ring_purpose)  = module.managed_key_custody.keys.key_ring_key_arn
+    "Honua.Server.SavedConnection.v1" = module.managed_key_custody.keys.connection_key_arn
   }
 
   managed_key_custody_policy = jsonencode({
@@ -43,7 +40,7 @@ locals {
     Statement = [{
       Effect    = "Allow"
       Action    = ["kms:Decrypt"]
-      Resource  = [var.managed_key_custody.key_ring_key_arn]
+      Resource  = [module.managed_key_custody.keys.key_ring_key_arn]
       Condition = { StringEquals = { "kms:EncryptionContext:HonuaPurpose" = local.managed_key_ring_purpose } }
     }]
   })
@@ -62,8 +59,8 @@ output "chart_managed_keys" {
   value = {
     provider = "AwsKms"
     aws = {
-      keyRingKeyArn    = var.managed_key_custody.key_ring_key_arn
-      connectionKeyArn = var.managed_key_custody.connection_key_arn
+      keyRingKeyArn    = module.managed_key_custody.keys.key_ring_key_arn
+      connectionKeyArn = module.managed_key_custody.keys.connection_key_arn
     }
   }
 }

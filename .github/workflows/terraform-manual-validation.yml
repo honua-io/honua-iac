@@ -64,10 +64,10 @@ on:
         type: boolean
         default: true
       run_k8s:
-        description: "Run local Kubernetes validation (k3d + Helm + observability)"
+        description: "Run Helm validation on a dedicated Kubernetes cluster with managed keys"
         required: true
         type: boolean
-        default: true
+        default: false
       run_eks:
         description: "Run EKS validation (Terraform cluster + Kubernetes checks)"
         required: true
@@ -636,7 +636,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     environment: ${{ inputs.deployment_profile == 'persistent' && 'terraform-live-approval' || 'terraform-ephemeral' }}
+    concurrency:
+      group: terraform-manual-kubernetes-live
+      cancel-in-progress: false
     env:
+      HONUA_HELM_CHART_PATH: ${{ github.workspace }}/honua-helm/honua
       HONUA_K8S_IMAGE: ${{ vars.HONUA_K8S_IMAGE || '' }}
       HONUA_K8S_PREVIOUS_IMAGE: ${{ vars.HONUA_K8S_PREVIOUS_IMAGE || '' }}
       HONUA_ADMIN_PASSWORD: ${{ secrets.HONUA_ADMIN_PASSWORD }}
@@ -646,6 +650,22 @@ jobs:
         with:
           ref: ${{ needs.resolve-candidate.outputs.candidate_sha }}
 
+      - name: Checkout honua-server validation assets
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: honua-io/honua-server
+          ref: ${{ inputs.honua_server_ref || 'trunk' }}
+          path: honua-server
+          persist-credentials: false
+
+      - name: Checkout the managed-key Helm chart
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: honua-io/honua-helm
+          ref: a10a005dda6f08afc170327099051e7b1ef9d1ce
+          path: honua-helm
+          persist-credentials: false
+
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
 
@@ -654,13 +674,6 @@ jobs:
 
       - name: Setup Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-
-      - name: Install k3d
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -fsSL https://raw.githubusercontent.com/k3d-io/k3d/b481dca24e34145edcdd14de72ebe4f56ec8e8bc/install.sh | bash
-          k3d version
 
       - name: Validate required credentials (Kubernetes)
         shell: bash
@@ -693,11 +706,34 @@ jobs:
           fi
 
       - name: Run Kubernetes live integration script
+        env:
+          HONUA_K8S_KUBECONFIG: ${{ secrets.HONUA_K8S_KUBECONFIG }}
+          HONUA_K8S_KEY_CUSTODY_VALUES_JSON: ${{ secrets.HONUA_K8S_KEY_CUSTODY_VALUES_JSON }}
         shell: bash
         run: |
           set -euo pipefail
 
+          : "${HONUA_K8S_KUBECONFIG:?Configure a kubeconfig for the dedicated validation cluster}"
+          : "${HONUA_K8S_KEY_CUSTODY_VALUES_JSON:?Configure Helm managed keys and workload identity}"
+          if ! jq -e 'type == "object" and (.security.managedKeys.provider == "AwsKms" or .security.managedKeys.provider == "VaultTransit")' \
+            <<< "$HONUA_K8S_KEY_CUSTODY_VALUES_JSON" >/dev/null 2>&1; then
+            echo "::error::Configure managed Helm keys with AwsKms or VaultTransit"
+            exit 1
+          fi
+          umask 077
+          validation_inputs="$(mktemp -d "$RUNNER_TEMP/honua-k8s.XXXXXX")"
+          kubeconfig="$validation_inputs/kubeconfig"
+          custody_file="$validation_inputs/custody.json"
+          trap 'rm -f -- "$kubeconfig" "$custody_file"; rmdir -- "$validation_inputs"' EXIT
+          printf '%s\n' "$HONUA_K8S_KUBECONFIG" > "$kubeconfig"
+          printf '%s\n' "$HONUA_K8S_KEY_CUSTODY_VALUES_JSON" > "$custody_file"
+          unset HONUA_K8S_KUBECONFIG HONUA_K8S_KEY_CUSTODY_VALUES_JSON
+          export HONUA_KEY_CUSTODY_VALUES_FILE="$custody_file"
+
           args=(
+            --cluster-mode external
+            --access-mode port-forward
+            --kubeconfig "$kubeconfig"
             --max-ready-seconds "$HONUA_READY_SLO_SECONDS"
             --max-load-error-rate "$HONUA_MAX_LOAD_ERROR_RATE_PERCENT"
           )
@@ -755,6 +791,9 @@ jobs:
       actions: read
       id-token: write
     env:
+      HONUA_HELM_CHART_PATH: ${{ github.workspace }}/honua-helm/honua
+      HONUA_AWS_KEY_RING_KMS_KEY_ARN: ${{ vars.HONUA_AWS_KEY_RING_KMS_KEY_ARN }}
+      HONUA_AWS_CONNECTION_KMS_KEY_ARN: ${{ vars.HONUA_AWS_CONNECTION_KMS_KEY_ARN }}
       HONUA_AWS_VALIDATION_ROLE_ARN: ${{ vars.HONUA_AWS_EKS_VALIDATION_ROLE_ARN }}
       HONUA_ADMIN_PASSWORD: ${{ secrets.HONUA_ADMIN_PASSWORD }}
       HONUA_K8S_IMAGE: ${{ vars.HONUA_EKS_IMAGE || vars.HONUA_K8S_IMAGE || '' }}
@@ -772,6 +811,15 @@ jobs:
           repository: honua-io/honua-server
           ref: ${{ inputs.honua_server_ref || 'trunk' }}
           path: honua-server
+          persist-credentials: false
+
+      - name: Checkout the managed-key Helm chart
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: honua-io/honua-helm
+          ref: a10a005dda6f08afc170327099051e7b1ef9d1ce
+          path: honua-helm
+          persist-credentials: false
 
       - name: Verify honua-server candidate checkout
         if: ${{ inputs.honua_server_ref != '' }}
@@ -807,7 +855,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: '10.0.200'
+          global-json-file: honua-server/global.json
 
       - name: Setup kubectl
         uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
@@ -815,12 +863,14 @@ jobs:
       - name: Setup Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
 
-      - name: Validate required secrets (EKS)
+      - name: Validate required credentials (EKS)
         shell: bash
         run: |
           set -euo pipefail
           required=(
             HONUA_AWS_VALIDATION_ROLE_ARN
+            HONUA_AWS_KEY_RING_KMS_KEY_ARN
+            HONUA_AWS_CONNECTION_KMS_KEY_ARN
             HONUA_ADMIN_PASSWORD
           )
 
@@ -850,6 +900,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
+          TF_VAR_managed_key_custody="$(jq -cn \
+            --arg ring "$HONUA_AWS_KEY_RING_KMS_KEY_ARN" \
+            --arg connection "$HONUA_AWS_CONNECTION_KMS_KEY_ARN" \
+            '{key_ring_key_arn:$ring,connection_key_arn:$connection}')"
+          export TF_VAR_managed_key_custody
 
           plan_dir="$RUNNER_TEMP/plans/eks"
           mkdir -p "$plan_dir"

@@ -69,13 +69,16 @@ variable "runtime_managed_key_custody" {
     connection_key_arn = string
   })
   default = null
+}
+
+variable "runtime_transcript_signing_key_arn" {
+  description = "Retained AWS KMS ML_DSA_65 signing key permitted for release-cell Studio transcripts. Null grants no signing access."
+  type        = string
+  default     = null
 
   validation {
-    condition = var.runtime_managed_key_custody == null ? true : (
-      var.runtime_managed_key_custody.key_ring_key_arn != var.runtime_managed_key_custody.connection_key_arn &&
-      alltrue([for arn in values(var.runtime_managed_key_custody) : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})$", arn))])
-    )
-    error_message = "runtime_managed_key_custody requires two distinct immutable KMS key ARNs."
+    condition     = var.runtime_transcript_signing_key_arn == null ? true : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})$", var.runtime_transcript_signing_key_arn))
+    error_message = "Supply an exact KMS signing key ARN, never an alias or wildcard."
   }
 }
 

@@ -174,9 +174,16 @@ Before provisioning a new Honua cell, set `runtime_managed_key_custody` to its
 `key_ring_key_arn` and `connection_key_arn`. Use the same distinct immutable
 ARNs as the cell's `managed_key_custody` input. Keep both symmetric keys in an
 operator-owned state outside the cell lifecycle and retain their history through
-the last backup that needs them. The boundary admits Encrypt and Decrypt on
+the last backup that needs them. Replicas of the same multi-Region key share
+key material and cannot fill both purposes. The boundary admits Encrypt and Decrypt on
 each exact ARN with the corresponding KMS encryption context. Leaving the
 input unset grants no custody-key access.
+
+For transcript signing, set `runtime_transcript_signing_key_arn` to the same
+retained ML-DSA-65 key ARN as `transcript_signing.key_arn` in the workload.
+The boundary permits GetPublicKey and Sign on that exact key, with Sign
+limited to the `ML_DSA_SHAKE_256` signing algorithm. Leave the input unset
+for cells that do not sign transcripts.
 
 The audit hash-chain key secret (`audit_chain_key_secret_arn`) is admitted
 through `runtime_audit_chain_key_secret_arns`. For a customer-managed key use

@@ -306,17 +306,6 @@ run "reject_local_master_key_environment" {
   expect_failures = [terraform_data.managed_key_custody_validation]
 }
 
-run "reject_reusing_the_same_wrapping_key" {
-  command = plan
-  variables {
-    managed_key_custody = {
-      key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
-      connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
-    }
-  }
-  expect_failures = [var.managed_key_custody]
-}
-
 run "reject_redis_enabled" {
   command = plan
   variables { redis_enabled = true }

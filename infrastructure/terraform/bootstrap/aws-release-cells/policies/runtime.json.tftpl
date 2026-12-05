@@ -7,7 +7,11 @@
       "Action": [
         "iam:*",
         "organizations:*",
-        "account:*"
+        "account:*",
+        "sts:AssumeRole",
+        "sts:AssumeRoleWithWebIdentity",
+        "sts:AssumeRoleWithSAML",
+        "sts:GetFederationToken"
       ],
       "Resource": "*"
     },
@@ -19,7 +23,13 @@
         "logs:PutLogEvents",
         "secretsmanager:GetSecretValue",
         "ecs:Describe*",
-        "ecs:List*"
+        "ecs:List*",
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:ListBucket",
+        "batch:SubmitJob",
+        "lambda:InvokeFunction"
       ],
       "Resource": [
         "arn:aws:logs:${region}:${account_id}:log-group:*/honuar*:*",
@@ -33,7 +43,18 @@
         "arn:aws:logs:${region}:${account_id}:log-group:*/honuaeks*:*",
         "arn:aws:secretsmanager:${region}:${account_id}:secret:honuaeks*",
         "arn:aws:ecs:${region}:${account_id}:cluster/honuaeks*",
-        "arn:aws:ecs:${region}:${account_id}:service/honuaeks*"
+        "arn:aws:ecs:${region}:${account_id}:service/honuaeks*",
+        "arn:aws:s3:::honuar*",
+        "arn:aws:s3:::honuan*",
+        "arn:aws:batch:${region}:${account_id}:job-queue/honuar*",
+        "arn:aws:batch:${region}:${account_id}:job-queue/honuan*",
+        "arn:aws:batch:${region}:${account_id}:job-queue/honuaeks*",
+        "arn:aws:batch:${region}:${account_id}:job-definition/honuar*",
+        "arn:aws:batch:${region}:${account_id}:job-definition/honuan*",
+        "arn:aws:batch:${region}:${account_id}:job-definition/honuaeks*",
+        "arn:aws:lambda:${region}:${account_id}:function:honuar*",
+        "arn:aws:lambda:${region}:${account_id}:function:honuan*",
+        "arn:aws:lambda:${region}:${account_id}:function:honuaeks*"
       ]
     },
     {
@@ -43,33 +64,12 @@
         "ecr:GetAuthorizationToken",
         "ecr:BatchGetImage",
         "ecr:GetDownloadUrlForLayer",
-        "ecr:BatchCheckLayerAvailability"
+        "ecr:BatchCheckLayerAvailability",
+        "ec2:DescribeNetworkInterfaces",
+        "batch:DescribeJobs",
+        "batch:ListJobs"
       ],
       "Resource": "*"
-    },
-    {
-      "Sid": "LambdaNetwork",
-      "Effect": "Allow",
-      "Action": [
-        "ec2:DescribeNetworkInterfaces"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "CellObjects",
-      "Effect": "Allow",
-      "Action": [
-        "s3:GetObject",
-        "s3:PutObject",
-        "s3:DeleteObject",
-        "s3:ListBucket"
-      ],
-      "Resource": [
-        "arn:aws:s3:::honuar*",
-        "arn:aws:s3:::honuan*",
-        "arn:aws:s3:::honuar*/*",
-        "arn:aws:s3:::honuan*/*"
-      ]
     },
     {
       "Sid": "CellNetworkInterfaces",
@@ -130,38 +130,6 @@
       "Effect": "Allow",
       "Action": "ec2:CreateNetworkInterface",
       "Resource": "arn:aws:ec2:${region}:${account_id}:network-interface/*"
-    },
-    {
-      "Sid": "ObserveCellJobs",
-      "Effect": "Allow",
-      "Action": [
-        "batch:DescribeJobs",
-        "batch:ListJobs"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "SubmitCellJobs",
-      "Effect": "Allow",
-      "Action": "batch:SubmitJob",
-      "Resource": [
-        "arn:aws:batch:${region}:${account_id}:job-queue/honuar*",
-        "arn:aws:batch:${region}:${account_id}:job-queue/honuan*",
-        "arn:aws:batch:${region}:${account_id}:job-queue/honuaeks*",
-        "arn:aws:batch:${region}:${account_id}:job-definition/honuar*",
-        "arn:aws:batch:${region}:${account_id}:job-definition/honuan*",
-        "arn:aws:batch:${region}:${account_id}:job-definition/honuaeks*"
-      ]
-    },
-    {
-      "Sid": "InvokeCellEventHandlers",
-      "Effect": "Allow",
-      "Action": "lambda:InvokeFunction",
-      "Resource": [
-        "arn:aws:lambda:${region}:${account_id}:function:honuar*",
-        "arn:aws:lambda:${region}:${account_id}:function:honuan*",
-        "arn:aws:lambda:${region}:${account_id}:function:honuaeks*"
-      ]
     }
   ]
 }
