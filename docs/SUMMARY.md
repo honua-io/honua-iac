@@ -18,6 +18,7 @@
 * [Retain standing certification packets through encrypted transfer](devops/standing-cert-encrypted-packets.md)
 * [Validate Terraform on demand](devops/terraform-validation.md)
 * [Deploy Honua as a platform operator](operator-deployment.md)
+* [Qualify post-quantum TLS by hop](tls-qualification.md)
 
 ## Concepts
 
