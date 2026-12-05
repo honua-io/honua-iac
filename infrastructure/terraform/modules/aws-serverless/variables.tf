@@ -827,14 +827,6 @@ variable "gp_batch_runtime_profile" {
     condition     = contains(["server", "gdal"], var.gp_batch_runtime_profile)
     error_message = "gp_batch_runtime_profile must be server or gdal."
   }
-
-  validation {
-    condition = (
-      var.gp_batch_runtime_profile != "gdal" || !var.enable_gp_batch ||
-      (var.gp_batch_image != "" && var.gp_batch_image != var.image)
-    )
-    error_message = "gp_batch_runtime_profile=gdal requires an explicit digest-pinned Honua.Worker.Gdal image as gp_batch_image, distinct from the Lambda image."
-  }
 }
 
 variable "gp_batch_workload_id" {

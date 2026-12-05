@@ -241,7 +241,7 @@ run "gp_job_cannot_share_server_pod_identity" {
   variables {
     gp_job_service_account_name = "honua"
   }
-  expect_failures = [var.gp_job_service_account_name]
+  expect_failures = [aws_iam_role.workload["gp-job"]]
 }
 
 run "gp_job_cannot_share_server_irsa_identity" {
@@ -251,7 +251,7 @@ run "gp_job_cannot_share_server_irsa_identity" {
     gp_job_namespace            = "honua"
     gp_job_service_account_name = "honua"
   }
-  expect_failures = [var.gp_job_service_account_name]
+  expect_failures = [aws_iam_role.workload["gp-job"]]
 }
 
 run "native_gp_job_requires_a_pinned_image" {
@@ -259,7 +259,7 @@ run "native_gp_job_requires_a_pinned_image" {
   variables {
     gp_job_runtime_profile = "gdal"
   }
-  expect_failures = [var.gp_job_runtime_profile]
+  expect_failures = [aws_iam_role.workload["gp-job"]]
 }
 
 run "native_gp_job_requires_a_database_secret" {
@@ -268,7 +268,7 @@ run "native_gp_job_requires_a_database_secret" {
     gp_job_runtime_profile = "gdal"
     gp_job_image           = "ghcr.io/honua-io/honua-worker-gdal@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   }
-  expect_failures = [var.gp_job_database_secret_ref]
+  expect_failures = [aws_iam_role.workload["gp-job"]]
 }
 
 run "unknown_workload_identity_mode_is_rejected" {

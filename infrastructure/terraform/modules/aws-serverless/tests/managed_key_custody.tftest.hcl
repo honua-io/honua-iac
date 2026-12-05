@@ -288,7 +288,7 @@ run "gp_batch_gdal_only_reads_the_operation_key_ring" {
 run "gp_batch_gdal_rejects_a_missing_worker_image" {
   command = plan
   variables { gp_batch_runtime_profile = "gdal" }
-  expect_failures = [var.gp_batch_runtime_profile]
+  expect_failures = [aws_batch_job_definition.gp]
 }
 
 run "required_keys_are_reachable_without_nat" {

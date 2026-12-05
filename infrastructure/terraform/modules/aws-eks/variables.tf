@@ -176,11 +176,6 @@ variable "gp_job_service_account_name" {
     condition     = can(regex("^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$", var.gp_job_service_account_name))
     error_message = "gp_job_service_account_name must be a valid Kubernetes service account name."
   }
-
-  validation {
-    condition     = var.gp_job_service_account_name != var.server_service_account_name || local.gp_job_namespace != var.kubernetes_namespace
-    error_message = "GP jobs must use a different namespace or service account name from the Honua Server."
-  }
 }
 
 variable "gp_job_image" {
@@ -200,11 +195,6 @@ variable "gp_job_runtime_profile" {
     condition     = contains(["server", "gdal"], var.gp_job_runtime_profile)
     error_message = "gp_job_runtime_profile must be server or gdal."
   }
-
-  validation {
-    condition     = var.gp_job_runtime_profile != "gdal" || can(regex("^[A-Za-z0-9][A-Za-z0-9._-]*(:[0-9]+)?(/[A-Za-z0-9._-]+)+@sha256:[0-9a-f]{64}$", var.gp_job_image))
-    error_message = "gp_job_runtime_profile=gdal requires an explicit digest-pinned Honua.Worker.Gdal image as gp_job_image."
-  }
 }
 
 variable "gp_job_database_secret_ref" {
@@ -216,11 +206,11 @@ variable "gp_job_database_secret_ref" {
   default = null
 
   validation {
-    condition = var.gp_job_database_secret_ref == null ? var.gp_job_runtime_profile != "gdal" : (
+    condition = var.gp_job_database_secret_ref == null ? true : (
       can(regex("^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$", var.gp_job_database_secret_ref.name)) &&
       can(regex("^[-a-zA-Z0-9_.]{1,253}$", var.gp_job_database_secret_ref.key))
     )
-    error_message = "Standalone GDAL requires gp_job_database_secret_ref with a valid Kubernetes Secret name and data key."
+    error_message = "gp_job_database_secret_ref must contain a valid Kubernetes Secret name and data key."
   }
 }
 

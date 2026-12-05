@@ -478,6 +478,13 @@ resource "aws_batch_job_definition" "gp" {
     attempt_duration_seconds = 3600
   }
 
+  lifecycle {
+    precondition {
+      condition     = !local.gp_batch_uses_standalone_gdal || (var.gp_batch_image != "" && var.gp_batch_image != var.image)
+      error_message = "gp_batch_runtime_profile=gdal requires an explicit digest-pinned Honua.Worker.Gdal image as gp_batch_image, distinct from the Lambda image."
+    }
+  }
+
   tags = local.tags
 }
 

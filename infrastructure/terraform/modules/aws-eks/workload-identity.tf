@@ -129,6 +129,23 @@ resource "aws_iam_role" "workload" {
   assume_role_policy   = local.irsa_enabled ? local.irsa_trust_policies[each.key] : local.pod_identity_trust_policy
   permissions_boundary = var.permissions_boundary_arn != "" ? var.permissions_boundary_arn : null
   tags                 = local.tags
+
+  lifecycle {
+    precondition {
+      condition     = each.key != "gp-job" || each.value.service_account != var.server_service_account_name || each.value.namespace != var.kubernetes_namespace
+      error_message = "GP jobs must use a different namespace or service account name from the Honua Server."
+    }
+
+    precondition {
+      condition     = each.key != "gp-job" || var.gp_job_runtime_profile != "gdal" || can(regex("^[A-Za-z0-9][A-Za-z0-9._-]*(:[0-9]+)?(/[A-Za-z0-9._-]+)+@sha256:[0-9a-f]{64}$", var.gp_job_image))
+      error_message = "gp_job_runtime_profile=gdal requires an explicit digest-pinned Honua.Worker.Gdal image as gp_job_image."
+    }
+
+    precondition {
+      condition     = each.key != "gp-job" || var.gp_job_runtime_profile != "gdal" || var.gp_job_database_secret_ref != null
+      error_message = "Standalone GDAL requires gp_job_database_secret_ref to provide the Kubernetes Secret name and data key."
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "workload_secrets" {
