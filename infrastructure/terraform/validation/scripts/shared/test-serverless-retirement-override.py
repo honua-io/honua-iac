@@ -15,8 +15,11 @@ def main():
     helper = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(helper)
     with tempfile.TemporaryDirectory(prefix="honua-retirement-mock-") as temporary:
-        module = Path(temporary) / "aws-serverless"
-        shutil.copytree(MODULE, module, symlinks=True, ignore=shutil.ignore_patterns(".terraform", "*.tfstate*"))
+        workspace = Path(temporary)
+        for source in (MODULE, MODULE.parent / "aws-managed-key-custody"):
+            shutil.copytree(source, workspace / source.name, symlinks=True,
+                            ignore=shutil.ignore_patterns(".terraform", "*.tfstate*"))
+        module = workspace / MODULE.name
         helper.prepare_override(module, {}, {"foreignReaders": 0})
         subprocess.run(["terraform", f"-chdir={module}", "init", "-backend=false", "-input=false", "-no-color"], check=True)
         # The same mocked shared-state change is rejected by the ordinary
