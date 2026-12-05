@@ -284,6 +284,8 @@ variable "postgis_readiness_sleep_seconds" {
   default     = 10
 }
 
+# Keep retired inputs declared so Terraform can reject legacy Redis settings during planning.
+# tflint-ignore: terraform_unused_declarations
 variable "enable_redis" {
   description = "Retired input. Fresh Honua EKS deployments require PostgreSQL shared state."
   type        = bool
@@ -296,6 +298,7 @@ variable "enable_redis" {
   }
 }
 
+# tflint-ignore: terraform_unused_declarations
 variable "redis_node_type" {
   description = "Retired input retained to reject outdated .tfvars files explicitly."
   type        = string

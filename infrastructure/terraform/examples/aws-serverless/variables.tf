@@ -172,6 +172,8 @@ variable "audit_chain_key_secret_arn" {
   nullable    = false
 }
 
+# Keep retired inputs declared so Terraform can reject legacy Redis settings during planning.
+# tflint-ignore: terraform_unused_declarations
 variable "redis_enabled" {
   description = "Retired input. Omit this setting or leave it at its default."
   type        = bool
@@ -184,6 +186,7 @@ variable "redis_enabled" {
   }
 }
 
+# tflint-ignore: terraform_unused_declarations
 variable "redis_connection_string" {
   description = "Retired input. Omit this setting or leave it at its default."
   type        = string
@@ -197,6 +200,7 @@ variable "redis_connection_string" {
   }
 }
 
+# tflint-ignore: terraform_unused_declarations
 variable "redis_connection_cidrs" {
   description = "Retired input. Omit this setting or leave it at its default."
   type        = list(string)
