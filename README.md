@@ -47,7 +47,7 @@ Once the cell shape is known, Terraform runs as a least-privilege, short-lived
 role. The agent does not need IAM-admin, and it cannot widen that role.
 
 1. The agent proposes a topology: `compute` of `ecs`, `eks`, or `lambda`, plus
-   the optional flags `redis`, `custom_domain`, `waf`, and `gp_batch`.
+   the optional flags `static_console` (ECS only), `custom_domain`, `waf`, and `gp_batch`.
 2. An administrator approves that shape and applies `bootstrap/aws-exec-identity`
    with it. This is the only step that needs an identity allowed to create the
    deployment role.

@@ -40,7 +40,15 @@ variables {
   oidc_subjects     = ["repo:honua-io/honua-iac:environment:prod"]
 }
 
-run "ecs_with_redis" {
+run "redis_request_is_refused" {
+  command = plan
+  variables {
+    topology = { compute = "lambda", redis = true }
+  }
+  expect_failures = [var.topology]
+}
+
+run "ecs_default" {
   command = plan
 
   assert {
@@ -62,13 +70,12 @@ run "ecs_with_redis" {
   variables {
     topology = {
       compute = "ecs"
-      redis   = true
     }
   }
 
   assert {
-    condition     = output.deploy_identity_contract.topology.compute == "ecs" && output.deploy_identity_contract.topology.redis == true && output.deploy_identity_contract.role_arn == "arn:aws:iam::123456789012:role/honua-prod-deploy"
-    error_message = "The deploy contract must name the ECS+redis topology and the role to assume."
+    condition     = output.deploy_identity_contract.topology.compute == "ecs" && !output.deploy_identity_contract.topology.redis && output.deploy_identity_contract.role_arn == "arn:aws:iam::123456789012:role/honua-prod-deploy"
+    error_message = "The deploy contract must name the default ECS topology and the role to assume."
   }
 
   assert {
@@ -79,26 +86,24 @@ run "ecs_with_redis" {
         flatten([for document in values(data.aws_iam_policy_document.deployment_extra) : jsondecode(document.json).Statement]),
       ) : statement.Effect == "Allow" ? try(tolist(statement.Action), [statement.Action]) : []
       ])) == toset(flatten([
-      for id in ["iam-workload", "aws-ecs", "redis"] : concat(
+      for id in ["iam-workload", "aws-ecs"] : concat(
         jsondecode(file("${path.module}/manifests/${id}.json")).region_actions,
         jsondecode(file("${path.module}/manifests/${id}.json")).global_actions,
         flatten([for statement in jsondecode(file("${path.module}/manifests/${id}.json")).iam_statements : statement.actions]),
       )
     ]))
-    error_message = "ECS with redis must render exactly the iam-workload, aws-ecs, and redis manifest actions."
+    error_message = "ECS must render exactly the iam-workload and aws-ecs manifest actions."
   }
 
   assert {
     condition = (
-      contains(output.deploy_identity_contract.actions_by_service["elasticache"], "elasticache:CreateReplicationGroup")
-      && contains(output.deploy_identity_contract.actions_by_service["elasticache"], "elasticache:DescribeReplicationGroups")
-      && alltrue([for action in output.deploy_identity_contract.actions_by_service["elasticache"] : !strcontains(action, "*") && !strcontains(action, "?")])
+      !contains(keys(output.deploy_identity_contract.actions_by_service), "elasticache")
       && !contains(keys(output.deploy_identity_contract.actions_by_service), "eks")
       && !contains(keys(output.deploy_identity_contract.actions_by_service), "wafv2")
       && !contains(keys(output.deploy_identity_contract.actions_by_service), "batch")
       && !contains(keys(output.deploy_identity_contract.actions_by_service), "route53")
     )
-    error_message = "ECS with redis includes ElastiCache and excludes EKS, WAF, Batch, and Route 53."
+    error_message = "The default ECS role must exclude ElastiCache, EKS, WAF, Batch and Route 53."
   }
 
   assert {
@@ -333,14 +338,13 @@ run "lambda_release_cell" {
   variables {
     topology = {
       compute  = "lambda"
-      redis    = true
       gp_batch = true
     }
   }
 
   assert {
     condition = (
-      contains(keys(output.deploy_identity_contract.actions_by_service), "elasticache")
+      !contains(keys(output.deploy_identity_contract.actions_by_service), "elasticache")
       && contains(keys(output.deploy_identity_contract.actions_by_service), "batch")
       && contains(output.deploy_identity_contract.actions_by_service["batch"], "batch:ListTagsForResource")
       && contains(output.deploy_identity_contract.actions_by_service["ecr"], "ecr:ListTagsForResource")
@@ -355,7 +359,7 @@ run "lambda_release_cell" {
       && length(replace(replace(replace(data.aws_iam_policy_document.deployment_workload.json, " ", ""), "\n", ""), "\t", "")) <= 6144
       && output.deploy_identity_contract.policy_sizes.inline_policies == 0
     )
-    error_message = "The release-cell topology (Lambda, Redis, GP batch) must fit both managed policies and must not grant EKS, WAF, or Route 53."
+    error_message = "The Lambda and GP Batch release cell must fit the IAM policy limits and exclude ElastiCache, EKS, WAF and Route 53."
   }
 }
 
@@ -363,7 +367,7 @@ run "lambda_release_cell" {
 run "ecs_all_features" {
   command = plan
   variables {
-    topology = { compute = "ecs", static_console = true, redis = true, custom_domain = true, waf = true, gp_batch = true }
+    topology = { compute = "ecs", static_console = true, custom_domain = true, waf = true, gp_batch = true }
     # A backend role name of the 64-character maximum, which the assumption deny names.
     backend_access_role_arn = "arn:aws:iam::123456789012:role/honua-terraform-backend-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   }
@@ -395,7 +399,7 @@ run "ecs_all_features" {
 run "eks_all_features" {
   command = plan
   variables {
-    topology = { compute = "eks", redis = true, custom_domain = true, waf = true, gp_batch = true }
+    topology = { compute = "eks", custom_domain = true, waf = true, gp_batch = true }
     # A backend role name of the 64-character maximum, which the assumption deny names.
     backend_access_role_arn = "arn:aws:iam::123456789012:role/honua-terraform-backend-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   }
@@ -411,7 +415,7 @@ run "eks_all_features" {
 run "lambda_all_features" {
   command = plan
   variables {
-    topology = { compute = "lambda", redis = true, custom_domain = true, waf = true, gp_batch = true }
+    topology = { compute = "lambda", custom_domain = true, waf = true, gp_batch = true }
     # A backend role name of the 64-character maximum, which the assumption deny names.
     backend_access_role_arn = "arn:aws:iam::123456789012:role/honua-terraform-backend-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   }

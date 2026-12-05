@@ -386,8 +386,8 @@ variable "ecs_alb_image" {
 # cell runs the HTTP fixture in ecs_alb_image on port 80 and certifies only the
 # weighted-cutover control plane. On, ecs_alb_image must be a digest-pinned Honua
 # server image: the task listens on 8080, health-checks /healthz/live, and boots
-# with the same cert PostGIS, Redis, admin, master-key and key-ring secrets the
-# standing certification Lambda resolves, so real-aws-certification.yml can
+# with the same PostGIS database, admin credential and two managed KMS wrapping
+# keys as the standing certification Lambda, so real-aws-certification.yml can
 # certify Honua serving through the ALB data path.
 variable "lambda_timeout_seconds" {
   description = "Timeout of the standing certification Lambda. The cold start (VPC attach, secret resolution, startup migrations) exceeds the 30 s API Gateway ceiling; the certification lane targets the alias Function URL."
