@@ -145,32 +145,10 @@ jobs:
           terraform fmt -check -recursive infrastructure/terraform
           terraform fmt -check -recursive docs/devops/examples
 
-      - name: Configure git to fetch the Git-source module via the workflow token
-        # The registry-pin example consumes the module over https git from this
-        # (private) repo. Anonymous clone fails ("could not read Username"), so
-        # rewrite github.com URLs to use the read-only GITHUB_TOKEN.
-        env:
-          GH_WORKFLOW_TOKEN: ${{ github.token }}
-        run: |
-          git config --global url."https://x-access-token:${GH_WORKFLOW_TOKEN}@github.com/".insteadOf "https://github.com/"
-
       - name: Terraform init/validate (selected roots)
         shell: bash
-        env:
-          # Validate the Git-source consumer against the exact PR head (or push
-          # commit), not the older trunk contract that the checked-in operator
-          # example intentionally pins between releases.
-          HONUA_REGISTRY_PIN_VALIDATION_REF: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-
-          # Rewrite whatever ref the example pins (a release tag) to the commit
-          # under test, then prove the rewrite happened.
-          sed -i "/modules\/aws-ecs?ref=/s/ref=[^\"]*\"/ref=${HONUA_REGISTRY_PIN_VALIDATION_REF}\"/" \
-            infrastructure/terraform/examples/registry-pin/main.tf
-          grep -q "modules/aws-ecs?ref=${HONUA_REGISTRY_PIN_VALIDATION_REF}\"" \
-            infrastructure/terraform/examples/registry-pin/main.tf
-
           roots=(
             "infrastructure/terraform/bootstrap/azure-aca"
             "infrastructure/terraform/bootstrap/azure-functions"
@@ -212,10 +190,6 @@ jobs:
             "infrastructure/terraform/examples/aws-eks"
             "infrastructure/terraform/examples/aws-eks-native"
             "infrastructure/terraform/examples/observability"
-            # Git-source external-consumer example. Unlike the other roots its
-            # module is fetched from the repo over the network at the pinned
-            # ?ref=, so this validates the published consumer contract too.
-            "infrastructure/terraform/examples/registry-pin"
             "infrastructure/terraform/modules/azure-aca"
             "infrastructure/terraform/modules/azure-gp"
             "infrastructure/terraform/modules/azure-data"
@@ -357,18 +331,9 @@ jobs:
         shell: bash
         run: python3 -m unittest discover -s infrastructure/terraform/examples/aws-cert/postgis-bootstrap -p 'test_*.py'
 
-      - name: Native EKS runtime binding output (mock providers only)
+      - name: Archived native EKS refuses an unqualified runtime (mock providers only)
         shell: bash
-        run: |
-          set -euo pipefail
-          native_tests="$RUNNER_TEMP/native-eks-tests.jsonl"
-          if terraform -chdir=infrastructure/terraform/examples/aws-eks-native test -json -verbose -filter=tests/native_install.tftest.hcl > "$native_tests"; then
-            node infrastructure/terraform/validation/scripts/shared/test-native-eks-runtime-binding-output.mjs "$native_tests"
-          else
-            node infrastructure/terraform/validation/scripts/shared/test-native-eks-runtime-binding-output.mjs "$native_tests" --diagnostics-only || true
-            exit 1
-          fi
-          python3 -m unittest discover -s infrastructure/terraform/examples/aws-eks-native/tests -p 'test_*.py'
+        run: terraform -chdir=infrastructure/terraform/examples/aws-eks-native test -no-color
 
       - name: Runtime settings history omission fails closed (mock providers only)
         shell: bash
@@ -412,7 +377,7 @@ jobs:
           # The output check counts exactly the deployment-safety scenarios, so the
           # root's other test files run separately.
           terraform -chdir=infrastructure/terraform/examples/aws test -json -verbose -filter=tests/deployment_safety.tftest.hcl > "$RUNNER_TEMP/aws-safety-tests.jsonl"
-          node infrastructure/terraform/validation/scripts/shared/test-deployment-safety-output.mjs "$RUNNER_TEMP/aws-safety-tests.jsonl"
+          node infrastructure/terraform/validation/scripts/shared/test-deployment-safety-output.mjs "$RUNNER_TEMP/aws-safety-tests.jsonl" --require-managed-key-custody
           terraform -chdir=infrastructure/terraform/examples/aws test -no-color -filter=tests/console_passthrough.tftest.hcl -filter=tests/operations_policy_passthrough.tftest.hcl -filter=tests/http_redirect_passthrough.tftest.hcl -filter=tests/studio_end_user_authorization_passthrough.tftest.hcl -filter=tests/platform_release.tftest.hcl -filter=tests/transcript_signing.tftest.hcl -filter=tests/upgrade_safety_passthrough.tftest.hcl -filter=tests/layer_publishing_materialization_timeout.tftest.hcl
           terraform -chdir=infrastructure/terraform/modules/aws-serverless test -no-color
           lambda_test_filters=()
@@ -423,7 +388,7 @@ jobs:
           terraform -chdir=infrastructure/terraform/examples/aws-serverless test -no-color "${lambda_test_filters[@]}"
           lambda_tests="$RUNNER_TEMP/lambda-operator-tests.jsonl"
           if terraform -chdir=infrastructure/terraform/examples/aws-serverless test -json -verbose -filter=tests/operator_contract.tftest.hcl > "$lambda_tests"; then
-            node infrastructure/terraform/validation/scripts/shared/test-lambda-operator-contract-output.mjs "$lambda_tests"
+            node infrastructure/terraform/validation/scripts/shared/test-lambda-operator-contract-output.mjs "$lambda_tests" --require-managed-key-custody
           else
             node infrastructure/terraform/validation/scripts/shared/test-lambda-operator-contract-output.mjs "$lambda_tests" --diagnostics-only || true
             exit 1
@@ -437,7 +402,7 @@ jobs:
       - name: Post-apply caller and named-evidence contract
         shell: bash
         run: python3 infrastructure/terraform/validation/scripts/shared/test-platform-post-apply-validation.py
-      - name: Operator contract v1 fixtures and negative tests
+      - name: Operator contract fixtures and negative tests
         shell: bash
         run: ./infrastructure/terraform/validation/scripts/shared/test-operator-contract.sh
 

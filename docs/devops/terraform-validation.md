@@ -6,7 +6,11 @@ tags: [terraform, validation, runbook]
 ---
 # Terraform Validation Runbook
 
-This runbook defines the on-demand Terraform validation flow for Honua across Azure, AWS, and Kubernetes.
+The current manual workflow qualifies AWS and the supported Kubernetes paths.
+Azure live validation and the native EKS example are historical. Use their exact
+[Terraform v0.6.4 source](https://github.com/honua-io/honua-terraform/tree/0bf1c290ff9854cb5dc6487e930e4c8a84d4eb88)
+and the original Server image digest from the historical deployment receipt.
+Azure procedures below describe that historical revision.
 
 ## Scope
 
@@ -56,13 +60,12 @@ Workflow: `.github/workflows/terraform-manual-validation.yml`
 
 Dispatch inputs (11 total, within GitHub's 25-input `workflow_dispatch` limit):
 
-- `cloud`: `both|azure|aws`
+- `cloud`: `aws`
 - `deployment_profile`: `ephemeral|persistent`
 - `apply_confirmation`: must be `APPROVED` when `deployment_profile=persistent`
 - `run_live`: enable/disable live apply tests
 - `reuse_data_stack`: reuse shared PostGIS data stacks across runs (default `true`; `honua-server` 2026.1-rc.2 retired Redis, the archived Azure harness still accepts legacy Redis inputs)
 - `run_k8s`: include local k3d Kubernetes validation
-- `run_aks`: include AKS validation
 - `run_eks`: include EKS validation
 - `run_drift`: include drift detection job
 - `no_destroy`: keep live resources after tests
@@ -268,12 +271,11 @@ CLI:
 
 ```bash
 gh workflow run terraform-manual-validation.yml \
-  -f cloud=both \
+  -f cloud=aws \
   -f deployment_profile=ephemeral \
   -f apply_confirmation= \
   -f run_live=true \
   -f run_k8s=true \
-  -f run_aks=true \
   -f run_eks=true \
   -f run_drift=true \
   -f reuse_data_stack=true \
@@ -281,16 +283,10 @@ gh workflow run terraform-manual-validation.yml \
   -f allow_destroy_plan=false
 ```
 
-Separate AWS and Azure dispatches on the same ref:
+Dispatch AWS validation on the selected ref:
 
 ```bash
-./scripts/dispatch-terraform-manual-validation.sh --cloud both --ref trunk
-```
-
-Single combined run (legacy behavior):
-
-```bash
-./scripts/dispatch-terraform-manual-validation.sh --cloud both --single-run --ref trunk
+./scripts/dispatch-terraform-manual-validation.sh --cloud aws --ref trunk
 ```
 
 Local script entry points:
