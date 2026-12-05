@@ -121,6 +121,13 @@ resource "aws_iam_role" "gate_runner_wake" {
   tags = local.tags
 }
 
+data "aws_partition" "current" {}
+data "aws_caller_identity" "current" {}
+
+locals {
+  light_runner_heartbeat_arn = "arn:${data.aws_partition.current.partition}:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter${var.light_runner_heartbeat_parameter}"
+}
+
 resource "aws_iam_role_policy" "gate_runner_wake" {
   count = local.gate_runner_count
   name  = "wake-build-host"
@@ -131,7 +138,7 @@ resource "aws_iam_role_policy" "gate_runner_wake" {
       # DescribeAutoScalingGroups has no resource-level permissions.
       { Effect = "Allow", Action = "autoscaling:DescribeAutoScalingGroups", Resource = "*" },
       { Effect = "Allow", Action = "autoscaling:SetDesiredCapacity", Resource = aws_autoscaling_group.build.arn },
-      { Effect = "Allow", Action = "ssm:GetParameter", Resource = aws_ssm_parameter.gate_runner_heartbeat[0].arn }
+      { Effect = "Allow", Action = "ssm:GetParameter", Resource = [aws_ssm_parameter.gate_runner_heartbeat[0].arn, local.light_runner_heartbeat_arn] }
     ]
   })
 }
