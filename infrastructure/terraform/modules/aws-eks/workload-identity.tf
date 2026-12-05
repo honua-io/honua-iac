@@ -6,8 +6,8 @@
 #     aws:secretsmanager: references in honua_server_environment.
 #   * gp-job — the service account GP Jobs run as
 #     (ControlPlane:Kubernetes:DefaultServiceAccount). The worker resolves only
-#     the database and optional Redis references: the chart scopes
-#     the worker environment to them (honua-helm#110,
+#     the database reference: the chart scopes
+#     the worker environment to it (honua-helm#110,
 #     geoprocessing.kubernetesJobs.environmentScope=worker). The admin password
 #     and audit-chain key stay with the server unless
 #     gp_job_reads_server_secrets is true. Standalone GDAL instead receives
@@ -42,7 +42,7 @@ locals {
   # worker role cannot read fails the pod (honua-release#1059: S10 workers exited
   # 139 on AuditLog:ChainVerification:Key when a chart before honua-helm#110
   # imported the server's whole environment). A chart with honua-helm#110 gives
-  # the worker the database and optional Redis references. Set
+  # the worker the database reference. Set
   # gp_job_reads_server_secrets for environmentScope=server.
   audit_chain_key_secret_arns = var.audit_chain_key_secret_arn != "" ? [var.audit_chain_key_secret_arn] : []
 
@@ -51,16 +51,10 @@ locals {
       aws_secretsmanager_secret.db_connection.arn,
       aws_secretsmanager_secret.admin_password.arn,
     ],
-    aws_secretsmanager_secret.redis_connection[*].arn,
     local.audit_chain_key_secret_arns,
   )
 
-  gp_job_secret_arns = var.gp_job_reads_server_secrets ? local.server_secret_arns : concat(
-    [
-      aws_secretsmanager_secret.db_connection.arn,
-    ],
-    aws_secretsmanager_secret.redis_connection[*].arn,
-  )
+  gp_job_secret_arns = var.gp_job_reads_server_secrets ? local.server_secret_arns : [aws_secretsmanager_secret.db_connection.arn]
 
   workload_secret_arns = {
     server = local.server_secret_arns

@@ -284,18 +284,27 @@ variable "postgis_readiness_sleep_seconds" {
   default     = 10
 }
 
-# --- GA cell: Redis -------------------------------------------------------------
-
 variable "enable_redis" {
-  description = "Provision ElastiCache Redis (TLS + AUTH). The ECS and Lambda roots spell this redis_enabled; the release harness passes whichever the pinned root declares."
+  description = "Retired input. Fresh Honua EKS deployments require PostgreSQL shared state."
   type        = bool
   default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.enable_redis
+    error_message = "enable_redis must be false. Fresh Honua EKS deployments use PostgreSQL shared state."
+  }
 }
 
 variable "redis_node_type" {
-  description = "ElastiCache node type."
+  description = "Retired input retained to reject outdated .tfvars files explicitly."
   type        = string
-  default     = "cache.t3.micro"
+  default     = null
+
+  validation {
+    condition     = var.redis_node_type == null
+    error_message = "Remove redis_node_type. Fresh Honua EKS deployments use PostgreSQL shared state."
+  }
 }
 
 # --- GA cell: operation policy --------------------------------------------------

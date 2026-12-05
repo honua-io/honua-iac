@@ -74,7 +74,7 @@ output "aws_region" {
 }
 
 output "private_subnet_ids" {
-  description = "Private subnet IDs (nodes, Redis, private RDS)."
+  description = "Private subnet IDs (nodes and private RDS)."
   value       = module.vpc.private_subnets
 }
 
@@ -205,21 +205,6 @@ output "postgis_enabled" {
   value       = length(null_resource.enable_postgis) > 0
 }
 
-output "redis_enabled" {
-  description = "Whether the module provisioned ElastiCache Redis."
-  value       = var.redis_enabled
-}
-
-output "redis_endpoint" {
-  description = "ElastiCache primary endpoint address. Empty when Redis is off."
-  value       = var.redis_enabled ? aws_elasticache_replication_group.redis[0].primary_endpoint_address : ""
-}
-
-output "redis_connection_secret_arn" {
-  description = "Secrets Manager ARN holding the Redis connection string (ConnectionStrings:redis; TLS + AUTH). Empty when Redis is off."
-  value       = var.redis_enabled ? aws_secretsmanager_secret.redis_connection[0].arn : ""
-}
-
 output "audit_chain_key_secret_arn" {
   description = "Operator-owned audit hash-chain key secret ARN the workload roles may read. Empty when not supplied."
   value       = var.audit_chain_key_secret_arn
@@ -267,12 +252,6 @@ output "certificate_arn" {
 output "db_connection_string" {
   description = "Npgsql connection string for the database (also in db_connection_secret_arn), for a caller that writes the chart's Secret itself."
   value       = local.db_connection_string
-  sensitive   = true
-}
-
-output "redis_connection_string" {
-  description = "Redis connection string (TLS + AUTH; also in redis_connection_secret_arn). Empty when Redis is off."
-  value       = local.redis_connection
   sensitive   = true
 }
 

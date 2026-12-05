@@ -2,7 +2,7 @@
 
 Provisions an Amazon EKS cluster and everything the Honua Helm chart needs
 from AWS to run a full deployment on it: the VPC, the managed node group, an
-RDS PostgreSQL (+ PostGIS) datastore, optional legacy ElastiCache Redis, the runtime
+RDS PostgreSQL (+ PostGIS) datastore, runtime
 secrets, workload IAM roles for the server and GP Kubernetes Job pods, and an
 optional ACM certificate and Route53 record for a custom hostname.
 
@@ -13,10 +13,8 @@ The module creates **no Kubernetes objects**. The honua-helm chart installs the
 server, its service accounts, the GP Job RBAC and the LoadBalancer Service; the
 module's outputs are the values the chart and the release harness need.
 
-For the governed native install against an existing cluster, use
-[`examples/aws-eks-native`](../../examples/aws-eks-native/README.md). That
-separate Terraform root owns the Kubernetes Deployment, Service, service
-accounts, Job RBAC and configured public route without a chart write step.
+Use the Helm path for fresh installs. The [native Terraform example](../../examples/aws-eks-native/README.md)
+documents the pinned historical install on an existing cluster.
 
 ## Deploy a current Honua image
 
@@ -35,9 +33,7 @@ that depends on them.
 - EKS control plane and a managed node group (role `<name_prefix>-<environment>-eks-node`)
 - Add-ons: coredns, kube-proxy, vpc-cni, and eks-pod-identity-agent (Pod Identity mode)
 - RDS PostgreSQL (`rds.force_ssl`), optional PostGIS bootstrap; or an existing database
-- Optional ElastiCache Redis for older pinned images (TLS in transit, encrypted at rest, AUTH token)
-- Secrets Manager secrets: database connection string, admin password and optional
-  Redis connection string
+- Secrets Manager secrets for the database connection string and admin password
 - IAM roles `<name>-server` and `<name>-gp-job`, bound to their service accounts
 - Optional ACM certificate (DNS-validated) and Route53 record for `domain_name`
 
@@ -61,9 +57,8 @@ an EKS cell. The other half was the node-group role: the upstream default name
 `default-eks-node-group-*` falls outside the cell's IAM name prefix, so the role
 is now named under `<name_prefix>-<environment>`. Both workload roles are too.
 
-The server role reads the database, admin password, optional legacy Redis and audit-chain
-secrets. GP Jobs using the full Server host read the database and optional
-legacy Redis secrets by default
+The server role reads the database connection, admin password, and audit-chain
+secrets. GP Jobs using the full Server host read the database connection secret by default
 (`geoprocessing.kubernetesJobs.environmentScope=worker`) and use both managed
 keys. Standalone GDAL GP Jobs receive the database connection from a Kubernetes
 Secret and read the KMS-wrapped operation ring. The API and worker roles must use
@@ -124,9 +119,9 @@ Two maps, both name => value and both free of secret values:
   `Cors__AllowedOrigins__*`, `Public__BaseUrl` (see [Custom domain](#custom-domain)),
   and the `aws:secretsmanager:` reference to the operator-owned audit-chain
   secret. Use `chart_managed_keys` for the chart's `security.managedKeys` values.
-  The release harness renders the environment into Helm values and writes database,
-  admin password and optional legacy Redis credentials into the chart's Secret (from the sensitive
-  `db_connection_string` / `redis_connection_string` outputs).
+  The release harness renders the environment into Helm values and writes the
+  database and admin credentials into the chart's Secret. The `db_connection_string`
+  output is sensitive.
 - `honua_server_environment` — the complete environment: `chart_config_env`
   plus the KMS provider and immutable key ARNs and the generated credentials as
   `aws:secretsmanager:` references. The workload role resolves the references.
@@ -140,7 +135,6 @@ containers use.
 | --- | --- |
 | `ConnectionStrings__DefaultConnection` | always |
 | `HONUA_ADMIN_PASSWORD` | always |
-| `ConnectionStrings__redis` | `redis_enabled` |
 | `Operations__SecretChannel__KeyRingProvider` | always (`AwsKms`) |
 | `Operations__SecretChannel__AwsKmsKeyArn` | always (operation key ring) |
 | `Operations__SecretChannel__AwsKmsConnectionKeyArn` | always (saved connections) |
@@ -179,8 +173,7 @@ the names and semantics of `modules/aws-ecs` and `modules/aws-serverless`:
 | `admin_password` | generated | Bootstrap admin password (root: `honua_admin_password`). |
 | `managed_key_custody` | Required | Two immutable AWS KMS key ARNs for the PostgreSQL operation key ring and saved connections. |
 | `secrets_kms_key_arn` | `""` | CMK for the module's secrets; empty uses `aws/secretsmanager` so a throwaway cluster strands no CMK. |
-| `redis_enabled` | `false` | Optional ElastiCache Redis for older pinned images. The `examples/aws-eks` root exposes it as `enable_redis`. |
-| `redis_auth_token`, `redis_node_type`, `redis_engine_version`, `redis_parameter_group_name`, `redis_num_cache_clusters`, `redis_port` | generated, `cache.t3.micro`, `7.0`, `default.redis7`, 1, 6379 | Redis shape. |
+| `redis_enabled` | `false` | Retired. The module rejects `true`. The example root also rejects `enable_redis = true` and any non-null `redis_node_type`. |
 | `audit_chain_key_secret_arn` / `_kms_key_arn` | `""` | Operator-owned audit hash-chain key; recommended (a check warns when empty). |
 | `operations_policy_rules` | `[]` | Ordered first-match-wins rules, same shape as aws-ecs; rendered as `Operations__Policy__Rules__<n>__<Field>`. Production denies every typed operation until a rule allows it. |
 | `cors_allowed_origins` | `[]` | Browser origins, same definition as aws-ecs; rendered as `Cors__AllowedOrigins__<n>`. |
@@ -307,14 +300,10 @@ set `server_max_replicas` and the keys join `chart_config_env` and
 
 **Upgrade note.** With `server_max_replicas` unset nothing changes.
 
-## Redis connections
+## Historical EKS cells
 
-Current Honua images use PostgreSQL with the two managed wrapping keys. Fresh
-installs leave `redis_enabled = false`. Older pinned images can explicitly keep
-the module-managed ElastiCache instance. The generated connection string keeps
-`connectTimeout=5000`, `syncTimeout=10000`, and `keepAlive=60` by default, with
-overrides for each value. Redis settings do not change the managed key
-requirements.
+Use the Terraform revision, chart version, and image digest recorded for the
+historical cell when replaying or tearing down an older Redis-backed deployment.
 
 ## Outputs
 
@@ -346,7 +335,7 @@ GA cell handoff:
 | `gp_job_namespace`, `gp_job_service_account_name`, `gp_job_image`, `gp_job_role_arn`, `gp_job_service_account_annotations`, `gp_job_data_bucket_arn`, `chart_gp_job_values` | chart GP Job workload values, service account and RBAC |
 | `control_plane_kubernetes_environment`, `operations_policy_environment`, `honua_server_environment` | deployment diagnostics |
 | `database_managed`, `db_endpoint`, `db_connection_secret_arn`, `admin_password_secret_arn`, `postgis_enabled` | harness / operator |
-| `redis_enabled`, `redis_endpoint`, `redis_connection_secret_arn`, `audit_chain_key_secret_arn` | harness / operator |
+| `audit_chain_key_secret_arn` | harness / operator |
 | `domain_name`, `ingress_certificate_arn`, `ingress_service_annotations`, `domain_record_managed`, `honua_url` | chart Service, harness |
 | `chart_managed_keys` | Helm `security.managedKeys` |
-| `chart_config_env`, `certificate_arn` (= `ingress_certificate_arn`), `db_connection_string` (sensitive), `redis_connection_string` (sensitive) | release harness (`e2e/targets/aws_eks.py`) |
+| `chart_config_env`, `certificate_arn` (= `ingress_certificate_arn`), `db_connection_string` (sensitive) | release harness (`e2e/targets/aws_eks.py`) |

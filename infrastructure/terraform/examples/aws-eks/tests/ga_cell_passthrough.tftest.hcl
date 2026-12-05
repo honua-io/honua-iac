@@ -74,21 +74,20 @@ variables {
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/audit-chain-key-RLtpME"
 }
 
-run "pre_ga_harness_inputs_still_plan" {
+run "postgresql_harness_inputs_plan" {
   command = plan
 
   assert {
-    condition     = output.workload_identity_mode == "pod_identity" && !output.redis_enabled && output.database_managed
-    error_message = "The pre-GA harness inputs alone must plan with Pod Identity, a managed database and Redis off."
+    condition     = output.workload_identity_mode == "pod_identity" && output.database_managed
+    error_message = "Release harness inputs must plan with Pod Identity and a managed PostgreSQL database."
   }
 }
 
-run "ga_cell_redis_on" {
+run "postgresql_cell_handoff" {
   command = plan
 
   variables {
     honua_admin_password        = "Honua-Cert-Admin-Aa1!xxxxxxxxxxxxxxxx"
-    enable_redis                = true
     enable_postgis              = true
     db_publicly_accessible      = true
     db_additional_ingress_cidrs = ["203.0.113.10/32"]
@@ -100,13 +99,13 @@ run "ga_cell_redis_on" {
       { operation_id = "*", role = "admin", decision = "Allow", reason = "Release cell: bootstrap and full admins run typed operations" },
     ]
     cors_allowed_origins = ["http://127.0.0.1:18099"]
-    domain_name          = "run-aws-eks-redis-on.cert.demo.example.com"
+    domain_name          = "run-aws-eks-postgresql.cert.demo.example.com"
     route53_zone_id      = "Z0123456789ABCDEFGHIJ"
   }
 
   assert {
-    condition     = output.redis_enabled && output.postgis_enabled && output.honua_server_environment["Operations__SecretChannel__AwsKmsKeyArn"] == var.managed_key_custody.key_ring_key_arn
-    error_message = "Redis, PostGIS and the key ring must reach the module."
+    condition     = output.postgis_enabled && output.honua_server_environment["Operations__SecretChannel__AwsKmsKeyArn"] == var.managed_key_custody.key_ring_key_arn
+    error_message = "PostGIS and the key ring must reach the module."
   }
 
   assert {
@@ -145,30 +144,50 @@ run "ga_cell_redis_on" {
   }
 
   assert {
-    condition     = output.domain_name == "run-aws-eks-redis-on.cert.demo.example.com" && !output.domain_record_managed && length(output.ingress_service_annotations) == 3
+    condition     = output.domain_name == "run-aws-eks-postgresql.cert.demo.example.com" && !output.domain_record_managed && length(output.ingress_service_annotations) == 3
     error_message = "The first apply issues the certificate and hands the chart its TLS annotations."
   }
 }
 
-run "ga_cell_redis_off_second_apply_with_load_balancer" {
+run "postgresql_cell_second_apply_with_load_balancer" {
   command = plan
 
   variables {
     enable_redis                   = false
-    domain_name                    = "run-aws-eks-redis-off.cert.demo.example.com"
+    domain_name                    = "run-aws-eks-postgresql.cert.demo.example.com"
     route53_zone_id                = "Z0123456789ABCDEFGHIJ"
     ingress_load_balancer_hostname = "a1b2c3-123456789.us-east-1.elb.amazonaws.com"
   }
 
   assert {
-    condition     = !output.redis_enabled && output.redis_connection_secret_arn == "" && !contains(keys(output.honua_server_environment), "ConnectionStrings__redis")
-    error_message = "A Redis-off cell carries no Redis."
+    condition     = !contains(keys(output.honua_server_environment), "ConnectionStrings__redis")
+    error_message = "An explicit retired false flag leaves the PostgreSQL environment unchanged."
   }
 
   assert {
-    condition     = output.domain_record_managed && output.honua_url == "https://run-aws-eks-redis-off.cert.demo.example.com"
+    condition     = output.domain_record_managed && output.honua_url == "https://run-aws-eks-postgresql.cert.demo.example.com"
     error_message = "The second apply points the cell domain at the chart's load balancer."
   }
+}
+
+run "rejects_redis_for_fresh_example" {
+  command = plan
+
+  variables {
+    enable_redis = true
+  }
+
+  expect_failures = [var.enable_redis]
+}
+
+run "rejects_retired_redis_node_type" {
+  command = plan
+
+  variables {
+    redis_node_type = "cache.t3.micro"
+  }
+
+  expect_failures = [var.redis_node_type]
 }
 
 run "bedrock_opus_reaches_the_server_environment" {

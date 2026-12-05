@@ -4,7 +4,7 @@
 #   * the release-account IAM guardrail fixes behind e2e-cloud-aws run
 #     38057015781 (node-group role outside the cell prefix, IAM OIDC provider);
 #   * Pod Identity / IRSA workload roles for the server and GP Job pods;
-#   * RDS PostgreSQL + PostGIS bootstrap, ElastiCache Redis, runtime secrets;
+#   * RDS PostgreSQL + PostGIS bootstrap, runtime secrets;
 #   * operations_policy_rules rendering (same shape as aws-ecs/aws-serverless);
 #   * ACM certificate + Route53 record for the chart's load balancer;
 #   * the ControlPlane:Kubernetes handoff for GP on Kubernetes.
@@ -70,14 +70,6 @@ override_resource {
   override_during = plan
   values = {
     arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-admin-BBBBBB"
-  }
-}
-
-override_resource {
-  target          = aws_secretsmanager_secret.redis_connection
-  override_during = plan
-  values = {
-    arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-redis-DDDDDD"
   }
 }
 
@@ -283,7 +275,7 @@ run "unknown_workload_identity_mode_is_rejected" {
 
 # --- Secrets and data plane ----------------------------------------------------
 
-run "managed_database_by_default_redis_off" {
+run "managed_postgresql_database_is_default" {
   command = plan
 
   assert {
@@ -297,11 +289,6 @@ run "managed_database_by_default_redis_off" {
   }
 
   assert {
-    condition     = length(aws_elasticache_replication_group.redis) == 0 && length(aws_secretsmanager_secret.redis_connection) == 0
-    error_message = "Redis is off by default."
-  }
-
-  assert {
     condition = (
       output.honua_server_environment["ConnectionStrings__DefaultConnection"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-db-AAAAAA" &&
       output.honua_server_environment["HONUA_ADMIN_PASSWORD"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-admin-BBBBBB" &&
@@ -312,7 +299,7 @@ run "managed_database_by_default_redis_off" {
 
   assert {
     condition     = !contains(keys(output.honua_server_environment), "ConnectionStrings__redis") && output.honua_server_environment["Operations__SecretChannel__AwsKmsKeyArn"] == var.managed_key_custody.key_ring_key_arn && output.honua_server_environment["Operations__SecretChannel__AwsKmsConnectionKeyArn"] == var.managed_key_custody.connection_key_arn
-    error_message = "A Redis-off cell still supplies both managed AWS KMS keys."
+    error_message = "A fresh cell uses only PostgreSQL shared state and supplies both managed AWS KMS keys."
   }
 
   assert {
@@ -380,44 +367,20 @@ run "existing_database_skips_rds" {
   }
 }
 
-run "redis_on_keeps_managed_key_custody" {
+run "rejects_redis_for_fresh_module" {
   command = plan
 
   variables {
     redis_enabled = true
   }
 
-  assert {
-    condition = (
-      length(aws_elasticache_replication_group.redis) == 1 &&
-      aws_elasticache_replication_group.redis[0].transit_encryption_enabled &&
-      aws_elasticache_replication_group.redis[0].at_rest_encryption_enabled
-    )
-    error_message = "Redis must be provisioned with TLS in transit and encryption at rest."
-  }
-
-  assert {
-    condition = (
-      output.honua_server_environment["ConnectionStrings__redis"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-redis-DDDDDD" &&
-      alltrue([for policy in aws_iam_role_policy.workload_secrets : contains(jsondecode(policy.policy).Statement[0].Resource, "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-redis-DDDDDD")])
-    )
-    error_message = "Both workload roles must resolve the optional Redis connection."
-  }
-
-  assert {
-    condition = (
-      output.honua_server_environment["Operations__SecretChannel__AwsKmsKeyArn"] == var.managed_key_custody.key_ring_key_arn &&
-      output.honua_server_environment["Operations__SecretChannel__AwsKmsConnectionKeyArn"] == var.managed_key_custody.connection_key_arn
-    )
-    error_message = "Enabling optional Redis must preserve both managed keys."
-  }
+  expect_failures = [var.redis_enabled]
 }
 
 run "gp_job_reads_server_secrets_restores_parity" {
   command = plan
 
   variables {
-    redis_enabled                      = true
     audit_chain_key_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
     gp_job_reads_server_secrets        = true
   }
@@ -448,7 +411,6 @@ run "gp_job_withholds_the_audit_chain_key_and_its_cmk_by_default" {
   command = plan
 
   variables {
-    redis_enabled                      = true
     audit_chain_key_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
   }
 

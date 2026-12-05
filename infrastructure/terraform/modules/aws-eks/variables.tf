@@ -215,7 +215,7 @@ variable "gp_job_database_secret_ref" {
 }
 
 variable "gp_job_reads_server_secrets" {
-  description = "Let the full Server GP job role read the server's whole secret set (admin password and audit-chain key included). Leave false with a honua-helm chart that carries honua-helm#110 (geoprocessing.kubernetesJobs.environmentScope=worker, its default): the worker then resolves only the database and optional Redis references. Set true for an older chart, or for environmentScope=server, whose workers import the server's whole environment and fail at startup on a reference they cannot read (honua-release#1059)."
+  description = "Let the full Server GP job role read the server's whole secret set (admin password and audit-chain key included). Leave false with a honua-helm chart that carries honua-helm#110 (geoprocessing.kubernetesJobs.environmentScope=worker, its default): the worker then resolves only the database reference. Set true for an older chart, or for environmentScope=server, whose workers import the server's whole environment and fail at startup on a reference they cannot read (honua-release#1059)."
   type        = bool
   default     = false
   nullable    = false
@@ -429,65 +429,16 @@ variable "audit_chain_key_secret_arn" {
   }
 }
 
-# --- Redis (ElastiCache) --------------------------------------------------------
-
 variable "redis_enabled" {
-  description = "Provision an ElastiCache Redis replication group (TLS in transit, encrypted at rest, AUTH token) reachable from the cluster nodes. Off by default."
+  description = "Retired input. Fresh Honua EKS deployments require PostgreSQL shared state."
   type        = bool
   default     = false
   nullable    = false
-}
-
-variable "redis_auth_token" {
-  description = "Redis AUTH token. Empty (default) generates one. Must be 16-128 characters using letters, digits, or ElastiCache-supported special characters (!&#$^<>-)."
-  type        = string
-  default     = ""
-  sensitive   = true
-  nullable    = false
 
   validation {
-    condition = var.redis_auth_token == "" || (
-      length(var.redis_auth_token) >= 16 &&
-      length(var.redis_auth_token) <= 128 &&
-      can(regex("^[A-Za-z0-9!&#$^<>-]+$", var.redis_auth_token))
-    )
-    error_message = "redis_auth_token must be 16-128 characters and contain only letters, digits, or !&#$^<>-."
+    condition     = !var.redis_enabled
+    error_message = "redis_enabled must be false. Fresh Honua EKS deployments use PostgreSQL shared state."
   }
-}
-
-variable "redis_node_type" {
-  description = "ElastiCache node type."
-  type        = string
-  default     = "cache.t3.micro"
-}
-
-variable "redis_engine_version" {
-  description = "Redis engine version."
-  type        = string
-  default     = "7.0"
-}
-
-variable "redis_parameter_group_name" {
-  description = "Redis parameter group name."
-  type        = string
-  default     = "default.redis7"
-}
-
-variable "redis_num_cache_clusters" {
-  description = "Number of cache clusters in the replication group. Use 1 for lowest-cost validation; use >=2 for HA failover."
-  type        = number
-  default     = 1
-
-  validation {
-    condition     = var.redis_num_cache_clusters >= 1
-    error_message = "redis_num_cache_clusters must be >= 1."
-  }
-}
-
-variable "redis_port" {
-  description = "Redis port."
-  type        = number
-  default     = 6379
 }
 
 # --- Operation policy -----------------------------------------------------------
@@ -628,44 +579,6 @@ variable "server_max_replicas" {
   validation {
     condition     = var.server_max_replicas == null || try(var.server_max_replicas >= 1 && floor(var.server_max_replicas) == var.server_max_replicas, false)
     error_message = "server_max_replicas must be null or a whole number of at least 1."
-  }
-}
-
-# --- Redis client timeouts (README: Redis connections) ---
-
-variable "redis_connect_timeout_ms" {
-  description = "connectTimeout (milliseconds) appended to the Redis connection string this module builds. Default 5000 ms, the StackExchange.Redis default. Not applied to a caller-supplied redis_connection_string."
-  type        = number
-  default     = 5000
-  nullable    = false
-
-  validation {
-    condition     = var.redis_connect_timeout_ms >= 1000 && var.redis_connect_timeout_ms <= 60000 && floor(var.redis_connect_timeout_ms) == var.redis_connect_timeout_ms
-    error_message = "redis_connect_timeout_ms must be a whole number from 1000 to 60000."
-  }
-}
-
-variable "redis_sync_timeout_ms" {
-  description = "syncTimeout (milliseconds) appended to the Redis connection string this module builds. Default 10000, twice the StackExchange.Redis default of 5000, which has timed out under load (honua-server PR #4967). Not applied to a caller-supplied redis_connection_string."
-  type        = number
-  default     = 10000
-  nullable    = false
-
-  validation {
-    condition     = var.redis_sync_timeout_ms >= 1000 && var.redis_sync_timeout_ms <= 60000 && floor(var.redis_sync_timeout_ms) == var.redis_sync_timeout_ms
-    error_message = "redis_sync_timeout_ms must be a whole number from 1000 to 60000."
-  }
-}
-
-variable "redis_keep_alive_seconds" {
-  description = "keepAlive (seconds) appended to the Redis connection string this module builds, below the server-side idle timeout so idle connections are not dropped. Not applied to a caller-supplied redis_connection_string."
-  type        = number
-  default     = 60
-  nullable    = false
-
-  validation {
-    condition     = var.redis_keep_alive_seconds >= 1 && var.redis_keep_alive_seconds <= 300 && floor(var.redis_keep_alive_seconds) == var.redis_keep_alive_seconds
-    error_message = "redis_keep_alive_seconds must be a whole number from 1 to 300."
   }
 }
 

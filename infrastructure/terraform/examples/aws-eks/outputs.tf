@@ -127,21 +127,6 @@ output "postgis_enabled" {
   value       = module.eks.postgis_enabled
 }
 
-output "redis_enabled" {
-  description = "Whether ElastiCache Redis is provisioned."
-  value       = module.eks.redis_enabled
-}
-
-output "redis_endpoint" {
-  description = "ElastiCache primary endpoint (empty when Redis is off)."
-  value       = module.eks.redis_endpoint
-}
-
-output "redis_connection_secret_arn" {
-  description = "Secrets Manager ARN of the Redis connection string (empty when Redis is off)."
-  value       = module.eks.redis_connection_secret_arn
-}
-
 output "audit_chain_key_secret_arn" {
   description = "Audit-chain key secret ARN the workload roles read."
   value       = module.eks.audit_chain_key_secret_arn
@@ -187,11 +172,5 @@ output "certificate_arn" {
 output "db_connection_string" {
   description = "Database connection string, for the chart's Secret."
   value       = module.eks.db_connection_string
-  sensitive   = true
-}
-
-output "redis_connection_string" {
-  description = "Redis connection string, for the chart's Secret. Empty when Redis is off."
-  value       = module.eks.redis_connection_string
   sensitive   = true
 }

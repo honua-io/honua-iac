@@ -64,14 +64,6 @@ override_resource {
   }
 }
 
-override_resource {
-  target          = aws_secretsmanager_secret.redis_connection
-  override_during = plan
-  values = {
-    arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-redis-DDDDDD"
-  }
-}
-
 variables {
   managed_key_custody = {
     key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"

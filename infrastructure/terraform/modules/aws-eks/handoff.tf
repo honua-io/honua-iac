@@ -39,9 +39,6 @@ locals {
       ConnectionStrings__DefaultConnection = "aws:secretsmanager:${aws_secretsmanager_secret.db_connection.arn}"
       HONUA_ADMIN_PASSWORD                 = "aws:secretsmanager:${aws_secretsmanager_secret.admin_password.arn}"
     },
-    var.redis_enabled ? {
-      ConnectionStrings__redis = "aws:secretsmanager:${aws_secretsmanager_secret.redis_connection[0].arn}"
-    } : {},
     var.audit_chain_key_secret_arn != "" ? {
       AuditLog__ChainVerification__Key = "aws:secretsmanager:${var.audit_chain_key_secret_arn}"
     } : {},
