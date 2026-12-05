@@ -69,7 +69,6 @@ DB_FIREWALL_END_IP="${HONUA_AZURE_DB_FIREWALL_END_IP:-}"
 EXISTING_DB_FQDN="${HONUA_AZURE_EXISTING_DB_FQDN:-}"
 EXISTING_DB_RESOURCE_GROUP="${HONUA_AZURE_EXISTING_DB_RESOURCE_GROUP:-}"
 EXISTING_DB_CONNECTION_STRING="${HONUA_AZURE_EXISTING_DB_CONNECTION_STRING:-}"
-EXISTING_REDIS_CONNECTION_STRING="${HONUA_AZURE_EXISTING_REDIS_CONNECTION_STRING:-}"
 REGISTRY_SERVER="${HONUA_AZURE_REGISTRY_SERVER:-}"
 REGISTRY_USERNAME="${HONUA_AZURE_REGISTRY_USERNAME:-}"
 REGISTRY_PASSWORD="${HONUA_AZURE_REGISTRY_PASSWORD:-}"
@@ -79,10 +78,6 @@ DATA_DB_STORAGE_MB="${HONUA_AZURE_DATA_DB_STORAGE_MB:-32768}"
 DATA_DB_GEO_REDUNDANT_BACKUP_ENABLED="${HONUA_AZURE_DATA_DB_GEO_REDUNDANT_BACKUP_ENABLED:-false}"
 DATA_DB_BACKUP_RETENTION_DAYS="${HONUA_AZURE_DATA_DB_BACKUP_RETENTION_DAYS:-7}"
 DATA_DB_PUBLIC_NETWORK_ACCESS="${HONUA_AZURE_DATA_DB_PUBLIC_NETWORK_ACCESS:-true}"
-DATA_REDIS_SKU_NAME="${HONUA_AZURE_DATA_REDIS_SKU_NAME:-Basic}"
-DATA_REDIS_FAMILY="${HONUA_AZURE_DATA_REDIS_FAMILY:-C}"
-DATA_REDIS_CAPACITY="${HONUA_AZURE_DATA_REDIS_CAPACITY:-0}"
-DATA_REDIS_PUBLIC_NETWORK_ACCESS_ENABLED="${HONUA_AZURE_DATA_REDIS_PUBLIC_NETWORK_ACCESS_ENABLED:-true}"
 DATA_CACHE_FILE="${HONUA_AZURE_DATA_CACHE_FILE:-/tmp/honua-azure-data-reuse.env}"
 DATA_CACHE_FORMAT="v2-base64"
 FORCE_NEW_DATA_INFRA="${HONUA_AZURE_FORCE_NEW_DATA_INFRA:-${HONUA_AZURE_FORCE_NEW_DATA:-false}}"
@@ -120,7 +115,7 @@ Run live Terraform integration tests for Azure ACA and Azure Functions.
 Usage:
   ./infrastructure/terraform/validation/scripts/azure/run-azure-terraform-integration.sh [options]
 
-When existing DB/Redis settings are not provided, the script provisions 'examples/azure-data'
+When existing PostgreSQL settings are not provided, the script provisions 'examples/azure-data'
 first and then feeds those outputs into ACA/Functions validation applies.
 
 Options:
@@ -143,12 +138,8 @@ Options:
   --data-db-storage-mb <n>            Azure data stack PostgreSQL storage in MB (default: 32768)
   --data-db-geo-backup <true|false>   Azure data stack PostgreSQL geo backup (default: false)
   --data-db-backup-retention-days <n> Azure data stack PostgreSQL backup retention (default: 7)
-  --data-redis-sku <Basic|Standard>   Azure data stack Redis SKU (default: Basic)
-  --data-redis-family <char>          Azure data stack Redis family (default: C)
-  --data-redis-capacity <n>           Azure data stack Redis capacity (default: 0)
   --existing-db-fqdn <fqdn>           Reuse existing PostgreSQL server FQDN
   --existing-db-connection <string>   Reuse existing PostgreSQL connection string
-  --existing-redis-connection <str>   Reuse existing Redis connection string
   --plan-artifact-dir <path>          Directory to persist plan artifacts
   --allow-destroy-plan                Allow plans containing resource destroys
   --ttl-hours <n>                     TTL tag value for provisioned resources (default: 8)
@@ -304,18 +295,6 @@ parse_args() {
         DATA_DB_BACKUP_RETENTION_DAYS="$2"
         shift 2
         ;;
-      --data-redis-sku)
-        DATA_REDIS_SKU_NAME="$2"
-        shift 2
-        ;;
-      --data-redis-family)
-        DATA_REDIS_FAMILY="$2"
-        shift 2
-        ;;
-      --data-redis-capacity)
-        DATA_REDIS_CAPACITY="$2"
-        shift 2
-        ;;
       --existing-db-fqdn)
         EXISTING_DB_FQDN="$2"
         shift 2
@@ -326,10 +305,6 @@ parse_args() {
         ;;
       --existing-db-connection)
         EXISTING_DB_CONNECTION_STRING="$2"
-        shift 2
-        ;;
-      --existing-redis-connection)
-        EXISTING_REDIS_CONNECTION_STRING="$2"
         shift 2
         ;;
       --plan-artifact-dir)
@@ -420,7 +395,6 @@ main() {
   configure_data_stack_mode
   validate_existing_data_stack_availability
   ensure_existing_db_connection_string_shape
-  ensure_existing_redis_connection_string_shape
   resolve_db_password_for_checks
   configure_runtime_tools
   assert_cost_guardrail
@@ -444,7 +418,6 @@ main() {
   log_info "Data prefix: $DATA_NAME_PREFIX"
   log_info "Data DB SKU/storage: $DATA_DB_SKU_NAME / ${DATA_DB_STORAGE_MB}MB"
   log_info "Data DB geo-backup/retention-days: $DATA_DB_GEO_REDUNDANT_BACKUP_ENABLED / $DATA_DB_BACKUP_RETENTION_DAYS"
-  log_info "Data Redis SKU/family/capacity: $DATA_REDIS_SKU_NAME/$DATA_REDIS_FAMILY/$DATA_REDIS_CAPACITY"
   log_info "ACA prefix: $ACA_NAME_PREFIX"
   log_info "Functions prefix: $FUNCTIONS_NAME_PREFIX"
   log_info "DB firewall range: $DB_FIREWALL_START_IP - $DB_FIREWALL_END_IP"
@@ -455,9 +428,6 @@ main() {
   fi
   if [[ -n "$EXISTING_DB_RESOURCE_GROUP" ]]; then
     log_info "Reusing existing DB resource group: $EXISTING_DB_RESOURCE_GROUP"
-  fi
-  if [[ -n "$EXISTING_REDIS_CONNECTION_STRING" ]]; then
-    log_info "Reusing existing Redis connection string"
   fi
   log_info "Ready SLO seconds: $READY_SLO_SECONDS"
   log_info "Max load error rate: ${MAX_LOAD_ERROR_RATE_PERCENT}%"

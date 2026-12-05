@@ -119,48 +119,16 @@ variable "postgis_readiness_sleep_seconds" {
   }
 }
 
-# --- Redis ---
-
 variable "redis_enabled" {
-  description = "Provision Azure Cache for Redis."
-  type        = bool
-  default     = true
-}
-
-variable "redis_sku_name" {
-  description = "Azure Cache for Redis SKU name."
-  type        = string
-  default     = "Standard"
-}
-
-variable "redis_family" {
-  description = "Azure Cache for Redis family."
-  type        = string
-  default     = "C"
-}
-
-variable "redis_capacity" {
-  description = "Azure Cache for Redis capacity."
-  type        = number
-  default     = 1
-}
-
-variable "redis_enable_non_ssl_port" {
-  description = "Enable non-SSL port for Azure Cache for Redis."
+  description = "Honua uses PostgreSQL for shared state. Redis must be disabled."
   type        = bool
   default     = false
-}
+  nullable    = false
 
-variable "redis_public_network_access_enabled" {
-  description = "Enable public network access for Azure Cache for Redis."
-  type        = bool
-  default     = false
-}
-
-variable "redis_subnet_id" {
-  description = "Subnet ID for Azure Cache for Redis (required for private access)."
-  type        = string
-  default     = ""
+  validation {
+    condition     = !var.redis_enabled
+    error_message = "Honua data stacks use PostgreSQL. Set redis_enabled to false."
+  }
 }
 
 # --- Key Vault ---

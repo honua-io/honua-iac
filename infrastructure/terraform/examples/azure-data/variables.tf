@@ -66,33 +66,15 @@ variable "enable_postgis" {
 }
 
 variable "redis_enabled" {
-  description = "Provision Azure Cache for Redis."
-  type        = bool
-  default     = true
-}
-
-variable "redis_sku_name" {
-  description = "Redis SKU."
-  type        = string
-  default     = "Standard"
-}
-
-variable "redis_family" {
-  description = "Redis family."
-  type        = string
-  default     = "C"
-}
-
-variable "redis_capacity" {
-  description = "Redis capacity."
-  type        = number
-  default     = 1
-}
-
-variable "redis_public_network_access_enabled" {
-  description = "Enable Redis public network access when validation runners need direct reachability."
+  description = "Honua uses PostgreSQL for shared state. Redis must be disabled."
   type        = bool
   default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.redis_enabled
+    error_message = "Honua data stacks use PostgreSQL. Set redis_enabled to false."
+  }
 }
 
 variable "key_vault_default_action" {

@@ -249,7 +249,7 @@ diagnose_functions_failure() {
   run_az functionapp config appsettings list \
     --resource-group "$resource_group" \
     --name "$app_name" \
-    --query "[?name=='FUNCTIONS_WORKER_RUNTIME' || name=='FUNCTIONS_CUSTOMHANDLER_PORT' || name=='WEBSITES_ENABLE_APP_SERVICE_STORAGE' || name=='AzureWebJobsScriptRoot' || name=='AzureWebJobsStorage' || name=='ConnectionStrings__DefaultConnection' || name=='ConnectionStrings__redis' || name=='HONUA_SKIP_MIGRATIONS' || name=='HONUA_OBSERVABILITY' || starts_with(name, 'ControlPlane__DeployTargets__0__')].[name,value]" \
+    --query "[?name=='FUNCTIONS_WORKER_RUNTIME' || name=='FUNCTIONS_CUSTOMHANDLER_PORT' || name=='WEBSITES_ENABLE_APP_SERVICE_STORAGE' || name=='AzureWebJobsScriptRoot' || name=='HONUA_SKIP_MIGRATIONS' || name=='HONUA_OBSERVABILITY' || starts_with(name, 'ControlPlane__DeployTargets__0__')].[name,value]" \
     -o table || true
 }
 

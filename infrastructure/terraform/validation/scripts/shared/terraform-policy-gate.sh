@@ -658,7 +658,8 @@ run_custom_policy_checks() {
   assert_regex_present 'transit_encryption_enabled[[:space:]]*=[[:space:]]*true' "$ROOT/modules/aws-serverless/main.tf" "aws-serverless-redis-transit-encryption"
   assert_regex_present 'override_special[[:space:]]*=[[:space:]]*"!&#\$\^<>-"' "$ROOT/modules/aws-serverless/main.tf" "aws-serverless-redis-auth-character-set"
   assert_regex_present 'minimum_tls_version[[:space:]]*=[[:space:]]*"1\.2"' "$ROOT/modules/azure-aca/main.tf" "azure-aca-redis-tls12"
-  assert_regex_present 'minimum_tls_version[[:space:]]*=[[:space:]]*"1\.2"' "$ROOT/modules/azure-data/main.tf" "azure-data-redis-tls12"
+  assert_regex_absent 'resource "azurerm_redis_cache"' "$ROOT/modules/azure-data/main.tf" "azure-data-no-redis"
+  assert_regex_absent 'resource "aws_elasticache_' "$ROOT/modules/aws-data/main.tf" "aws-data-no-redis"
   assert_regex_present 'minimum_tls_version[[:space:]]*=[[:space:]]*"1\.2"' "$ROOT/modules/azure-functions/main.tf" "azure-functions-redis-tls12"
 
   local contract_path

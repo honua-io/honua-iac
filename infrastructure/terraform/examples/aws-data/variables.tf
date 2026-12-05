@@ -54,21 +54,15 @@ variable "postgis_readiness_sleep_seconds" {
 }
 
 variable "redis_enabled" {
-  description = "Provision ElastiCache Redis."
+  description = "Honua uses PostgreSQL for shared state. Redis must be disabled."
   type        = bool
-  default     = true
-}
+  default     = false
+  nullable    = false
 
-variable "redis_node_type" {
-  description = "ElastiCache node type."
-  type        = string
-  default     = "cache.t3.micro"
-}
-
-variable "redis_num_cache_clusters" {
-  description = "Number of cache clusters in the replication group."
-  type        = number
-  default     = 1
+  validation {
+    condition     = !var.redis_enabled
+    error_message = "Honua data stacks use PostgreSQL. Set redis_enabled to false."
+  }
 }
 
 variable "tags" {

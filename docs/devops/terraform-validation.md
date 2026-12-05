@@ -45,7 +45,7 @@ The workflow and scripts cover:
 
 - Static validation: `terraform fmt`, `terraform init -backend=false`, `terraform validate`
 - Policy/security gates: `tflint`, `checkov`, and custom guard checks in `infrastructure/terraform/validation/scripts/shared/terraform-policy-gate.sh`. `tfsec` is an **optional, opt-in** scanner: it is disabled by default (it cannot parse this repository's Terraform `check` blocks) and is not installed or run in CI. Enable it locally with `HONUA_TERRAFORM_ENABLE_TFSEC=true` once a tfsec build that supports `check` blocks is available.
-- Azure live integration: `examples/azure-data` bootstrap (Postgres; Azure validation harness still provisions/reuses legacy Redis inputs until migrated, though `honua-server` 2026.1-rc.2 itself retired Redis) by default, then ACA + Functions using those existing connections; includes PostGIS + raster checks, protocol/admin smoke checks, admin CRUD/query smoke (`create connection -> publish layer -> query`), idempotency, quick scale check, DB resilience drill, plan artifacts, compute auto-destroy, and reusable data-stack retention by default
+- Azure live integration: `examples/azure-data` bootstrap provisions PostgreSQL by default, then passes its connection string to ACA and Functions; includes PostGIS + raster checks, protocol/admin smoke checks, admin CRUD/query smoke (`create connection -> publish layer -> query`), idempotency, quick scale check, DB resilience drill, plan artifacts, compute auto-destroy, and reusable data-stack retention by default
 - AWS live integration: `examples/aws-data` bootstrap (RDS and VPC, shared by ECS and Lambda) by default, then ECS + serverless using those existing connections/VPC; includes PostGIS + raster checks, protocol/admin smoke checks, admin CRUD/query smoke (`create connection -> publish layer -> query`), idempotency, quick scale check, DB resilience drill, plan artifacts, and compute auto-destroy with reusable data-stack retention
 - Kubernetes live integration: k3d + Helm + observability Terraform module, Helm static validation (`lint` + `template` + `kubeconform`), PostGIS + raster checks, protocol/admin smoke checks, admin CRUD/query smoke (`create connection -> publish layer -> query`), idempotency, quick scale check, and optional DB resilience drill
 - Managed Kubernetes integration: AKS and EKS Terraform cluster provisioning, then Kubernetes validation flow, then auto-destroy + leak check
@@ -64,7 +64,7 @@ Dispatch inputs (11 total, within GitHub's 25-input `workflow_dispatch` limit):
 - `deployment_profile`: `ephemeral|persistent`
 - `apply_confirmation`: must be `APPROVED` when `deployment_profile=persistent`
 - `run_live`: enable/disable live apply tests
-- `reuse_data_stack`: reuse shared PostGIS data stacks across runs (default `true`; `honua-server` 2026.1-rc.2 retired Redis, the archived Azure harness still accepts legacy Redis inputs)
+- `reuse_data_stack`: reuse shared PostGIS data stacks across runs (default `true`)
 - `run_k8s`: include local k3d Kubernetes validation
 - `run_eks`: include EKS validation
 - `run_drift`: include drift detection job
@@ -242,7 +242,6 @@ az account show
 - Optional existing dependency reuse (faster/cheaper validation runs):
   - `HONUA_AZURE_EXISTING_DB_FQDN`
   - `HONUA_AZURE_EXISTING_DB_CONNECTION_STRING`
-  - `HONUA_AZURE_EXISTING_REDIS_CONNECTION_STRING` (still required by the Azure validation harness when reusing existing data until migrated; `honua-server` 2026.1-rc.2 itself retired Redis)
   - `HONUA_AZURE_DATA_CACHE_FILE` (defaults to `/tmp/honua-azure-data-reuse.env`)
   - `HONUA_AZURE_DESTROY_DATA` (`true|false`, default `false`)
   - `HONUA_AZURE_LOGIN_MAX_ATTEMPTS` / `HONUA_AZURE_LOGIN_RETRY_SECONDS` (bootstrap SP propagation retry budget)
@@ -300,8 +299,7 @@ Local script entry points:
 ./infrastructure/terraform/validation/scripts/azure/run-azure-terraform-integration.sh \
   --stack aca \
   --existing-db-fqdn mypg.postgres.database.azure.com \
-  --existing-db-connection "Host=mypg.postgres.database.azure.com;Port=5432;Database=honua;Username=honua;Password=***;SSL Mode=Require;Trust Server Certificate=false" \
-  --existing-redis-connection "myredis.redis.cache.windows.net:6380,password=***,ssl=True,abortConnect=False" # still required by Azure harness until migrated
+  --existing-db-connection "Host=mypg.postgres.database.azure.com;Port=5432;Database=honua;Username=honua;Password=***;SSL Mode=Require;Trust Server Certificate=false"
 ./scripts/run-azure-terraform-integration.sh --stack both
 ./infrastructure/terraform/validation/scripts/aws/run-aws-terraform-integration.sh --stack both
 ./infrastructure/terraform/validation/scripts/aws/run-aws-terraform-integration.sh --stack data --no-destroy
@@ -410,7 +408,7 @@ falling back silently to fixtures.
 - Registry strategy: web runtime tags (`latest`, `latest-aot`, versioned base tags) are published to GHCR/Docker Hub, while cloud-targeted platform tags (`*-ecs`, `*-ecs-aot`, `*-lambda`, `*-lambda-aot`, `*-functions`, `*-functions-aot`) are published by CI directly to cloud registries (ECR/ACR).
 - `.terraform` directories are already ignored in `.gitignore`.
 - Live scripts auto-destroy compute resources by default unless `--no-destroy` / `no_destroy=true` is set. Azure still retains the data stack by default for reuse and only tears it down when `--destroy-data` (or `HONUA_AZURE_DESTROY_DATA=true`) is set. AWS now does the opposite: it destroys auto-created data by default, and only keeps/reuses it when `--keep-data` / `HONUA_AWS_KEEP_DATA=true` is set. GitHub manual validation still passes `--destroy-data` automatically for `deployment_profile=ephemeral` when `no_destroy=false`.
-- GitHub-hosted runners do not preserve `/tmp` between runs. In CI, true data-stack reuse can come from either repository vars or secrets. Use vars for nonsecret topology like `HONUA_AZURE_EXISTING_DB_FQDN`, `HONUA_AWS_EXISTING_DB_ENDPOINT`, and `HONUA_AWS_EXISTING_VPC_*`. Use secrets for connection strings such as `HONUA_AZURE_EXISTING_DB_CONNECTION_STRING` and `HONUA_AWS_EXISTING_DB_CONNECTION_STRING` (the archived Azure data harness also accepts `HONUA_AZURE_EXISTING_REDIS_CONNECTION_STRING`).
+- GitHub-hosted runners do not preserve `/tmp` between runs. In CI, true data-stack reuse can come from either repository vars or secrets. Use vars for nonsecret topology like `HONUA_AZURE_EXISTING_DB_FQDN`, `HONUA_AWS_EXISTING_DB_ENDPOINT`, and `HONUA_AWS_EXISTING_VPC_*`. Use secrets for connection strings such as `HONUA_AZURE_EXISTING_DB_CONNECTION_STRING` and `HONUA_AWS_EXISTING_DB_CONNECTION_STRING`.
 - The manual validation workflow now has `reuse_data_stack=true` by default. For GitHub-hosted runs it restores/saves the Azure and AWS data-cache files with GitHub Actions cache, so the first successful reusable run creates the shared data stack and subsequent runs on the same ref/region can skip rebuilding it.
 - Azure ephemeral CI reuse works by omitting `--destroy-data` and restoring `${GITHUB_WORKSPACE}/.gha-cache/azure-data-reuse.env`. AWS ephemeral CI reuse works by passing `--keep-data` and restoring `${GITHUB_WORKSPACE}/.gha-cache/aws-data-reuse.env`.
 - Azure reuse is now resilient to compute-stage failures: if the Azure data stack was created successfully and `destroy-data` is disabled, the workflow keeps that data stack for the next run even when ACA/Functions verification fails later.
@@ -431,4 +429,3 @@ The infra reaper reaps such a VPC only when it is dispatched with `legacy_releas
 - Every DB subnet group in the VPC carries the cell name prefix.
 
 `dry_run` and `max_delete` apply to this pass unchanged. Always dispatch the dry run first and read the plan.
-

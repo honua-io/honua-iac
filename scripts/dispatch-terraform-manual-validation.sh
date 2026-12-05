@@ -35,7 +35,7 @@ Options:
   --run-k8s <true|false>           Run local k8s validation job (default: false)
   --run-eks <true|false>           Run EKS validation job (default: false)
   --run-drift <true|false>         Run drift detection job (default: false)
-  --reuse-data-stack <true|false>  Reuse shared PostGIS/Redis data stacks across runs (default: true)
+  --reuse-data-stack <true|false>  Reuse shared PostGIS data stacks across runs (default: true)
   --no-destroy <true|false>        Keep compute resources after validation (default: false)
   --allow-destroy-plan <true|false>
                                    Allow apply when plan includes destroys (default: false)
@@ -43,10 +43,9 @@ Options:
 
 Notes:
   - GitHub-hosted runners do not preserve /tmp cache files between runs.
-  - True CI reuse of PostGIS/Redis requires existing dependency repo vars:
+  - True CI reuse of PostGIS requires existing dependency repo vars:
       AWS:   HONUA_AWS_EXISTING_DB_ENDPOINT,
              HONUA_AWS_EXISTING_DB_CONNECTION_STRING,
-             HONUA_AWS_EXISTING_REDIS_CONNECTION_STRING,
              HONUA_AWS_EXISTING_VPC_ID,
              HONUA_AWS_EXISTING_VPC_CIDR,
              HONUA_AWS_EXISTING_PUBLIC_SUBNET_IDS,
@@ -225,14 +224,11 @@ report_reuse_status() {
   if ! repo_secret_exists "HONUA_AWS_EXISTING_DB_CONNECTION_STRING"; then
     missing+=("HONUA_AWS_EXISTING_DB_CONNECTION_STRING")
   fi
-  if ! repo_secret_exists "HONUA_AWS_EXISTING_REDIS_CONNECTION_STRING"; then
-    missing+=("HONUA_AWS_EXISTING_REDIS_CONNECTION_STRING")
-  fi
 
   if [[ "${#missing[@]}" -eq 0 ]]; then
-    log_info "AWS CI data reuse is configured via repo vars + secrets; PostGIS/Redis/VPC should be reused."
+    log_info "AWS CI data reuse is configured via repo vars + secrets; PostGIS/VPC should be reused."
   else
-    log_warn "AWS repo-var reuse is not configured. The workflow will fall back to the persisted GitHub Actions cache if a prior reusable AWS data run exists; otherwise this run will reprovision VPC/PostGIS/Redis."
+    log_warn "AWS repo-var reuse is not configured. The workflow will fall back to the persisted GitHub Actions cache if a prior reusable AWS data run exists; otherwise this run will reprovision VPC/PostGIS."
     printf '  missing entries: %s\n' "${missing[*]}"
   fi
 }
