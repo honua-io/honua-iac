@@ -54,7 +54,6 @@ locals {
   canary_weight              = local.canary_enabled ? var.canary_weight_percentage : 0
   primary_weight             = local.canary_enabled ? 100 - local.canary_weight : 100
   effective_canary_image     = trimspace(var.canary_image) != "" ? var.canary_image : var.image
-  master_key                 = var.connection_encryption_master_key != null ? var.connection_encryption_master_key : random_password.master_key[0].result
   # Licensing (operator ruling 2026-09-12; honua-server #4721, honua-iac #191).
   # The 2026.1 candidate ships with licensing DISABLED: no envelope, no
   # validation, no capacity metering, every FeatureCatalog entitlement active.
@@ -196,11 +195,7 @@ locals {
     {
       name      = "HONUA_ADMIN_PASSWORD"
       valueFrom = aws_secretsmanager_secret.admin_password.arn
-      }], var.managed_key_custody == null ? [{
-      name      = "Security__ConnectionEncryption__MasterKey"
-      valueFrom = aws_secretsmanager_secret.master_key.arn
-    }
-    ] : [], var.ai_provider_secret_arn != "" ? [
+    }], var.ai_provider_secret_arn != "" ? [
     {
       name      = "HONUA_AI_PROVIDER_API_KEY"
       valueFrom = var.ai_provider_secret_arn
@@ -213,14 +208,6 @@ locals {
       # around and the server needs no in-process secret resolver.
       name      = "Licensing__LicenseContent"
       valueFrom = trimspace(var.pro_license_secret_arn)
-    }
-    ] : [], var.managed_key_custody == null && var.operation_key_ring_certificate_secret_arn != "" ? [
-    {
-      # ECS resolves the operator's bundle; Terraform never reads its value.
-      # Production persists the operation key ring in PostgreSQL and refuses
-      # to start without this certificate.
-      name      = "Operations__SecretChannel__KeyRingCertificatePkcs12"
-      valueFrom = var.operation_key_ring_certificate_secret_arn
     }
     ] : [], var.audit_chain_key_secret_arn != "" ? [
     {
@@ -343,11 +330,6 @@ resource "aws_security_group" "alb" {
         (var.existing_vpc_id != "" && var.existing_vpc_cidr != "" && length(var.existing_public_subnet_ids) > 0 && length(var.existing_private_subnet_ids) > 0)
       )
       error_message = "existing_vpc_id, existing_vpc_cidr, existing_public_subnet_ids, and existing_private_subnet_ids must be set together."
-    }
-
-    precondition {
-      condition     = var.managed_key_custody != null || var.operation_key_ring_certificate_secret_arn != ""
-      error_message = "Production tasks require managed_key_custody. Deployments using earlier certificate-based server images can supply operation_key_ring_certificate_secret_arn instead."
     }
 
     precondition {
@@ -941,10 +923,8 @@ resource "aws_iam_policy" "secrets" {
           aws_secretsmanager_secret.db_connection.arn,
           var.postgis_bootstrap_image == null ? null : aws_secretsmanager_secret.postgis_password[0].arn,
           aws_secretsmanager_secret.admin_password.arn,
-          aws_secretsmanager_secret.master_key.arn,
           var.ai_provider_secret_arn != "" ? var.ai_provider_secret_arn : null,
           local.pro_license_enabled ? trimspace(var.pro_license_secret_arn) : null,
-          var.managed_key_custody == null && var.operation_key_ring_certificate_secret_arn != "" ? var.operation_key_ring_certificate_secret_arn : null,
           var.audit_chain_key_secret_arn != "" ? var.audit_chain_key_secret_arn : null,
           var.oidc_static_jwt == null ? null : var.oidc_static_jwt.signing_key_secret_arn,
           var.generic_oidc == null ? null : var.generic_oidc.client_secret_arn,
@@ -964,10 +944,6 @@ resource "aws_iam_policy" "secrets" {
         Effect   = "Allow"
         Action   = ["kms:Decrypt", "kms:DescribeKey"]
         Resource = [trimspace(var.pro_license_secret_kms_key_arn)]
-        }] : [], var.managed_key_custody == null && var.operation_key_ring_certificate_secret_kms_key_arn != "" ? [{
-        Effect   = "Allow"
-        Action   = ["kms:Decrypt", "kms:DescribeKey"]
-        Resource = [var.operation_key_ring_certificate_secret_kms_key_arn]
         }] : [], var.audit_chain_key_secret_arn != "" && var.audit_chain_key_secret_kms_key_arn != "" ? [{
         Effect   = "Allow"
         Action   = ["kms:Decrypt", "kms:DescribeKey"]
@@ -1027,13 +1003,6 @@ resource "random_password" "db" {
   lifecycle {
     ignore_changes = [length, special, override_special]
   }
-}
-
-resource "random_password" "master_key" {
-  count            = var.connection_encryption_master_key == null ? 1 : 0
-  length           = 32
-  special          = true
-  override_special = "#%*()-_=+[]{}:?"
 }
 
 resource "random_id" "alb_logs_suffix" {
@@ -1223,20 +1192,6 @@ resource "aws_secretsmanager_secret_version" "admin_password" {
   secret_string = var.admin_password
 }
 
-#checkov:skip=CKV2_AWS_57: Secrets rotation is handled through the Honua key-rotation procedure.
-resource "aws_secretsmanager_secret" "master_key" {
-  #checkov:skip=CKV2_AWS_57: Secrets rotation is handled through the Honua key-rotation procedure.
-  name_prefix = "${local.name}-connection-encryption-"
-  description = "Honua connection-encryption master key (independent of the admin password)"
-  kms_key_id  = local.kms_key_arn
-  tags        = local.tags
-}
-
-resource "aws_secretsmanager_secret_version" "master_key" {
-  secret_id     = aws_secretsmanager_secret.master_key.id
-  secret_string = local.master_key
-}
-
 resource "aws_ecs_task_definition" "this" {
   lifecycle {
     precondition {
@@ -1283,7 +1238,6 @@ resource "aws_ecs_task_definition" "this" {
     aws_secretsmanager_secret_version.db_connection,
     aws_secretsmanager_secret_version.postgis_password,
     aws_secretsmanager_secret_version.admin_password,
-    aws_secretsmanager_secret_version.master_key,
     aws_iam_role_policy.transcript_signing,
     aws_iam_role_policy.managed_key_custody,
     terraform_data.managed_key_custody_validation,
@@ -1332,7 +1286,6 @@ resource "aws_ecs_task_definition" "canary" {
     aws_secretsmanager_secret_version.db_connection,
     aws_secretsmanager_secret_version.postgis_password,
     aws_secretsmanager_secret_version.admin_password,
-    aws_secretsmanager_secret_version.master_key,
     aws_iam_role_policy.transcript_signing,
     aws_iam_role_policy.managed_key_custody,
     terraform_data.managed_key_custody_validation,

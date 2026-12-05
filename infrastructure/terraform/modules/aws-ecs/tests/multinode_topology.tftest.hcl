@@ -79,13 +79,15 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   # Recommended in Production; unset only plans with a check warning.
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
 
-  operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-multinode-topology.tftest-AbC123"
-  image                                     = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  admin_password                            = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  connection_encryption_master_key          = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  image          = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  admin_password = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
   existing_vpc_id             = "vpc-0123456789abcdef0"
   existing_vpc_cidr           = "10.0.0.0/16"
@@ -102,15 +104,6 @@ variables {
 run "single_instance_default_is_safe" {
   command = plan
 
-  assert {
-    condition     = aws_secretsmanager_secret_version.master_key.secret_string == var.connection_encryption_master_key
-    error_message = "The connection encryption secret must contain the independent master key."
-  }
-
-  assert {
-    condition     = aws_secretsmanager_secret_version.master_key.secret_string != aws_secretsmanager_secret_version.admin_password.secret_string
-    error_message = "The connection encryption key must not alias the admin password."
-  }
 }
 
 run "postgis_bootstrap_requires_runner_reachability" {
@@ -151,19 +144,6 @@ run "ai_provider_secret_omits_optional_access_when_unconfigured" {
   assert {
     condition     = !strcontains(aws_ecs_task_definition.this.container_definitions, "HONUA_AI_PROVIDER_API_KEY")
     error_message = "An omitted AI provider secret must not add an ECS secret mapping."
-  }
-}
-
-run "connection_encryption_key_is_generated_when_unset" {
-  command = plan
-
-  variables {
-    connection_encryption_master_key = null
-  }
-
-  assert {
-    condition     = length(random_password.master_key) == 1
-    error_message = "An independent connection encryption key must be generated when no key is provided."
   }
 }
 

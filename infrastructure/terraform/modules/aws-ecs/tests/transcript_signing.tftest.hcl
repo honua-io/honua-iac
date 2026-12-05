@@ -81,13 +81,15 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
-  operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-transcript-signing.tftest-AbC123"
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   # Recommended in Production; unset only plans with a check warning.
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
 
-  image                            = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  admin_password                   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  connection_encryption_master_key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  image          = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  admin_password = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
   existing_vpc_id             = "vpc-0123456789abcdef0"
   existing_vpc_cidr           = "10.0.0.0/16"
@@ -100,7 +102,6 @@ variables {
   kms_key_arn             = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
   alb_access_logs_enabled = false
 }
-
 
 # Synthetic references and mocked providers: no AWS calls or private seed reads.
 run "aws_kms_signer_settings_and_permissions" {
@@ -170,8 +171,8 @@ run "two_managed_keys_are_scoped_to_their_own_purpose" {
   }
   assert {
     condition = (
-      aws_iam_role_policy.managed_key_custody[0].role == aws_iam_role.task.id &&
-      { for statement in jsondecode(aws_iam_role_policy.managed_key_custody[0].policy).Statement :
+      aws_iam_role_policy.managed_key_custody.role == aws_iam_role.task.id &&
+      { for statement in jsondecode(aws_iam_role_policy.managed_key_custody.policy).Statement :
         statement.Condition.StringEquals["kms:EncryptionContext:HonuaPurpose"] => statement.Resource[0]
         if toset(statement.Action) == toset(["kms:Encrypt", "kms:Decrypt"]) && length(statement.Resource) == 1 && statement.Effect == "Allow"
         } == {

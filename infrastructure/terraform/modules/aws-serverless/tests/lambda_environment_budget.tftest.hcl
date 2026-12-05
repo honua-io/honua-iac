@@ -111,10 +111,6 @@ override_resource {
   values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honuarawsse380460-it/admin-password-Ab12Cd" }
 }
 override_resource {
-  target = aws_secretsmanager_secret.master_key
-  values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honuarawsse380460-it/connection-encryption-master-key-Ab12Cd" }
-}
-override_resource {
   target = aws_secretsmanager_secret.redis_connection
   values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honuarawsse380460-it/redis-connection-Ab12Cd" }
 }
@@ -139,8 +135,11 @@ override_resource {
   values = { arn = "arn:aws:batch:us-east-1:123456789012:job-definition/honuarawsse380460-it-gp-xl:1", revision = 1 }
 }
 
-
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   # The failing cell's inputs (run 38046060497).
   name_prefix      = "honuarawsse380460"
   environment      = "it"
@@ -152,8 +151,7 @@ variables {
   enable_gp_batch  = true
   licensing_mode   = "Disabled"
 
-  operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/operation-key-ring-zDn618"
-  audit_chain_key_secret_arn                = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/audit-chain-key-RLtpME"
+  audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/audit-chain-key-RLtpME"
 
   # examples/aws-serverless passes these through additional_env.
   additional_env = {
@@ -179,7 +177,6 @@ run "release_redis_on_cell_fits_with_margin" {
   assert {
     condition = alltrue([
       aws_lambda_function.this.environment[0].variables["AuditLog__ChainVerification__Key"] == "aws:secretsmanager:honua-release/cert/audit-chain-key",
-      aws_lambda_function.this.environment[0].variables["Operations__SecretChannel__KeyRingCertificatePkcs12"] == "aws:secretsmanager:honua-release/cert/operation-key-ring",
     ])
     error_message = "Operator secrets in the function's account and region must be referenced by name."
   }
@@ -188,7 +185,6 @@ run "release_redis_on_cell_fits_with_margin" {
   assert {
     condition = alltrue([
       aws_lambda_function.this.environment[0].variables["HONUA_ADMIN_PASSWORD"] == "aws:secretsmanager:honuarawsse380460-it/admin-password",
-      aws_lambda_function.this.environment[0].variables["Security__ConnectionEncryption__MasterKey"] == "aws:secretsmanager:honuarawsse380460-it/connection-encryption-master-key",
       aws_lambda_function.this.environment[0].variables["ConnectionStrings__redis"] == "aws:secretsmanager:honuarawsse380460-it/redis-connection",
       aws_lambda_function.this.environment[0].variables["ConnectionStrings__DefaultConnection"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honuarawsse380460-it/connection-string-Ab12Cd",
     ])
@@ -295,7 +291,6 @@ run "every_optional_feature_fits" {
   command = apply
 
   variables {
-    operation_key_ring_certificate_secret_kms_key_arn              = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
     audit_chain_key_secret_kms_key_arn                             = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003"
     enable_bedrock_ai                                              = true
     enable_xray_tracing                                            = true
@@ -339,7 +334,6 @@ run "every_optional_feature_with_rds_proxy_fits" {
 
   variables {
     enable_rds_proxy                                               = true
-    operation_key_ring_certificate_secret_kms_key_arn              = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
     audit_chain_key_secret_kms_key_arn                             = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000003"
     enable_bedrock_ai                                              = true
     enable_xray_tracing                                            = true
@@ -491,7 +485,6 @@ run "foreign_or_ambiguous_operator_secrets_keep_their_arn" {
     # Another account: a name would resolve in the function's own account.
     audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shared/audit-chain-key-RLtpME"
     # A name ending in "-" plus six characters is ambiguous with an ARN suffix.
-    operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:ops/keyring-ABC123-zDn618"
   }
 
   assert {

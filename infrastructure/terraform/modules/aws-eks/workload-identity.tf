@@ -6,7 +6,7 @@
 #     aws:secretsmanager: references in honua_server_environment.
 #   * gp-job — the service account GP Jobs run as
 #     (ControlPlane:Kubernetes:DefaultServiceAccount). The worker resolves only
-#     the database, master key, Redis and key-ring references: the chart scopes
+#     the database and optional Redis references: the chart scopes
 #     the worker environment to them (honua-helm#110,
 #     geoprocessing.kubernetesJobs.environmentScope=worker). The admin password
 #     and audit-chain key stay with the server unless
@@ -41,21 +41,16 @@ locals {
   # worker role cannot read fails the pod (honua-release#1059: S10 workers exited
   # 139 on AuditLog:ChainVerification:Key when a chart before honua-helm#110
   # imported the server's whole environment). A chart with honua-helm#110 gives
-  # the worker only the database, master key, Redis and key-ring references, so
-  # the GP job role reads only those. gp_job_reads_server_secrets restores the
-  # server's set for an older chart, or for environmentScope=server.
-  # The key-ring reference is present only when configured.
-  operation_key_ring_secret_arns = var.managed_key_custody == null && var.redis_enabled && var.operation_key_ring_certificate_secret_arn != "" ? [var.operation_key_ring_certificate_secret_arn] : []
-  audit_chain_key_secret_arns    = var.audit_chain_key_secret_arn != "" ? [var.audit_chain_key_secret_arn] : []
+  # the worker the database and optional Redis references. Set
+  # gp_job_reads_server_secrets for environmentScope=server.
+  audit_chain_key_secret_arns = var.audit_chain_key_secret_arn != "" ? [var.audit_chain_key_secret_arn] : []
 
   server_secret_arns = concat(
     [
       aws_secretsmanager_secret.db_connection.arn,
       aws_secretsmanager_secret.admin_password.arn,
     ],
-    var.managed_key_custody == null ? [aws_secretsmanager_secret.master_key.arn] : [],
     aws_secretsmanager_secret.redis_connection[*].arn,
-    local.operation_key_ring_secret_arns,
     local.audit_chain_key_secret_arns,
   )
 
@@ -63,9 +58,7 @@ locals {
     [
       aws_secretsmanager_secret.db_connection.arn,
     ],
-    var.managed_key_custody == null ? [aws_secretsmanager_secret.master_key.arn] : [],
     aws_secretsmanager_secret.redis_connection[*].arn,
-    local.operation_key_ring_secret_arns,
   )
 
   workload_secret_arns = {
@@ -75,14 +68,10 @@ locals {
 
   server_kms_key_arns = distinct(concat(
     var.secrets_kms_key_arn != "" ? [var.secrets_kms_key_arn] : [],
-    var.managed_key_custody == null && var.redis_enabled && var.operation_key_ring_certificate_secret_kms_key_arn != "" ? [var.operation_key_ring_certificate_secret_kms_key_arn] : [],
     var.audit_chain_key_secret_arn != "" && var.audit_chain_key_secret_kms_key_arn != "" ? [var.audit_chain_key_secret_kms_key_arn] : [],
   ))
 
-  gp_job_kms_key_arns = var.gp_job_reads_server_secrets ? local.server_kms_key_arns : distinct(concat(
-    var.secrets_kms_key_arn != "" ? [var.secrets_kms_key_arn] : [],
-    var.managed_key_custody == null && var.redis_enabled && var.operation_key_ring_certificate_secret_kms_key_arn != "" ? [var.operation_key_ring_certificate_secret_kms_key_arn] : [],
-  ))
+  gp_job_kms_key_arns = var.gp_job_reads_server_secrets ? local.server_kms_key_arns : (var.secrets_kms_key_arn != "" ? [var.secrets_kms_key_arn] : [])
 
   workload_kms_key_arns = {
     server = local.server_kms_key_arns

@@ -4,10 +4,10 @@ variable "managed_key_custody" {
     key_ring_key_arn   = string
     connection_key_arn = string
   })
-  default = null
+  nullable = false
 
   validation {
-    condition = var.managed_key_custody == null ? true : (
+    condition = (
       var.managed_key_custody.key_ring_key_arn != var.managed_key_custody.connection_key_arn &&
       alltrue([for arn in values(var.managed_key_custody) : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})$", arn))])
     )
@@ -16,13 +16,13 @@ variable "managed_key_custody" {
 }
 
 locals {
-  managed_key_custody_environment = var.managed_key_custody == null ? {} : {
+  managed_key_custody_environment = {
     Operations__SecretChannel__KeyRingProvider        = "AwsKms"
     Operations__SecretChannel__AwsKmsKeyArn           = var.managed_key_custody.key_ring_key_arn
     Operations__SecretChannel__AwsKmsConnectionKeyArn = var.managed_key_custody.connection_key_arn
   }
 
-  managed_key_custody_resources = var.managed_key_custody == null ? {} : {
+  managed_key_custody_resources = {
     "Honua.Server.DataProtectionKeyRing.v1" = var.managed_key_custody.key_ring_key_arn
     "Honua.Server.SavedConnection.v1"       = var.managed_key_custody.connection_key_arn
   }
@@ -41,22 +41,28 @@ locals {
 resource "terraform_data" "managed_key_custody_validation" {
   lifecycle {
     precondition {
-      condition = var.managed_key_custody == null ? true : alltrue([for name in keys(merge(var.additional_env, var.canary_additional_env)) :
+      condition = alltrue([for name in keys(merge(var.additional_env, var.canary_additional_env)) :
         !contains([
           "operations__secretchannel__keyringprovider",
           "operations__secretchannel__awskmskeyarn",
           "operations__secretchannel__awskmsconnectionkeyarn",
           "operations__secretchannel__keyringcertificatepkcs12",
+          "operations__secretchannel__keyringcertificatepath",
+          "operations__secretchannel__keyringcertificatepassword",
           "security__connectionencryption__masterkey",
-        ], lower(replace(name, ":", "__")))
+        ], lower(replace(name, ":", "__"))) && !startswith(lower(replace(name, ":", "__")), "operations__secretchannel__vault")
       ])
       error_message = "Configure managed_key_custody through its typed inputs without overriding key provider or local key material via additional_env."
     }
   }
 }
 
+moved {
+  from = aws_iam_role_policy.managed_key_custody[0]
+  to   = aws_iam_role_policy.managed_key_custody
+}
+
 resource "aws_iam_role_policy" "managed_key_custody" {
-  count  = var.managed_key_custody == null ? 0 : 1
   name   = "${local.name}-managed-key-custody"
   role   = aws_iam_role.task.id
   policy = local.managed_key_custody_policy

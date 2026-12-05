@@ -119,7 +119,7 @@ variable "enable_nat_gateway" {
 }
 
 variable "enable_deploy_control_vpc_endpoints" {
-  description = "Create interface VPC endpoints (Lambda control API, STS, CloudWatch metrics/logs) so the in-VPC deploy control plane can manage this function's alias for coordinated deploy/rollback and run the health-gated auto-rollback telemetry path. Only takes effect on the no-NAT path (enable_nat_gateway = false); a NAT gateway already provides this egress, so the endpoints are skipped when NAT is enabled. The lambda:GetAlias/UpdateAlias IAM grant on the execution role is always created regardless of this flag (see deploy-control.tf)."
+  description = "Create interface VPC endpoints (Lambda control API, STS, CloudWatch metrics/logs, and KMS) for the in-VPC deploy control plane and managed key custody. Supply private KMS connectivity yourself if NAT and these endpoints are both disabled. Only takes effect on the no-NAT path (enable_nat_gateway = false); a NAT gateway already provides this egress, so the endpoints are skipped when NAT is enabled. The lambda:GetAlias/UpdateAlias IAM grant on the execution role is always created regardless of this flag (see deploy-control.tf)."
   type        = bool
   default     = true
 }
@@ -249,17 +249,6 @@ variable "admin_password" {
       can(regex("[^A-Za-z0-9]", var.admin_password))
     )
     error_message = "admin_password must contain uppercase, lowercase, digit, and special characters (the server's production policy)."
-  }
-}
-
-variable "connection_encryption_master_key" {
-  description = "Master key for Honua connection encryption (Security__ConnectionEncryption__MasterKey). Leave null to auto-generate an independent key; set it to pin/rotate the key out of band. Must not be the admin password."
-  type        = string
-  sensitive   = true
-  default     = null
-  validation {
-    condition     = var.connection_encryption_master_key == null ? true : length(var.connection_encryption_master_key) >= 32
-    error_message = "connection_encryption_master_key must be at least 32 characters when set."
   }
 }
 
@@ -436,13 +425,10 @@ variable "additional_env" {
 
   validation {
     condition = length(setintersection(toset([for name in keys(var.additional_env) : lower(replace(name, ":", "__"))]), toset([
-      "operations__secretchannel__keyringcertificatepath",
-      "operations__secretchannel__keyringcertificatepassword",
-      "operations__secretchannel__keyringcertificatepkcs12",
       "auditlog__chainverification__key",
       "oidc__tokenvalidation__symmetricsigningkey"
     ]))) == 0
-    error_message = "Set the operation key-ring certificate, audit-chain key and static OIDC signing key through operation_key_ring_certificate_secret_arn, audit_chain_key_secret_arn and oidc_static_jwt, not additional_env: a Lambda environment value is plaintext, so key material must stay in Secrets Manager."
+    error_message = "Set the audit-chain key and static OIDC signing key through audit_chain_key_secret_arn and oidc_static_jwt. Key material belongs in Secrets Manager."
   }
 }
 
@@ -595,34 +581,10 @@ variable "audit_chain_key_secret_arn" {
   }
 }
 
-variable "operation_key_ring_certificate_secret_kms_key_arn" {
-  description = "Customer-managed KMS key ARN encrypting the operation key-ring certificate secret. Leave empty for the AWS-managed aws/secretsmanager key. Granted to the Lambda roles only when Redis is configured."
-  type        = string
-  default     = ""
-  nullable    = false
-
-  validation {
-    condition     = var.operation_key_ring_certificate_secret_kms_key_arn == "" || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]+$", var.operation_key_ring_certificate_secret_kms_key_arn))
-    error_message = "operation_key_ring_certificate_secret_kms_key_arn must be an exact KMS key ARN or empty."
-  }
-}
-
-variable "operation_key_ring_certificate_secret_arn" {
-  description = "ARN of an existing operator-owned Secrets Manager secret containing base64 PKCS#12 or a JSON {pkcs12,password} bundle with a private key. Required for Redis, including an existing Redis connection. Only the ARN enters Terraform: the Lambda receives an aws:secretsmanager: reference that the server resolves at startup with the function role, never the value. The module grants the Lambda roles read access; supply operation_key_ring_certificate_secret_kms_key_arn for a customer-managed key."
-  type        = string
-  default     = ""
-  nullable    = false
-
-  validation {
-    condition     = var.operation_key_ring_certificate_secret_arn == "" || can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", var.operation_key_ring_certificate_secret_arn))
-    error_message = "operation_key_ring_certificate_secret_arn must be a complete Secrets Manager secret ARN (including its six-character suffix), not PKCS#12 material, a wildcard, or a JSON-key selector."
-  }
-}
-
 variable "redis_enabled" {
   description = "Provision Redis (ElastiCache) for multi-node mode."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "redis_node_type" {

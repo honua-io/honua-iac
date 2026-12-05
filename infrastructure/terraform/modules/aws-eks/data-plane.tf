@@ -20,7 +20,6 @@ locals {
   db_subnet_ids        = var.db_publicly_accessible ? module.vpc.public_subnets : module.vpc.private_subnets
 
   admin_password = var.admin_password != null ? var.admin_password : random_password.admin[0].result
-  master_key     = var.connection_encryption_master_key != null ? var.connection_encryption_master_key : random_password.master_key[0].result
 
   redis_auth_token = var.redis_auth_token != "" ? var.redis_auth_token : (var.redis_enabled ? random_password.redis_auth[0].result : "")
   redis_connection = var.redis_enabled ? "${aws_elasticache_replication_group.redis[0].primary_endpoint_address}:${var.redis_port},password=${local.redis_auth_token},ssl=true${local.redis_client_options}" : ""
@@ -52,24 +51,11 @@ resource "random_password" "admin" {
   min_special      = 2
 }
 
-resource "random_password" "master_key" {
-  count   = var.connection_encryption_master_key == null ? 1 : 0
-  length  = 48
-  special = false
-}
-
 resource "random_password" "redis_auth" {
   count            = var.redis_enabled && var.redis_auth_token == "" ? 1 : 0
   length           = 32
   special          = true
   override_special = "!&#$^<>-"
-}
-
-check "redis_requires_operation_key_ring" {
-  assert {
-    condition     = !var.redis_enabled || var.managed_key_custody != null || var.operation_key_ring_certificate_secret_arn != ""
-    error_message = "redis_enabled requires managed_key_custody or operation_key_ring_certificate_secret_arn: with Redis connected the Production server composes the durable operation secret channel and refuses to start without the key-ring certificate. Supply an operator-owned Secrets Manager PKCS#12 bundle ARN."
-  }
 }
 
 check "audit_chain_key_configured" {
@@ -342,21 +328,6 @@ resource "aws_secretsmanager_secret_version" "admin_password" {
 }
 
 #checkov:skip=CKV2_AWS_57: Secrets rotation is handled through the Honua key-rotation procedure.
-#checkov:skip=CKV_AWS_149: The AWS-managed key is the default so ephemeral clusters strand no CMK; secrets_kms_key_arn selects a CMK.
-resource "aws_secretsmanager_secret" "master_key" {
-  #checkov:skip=CKV2_AWS_57: Secrets rotation is handled through the Honua key-rotation procedure.
-  #checkov:skip=CKV_AWS_149: The AWS-managed key is the default so ephemeral clusters strand no CMK; secrets_kms_key_arn selects a CMK.
-  name_prefix = "${local.name}-connection-encryption-"
-  description = "Honua connection-encryption master key (Security:ConnectionEncryption:MasterKey)"
-  kms_key_id  = local.secrets_kms_key_id
-  tags        = local.tags
-}
-
-resource "aws_secretsmanager_secret_version" "master_key" {
-  secret_id     = aws_secretsmanager_secret.master_key.id
-  secret_string = local.master_key
-}
-
 #checkov:skip=CKV2_AWS_57: Secrets rotation is handled outside the module.
 #checkov:skip=CKV_AWS_149: The AWS-managed key is the default so ephemeral clusters strand no CMK; secrets_kms_key_arn selects a CMK.
 resource "aws_secretsmanager_secret" "redis_connection" {

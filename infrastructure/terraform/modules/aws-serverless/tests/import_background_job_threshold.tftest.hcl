@@ -119,10 +119,6 @@ override_resource {
   values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honuarawsse380460-it/admin-password-Ab12Cd" }
 }
 override_resource {
-  target = aws_secretsmanager_secret.master_key
-  values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honuarawsse380460-it/connection-encryption-master-key-Ab12Cd" }
-}
-override_resource {
   target = aws_secretsmanager_secret.redis_connection
   values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honuarawsse380460-it/redis-connection-Ab12Cd" }
 }
@@ -148,6 +144,10 @@ override_resource {
 }
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   # The release cell's base inputs (run 38046060497), with control-plane events
   # on so all three event functions exist.
   name_prefix      = "honuarawsse380460"
@@ -162,8 +162,7 @@ variables {
 
   enable_control_plane_events = true
 
-  operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/operation-key-ring-zDn618"
-  audit_chain_key_secret_arn                = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/audit-chain-key-RLtpME"
+  audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/audit-chain-key-RLtpME"
 
   additional_env = {
     HONUA_SERVE_ADMIN_UI = "true"

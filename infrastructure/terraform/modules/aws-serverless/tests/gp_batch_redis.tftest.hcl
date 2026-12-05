@@ -1,14 +1,3 @@
-# GP Batch worker parity with the Lambda for Redis and the operation key-ring
-# certificate (honua-release e2e-cloud-aws run 38038435904, aws-serverless/redis-on).
-#
-# The GP worker runs the same server image and reports job state through the
-# same durable Redis job store as the Lambda. Without ConnectionStrings__redis
-# the worker logs "No Redis is configured" and the job stays "running" forever;
-# with Redis connected the server refuses to start in Production unless the
-# key-ring certificate is configured, so the two must travel together. Both are
-# aws:secretsmanager: REFERENCES resolved with the job role, never values, and
-# Redis-off cells carry neither.
-
 mock_provider "aws" {
   mock_data "aws_availability_zones" {
     defaults = {
@@ -123,6 +112,10 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
 
   image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -135,13 +128,11 @@ variables {
   enable_gp_batch = true
 }
 
-run "redis_on_gp_job_carries_redis_and_key_ring_references" {
+run "redis_on_gp_job_carries_redis_reference" {
   command = apply
 
   variables {
-    redis_enabled                                     = true
-    operation_key_ring_certificate_secret_arn         = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-    operation_key_ring_certificate_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+    redis_enabled = true
   }
 
   assert {
@@ -167,30 +158,6 @@ run "redis_on_gp_job_carries_redis_and_key_ring_references" {
   }
 
   assert {
-    condition = alltrue([
-      for tier, jd in aws_batch_job_definition.gp :
-      one([for e in jsondecode(jd.container_properties).environment : e.value if e.name == "Operations__SecretChannel__KeyRingCertificatePkcs12"]) == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-    ])
-    error_message = "Every GP job-definition tier must carry the key-ring certificate reference a Redis-connected server requires."
-  }
-
-  assert {
-    condition = contains(
-      flatten([for s in jsondecode(aws_iam_role_policy.batch_job_secrets[0].policy).Statement : s.Resource if contains(s.Action, "secretsmanager:GetSecretValue")]),
-      "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-    )
-    error_message = "The GP job role must be able to read the key-ring certificate secret."
-  }
-
-  assert {
-    condition = contains(
-      flatten([for s in jsondecode(aws_iam_role_policy.batch_job_secrets[0].policy).Statement : s.Resource if contains(s.Action, "kms:Decrypt")]),
-      "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
-    )
-    error_message = "A customer-managed key for the key-ring certificate must be granted to the GP job role."
-  }
-
-  assert {
     condition     = length([for e in aws_security_group.batch[0].egress : e if e.from_port == 6379 && e.to_port == 6379]) == 1
     error_message = "The GP Batch security group must allow egress to Redis."
   }
@@ -206,12 +173,11 @@ run "redis_on_gp_job_carries_redis_and_key_ring_references" {
   }
 }
 
-run "redis_off_gp_job_carries_neither" {
+run "redis_off_gp_job_omits_redis_reference" {
   command = apply
 
   variables {
-    redis_enabled                             = false
-    operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
+    redis_enabled = false
   }
 
   assert {
@@ -221,7 +187,7 @@ run "redis_off_gp_job_carries_neither" {
         if contains(["ConnectionStrings__redis", "Operations__SecretChannel__KeyRingCertificatePkcs12"], e.name)
       ]) == 0
     ])
-    error_message = "Redis-off GP jobs must carry neither a Redis nor a key-ring certificate reference."
+    error_message = "Redis-off GP jobs must carry no Redis connection reference."
   }
 
   assert {
@@ -241,10 +207,9 @@ run "redis_off_gp_job_carries_neither" {
 run "existing_custom_database_port_reaches_gp_batch" {
   command = plan
   variables {
-    operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-    existing_db_endpoint                      = "database.example"
-    existing_db_port                          = 5544
-    existing_db_connection_string             = "Host=database.example;Port=5544;Database=honua;Username=test;Password=synthetic-only"
+    existing_db_endpoint          = "database.example"
+    existing_db_port              = 5544
+    existing_db_connection_string = "Host=database.example;Port=5544;Database=honua;Username=test;Password=synthetic-only"
   }
   assert {
     condition = (
@@ -259,11 +224,10 @@ run "existing_custom_database_port_reaches_gp_batch" {
 run "existing_custom_database_port_reaches_the_execution_phase_only" {
   command = plan
   variables {
-    operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-    existing_db_endpoint                      = "database.example"
-    existing_db_port                          = 5544
-    existing_db_connection_string             = "Host=database.example;Port=5544;Database=honua;Username=test;Password=synthetic-only"
-    enable_customcode_egress_isolation        = true
+    existing_db_endpoint               = "database.example"
+    existing_db_port                   = 5544
+    existing_db_connection_string      = "Host=database.example;Port=5544;Database=honua;Username=test;Password=synthetic-only"
+    enable_customcode_egress_isolation = true
   }
   assert {
     condition = (

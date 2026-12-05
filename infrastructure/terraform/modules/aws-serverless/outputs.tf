@@ -120,11 +120,6 @@ output "admin_password_secret_arn" {
   value       = aws_secretsmanager_secret.admin_password.arn
 }
 
-output "master_key_secret_arn" {
-  description = "Secrets Manager ARN for the connection-encryption master key (resolved by the Lambda at startup)."
-  value       = aws_secretsmanager_secret.master_key.arn
-}
-
 output "lambda_security_group_id" {
   description = "Security group ID attached to the Honua Lambda function."
   value       = aws_security_group.lambda.id
@@ -153,13 +148,7 @@ output "audit_chain_key_secret_arn" {
 locals {
   # The Redis connection value is sensitive; its presence and the secret ARN
   # may be included in an operator contract.
-  operation_key_ring_certificate_secret_arn = nonsensitive(local.redis_enabled) && var.operation_key_ring_certificate_secret_arn != "" ? var.operation_key_ring_certificate_secret_arn : null
-  redis_connection_secret_arn               = local.redis_connection != "" ? aws_secretsmanager_secret.redis_connection[0].arn : null
-}
-
-output "operation_key_ring_certificate_secret_arn" {
-  description = "Operator-owned key-ring certificate secret the Lambda references while Redis is configured; null when Redis is off."
-  value       = local.operation_key_ring_certificate_secret_arn
+  redis_connection_secret_arn = local.redis_connection != "" ? aws_secretsmanager_secret.redis_connection[0].arn : null
 }
 
 output "redis_connection_secret_arn" {

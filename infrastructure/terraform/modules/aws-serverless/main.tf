@@ -93,19 +93,8 @@ resource "random_password" "redis_auth" {
   override_special = "!&#$^<>-"
 }
 
-# Connection-encryption master key. Generated independently of the admin
-# password so admin-password rotation cannot break decryption and the two
-# never share a value. Operators may pin it via connection_encryption_master_key.
-resource "random_password" "master_key" {
-  count            = var.connection_encryption_master_key == null ? 1 : 0
-  length           = 32
-  special          = true
-  override_special = "#%*()-_=+[]{}:?"
-}
-
 locals {
   db_password     = var.db_password != null ? var.db_password : (local.db_use_existing ? "" : random_password.db[0].result)
-  master_key      = var.connection_encryption_master_key != null ? var.connection_encryption_master_key : random_password.master_key[0].result
   db_ssl          = var.db_require_ssl ? ";SSL Mode=Require;Trust Server Certificate=false" : ""
   db_endpoint     = local.db_use_existing ? var.existing_db_endpoint : module.rds[0].db_instance_address
   db_conn_options = var.db_connection_string_options != "" ? ";${var.db_connection_string_options}" : ""
@@ -209,20 +198,6 @@ locals {
   redis_secret_environment = local.redis_connection != "" ? {
     ConnectionStrings__redis = "aws:secretsmanager:${aws_secretsmanager_secret.redis_connection[0].arn}"
   } : {}
-  # A connected Redis makes the server compose the durable operation secret
-  # channel, which refuses to start without the key-ring certificate. Lambda
-  # cannot resolve Secrets Manager into env the way ECS `secrets` does, so the
-  # function carries an aws:secretsmanager: REFERENCE that the server resolves
-  # with the function role and materializes privately at startup. Terraform
-  # never reads the bundle.
-  operation_key_ring_certificate_environment = var.managed_key_custody == null && local.redis_enabled && var.operation_key_ring_certificate_secret_arn != "" ? {
-    Operations__SecretChannel__KeyRingCertificatePkcs12 = "aws:secretsmanager:${var.operation_key_ring_certificate_secret_arn}"
-  } : {}
-  # Secret/KMS grants for every Lambda role that composes the server DI from
-  # local.lambda_environment. Empty when Redis is off, so Redis-off cells take
-  # no dependency on the certificate.
-  operation_key_ring_certificate_secret_arns  = var.managed_key_custody == null && local.redis_enabled && var.operation_key_ring_certificate_secret_arn != "" ? [var.operation_key_ring_certificate_secret_arn] : []
-  operation_key_ring_certificate_kms_key_arns = var.managed_key_custody == null && local.redis_enabled && var.operation_key_ring_certificate_secret_kms_key_arn != "" ? [var.operation_key_ring_certificate_secret_kms_key_arn] : []
   # Audit hash-chain key: every process that writes audit rows (API and event
   # functions, GP Batch jobs) must carry the same key, so all of them receive
   # the same aws:secretsmanager: reference and read grant.
@@ -234,16 +209,14 @@ locals {
   # Every secret local.lambda_environment references. The API Lambda role and the
   # control-plane event Lambda role compose the same DI from that environment,
   # so both read exactly this list; a secret granted to one but not the other
-  # crashes the other at init (honua-release e2e-cloud-aws run 38066103745: the
-  # event functions could not read the connection-encryption master key).
+  # can prevent process startup.
   lambda_secret_arns = concat(compact([
     local.runtime_connection_secret.arn,
     aws_secretsmanager_secret.admin_password.arn,
-    aws_secretsmanager_secret.master_key.arn,
     local.redis_enabled ? aws_secretsmanager_secret.redis_connection[0].arn : null,
     local.pro_license_effective_secret_arn,
     local.pro_license_trusted_keys_secret_arn
-  ]), [for secret in values(aws_secretsmanager_secret.runtime_settings) : secret.arn], local.operation_key_ring_certificate_secret_arns, local.audit_chain_key_secret_arns)
+  ]), [for secret in values(aws_secretsmanager_secret.runtime_settings) : secret.arn], local.audit_chain_key_secret_arns)
   # Lambda environment budget: AWS Lambda rejects a function whose environment
   # (every key and value) exceeds 4 KB, and the reference VALUES dominate it. A
   # full Secrets Manager ARN costs 59 bytes more than the secret's name
@@ -264,7 +237,6 @@ locals {
   ambiguous_secret_name = "-[A-Za-z0-9]{6}$"
   lambda_operator_secret_ids = {
     for arn in distinct(compact([
-      var.operation_key_ring_certificate_secret_arn,
       var.audit_chain_key_secret_arn,
       (var.oidc_static_jwt == null ? "" : var.oidc_static_jwt.signing_key_secret_arn),
       local.pro_license_adopted ? trimspace(var.pro_license_secret_arn) : "",
@@ -283,7 +255,6 @@ locals {
       {
         connection_string = local.runtime_connection_secret
         admin_password    = aws_secretsmanager_secret.admin_password
-        master_key        = aws_secretsmanager_secret.master_key
         runtime_settings  = aws_secretsmanager_secret.runtime_settings[local.runtime_settings_hash]
       },
       local.redis_connection != "" ? { redis_connection = aws_secretsmanager_secret.redis_connection[0] } : {},
@@ -295,9 +266,6 @@ locals {
   lambda_secret_reference_environment = merge(
     local.redis_connection != "" ? {
       ConnectionStrings__redis = "aws:secretsmanager:${local.lambda_module_secret_ids.redis_connection}"
-    } : {},
-    var.managed_key_custody == null && local.redis_enabled && var.operation_key_ring_certificate_secret_arn != "" ? {
-      Operations__SecretChannel__KeyRingCertificatePkcs12 = "aws:secretsmanager:${local.lambda_operator_secret_ids[var.operation_key_ring_certificate_secret_arn]}"
     } : {},
     var.audit_chain_key_secret_arn != "" ? {
       AuditLog__ChainVerification__Key = "aws:secretsmanager:${local.lambda_operator_secret_ids[var.audit_chain_key_secret_arn]}"
@@ -460,9 +428,7 @@ locals {
       HONUA_ADMIN_PASSWORD                 = "aws:secretsmanager:${local.lambda_module_secret_ids.admin_password}"
       HONUA_OBSERVABILITY                  = "true"
       HONUA_SETTINGS_DOCUMENT              = "aws:secretsmanager:${local.lambda_module_secret_ids.runtime_settings}?versionId=${aws_secretsmanager_secret_version.runtime_settings[local.runtime_settings_hash].version_id}"
-      }, var.managed_key_custody == null ? {
-      Security__ConnectionEncryption__MasterKey = "aws:secretsmanager:${local.lambda_module_secret_ids.master_key}"
-    } : {}, local.gp_batch_environment, local.amazon_location_environment, local.public_base_url_environment, { for key, value in var.additional_env : key => value if var.platform_release == null || !startswith(lower(replace(key, ":", "__")), "controlplane__platformrelease__") }, local.platform_release_environment.api, local.operations_policy_environment, local.studio_end_user_authorization_environment, local.db_pool_environment.lambda, local.lambda_secret_reference_environment, local.xray_environment, local.pro_license_environment, local.licensing_environment, local.request_secret_reference_environment, local.bedrock_ai_environment, local.transcript_signing_environment, local.managed_key_custody_environment, local.cors_environment, local.file_storage_environment, local.oidc_static_environment,
+    }, local.gp_batch_environment, local.amazon_location_environment, local.public_base_url_environment, { for key, value in var.additional_env : key => value if var.platform_release == null || !startswith(lower(replace(key, ":", "__")), "controlplane__platformrelease__") }, local.platform_release_environment.api, local.operations_policy_environment, local.studio_end_user_authorization_environment, local.db_pool_environment.lambda, local.lambda_secret_reference_environment, local.xray_environment, local.pro_license_environment, local.licensing_environment, local.request_secret_reference_environment, local.bedrock_ai_environment, local.transcript_signing_environment, local.managed_key_custody_environment, local.cors_environment, local.file_storage_environment, local.oidc_static_environment,
     var.oidc_static_jwt == null ? {} : {
       Oidc__TokenValidation__SymmetricSigningKey = "aws:secretsmanager:${local.lambda_operator_secret_ids[var.oidc_static_jwt.signing_key_secret_arn]}${var.oidc_static_jwt.signing_key_secret_version_id == "" ? "" : "?versionId=${var.oidc_static_jwt.signing_key_secret_version_id}"}"
   })
@@ -853,21 +819,20 @@ locals {
   lambda_secret_arns_plan_known = concat(compact([
     "${local.lambda_secret_arn_standin_prefix}${local.name}/${local.rds_proxy_enabled ? "db-proxy-connection" : "connection-string"}-XXXXXX",
     "${local.lambda_secret_arn_standin_prefix}${local.name}/admin-password-XXXXXX",
-    "${local.lambda_secret_arn_standin_prefix}${local.name}/connection-encryption-master-key-XXXXXX",
     local.redis_enabled ? "${local.lambda_secret_arn_standin_prefix}${local.name}/redis-connection-XXXXXX" : null,
     local.pro_license_adopted ? trimspace(var.pro_license_secret_arn) : local.pro_license_manage_secret ? "${local.lambda_secret_arn_standin_prefix}${local.name}/license-pro-XXXXXX" : null,
     local.pro_license_trusted_keys_secret_arn
-  ]), [for hash in keys(local.runtime_settings_documents) : "${local.lambda_secret_arn_standin_prefix}${local.name}/runtime-settings-${hash}-XXXXXX"], local.operation_key_ring_certificate_secret_arns, local.audit_chain_key_secret_arns)
+  ]), [for hash in keys(local.runtime_settings_documents) : "${local.lambda_secret_arn_standin_prefix}${local.name}/runtime-settings-${hash}-XXXXXX"], local.audit_chain_key_secret_arns)
   lambda_secrets_policy_plan_known_json = jsonencode({
     Version = "2012-10-17"
     Statement = concat([{
       Effect   = "Allow"
       Action   = ["secretsmanager:GetSecretValue"]
       Resource = concat(local.lambda_secret_arns_plan_known, local.oidc_signing_secret_arns)
-      }], length(concat(local.operation_key_ring_certificate_kms_key_arns, local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)) > 0 ? [{
+      }], length(concat(local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)) > 0 ? [{
       Effect   = "Allow"
       Action   = ["kms:Decrypt", "kms:DescribeKey"]
-      Resource = concat(local.operation_key_ring_certificate_kms_key_arns, local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)
+      Resource = concat(local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)
     }] : [])
   })
   lambda_secrets_policy_json = jsonencode({
@@ -880,10 +845,10 @@ locals {
         ]
         Resource = concat(local.lambda_secret_arns, local.oidc_signing_secret_arns)
       }
-      ], length(concat(local.operation_key_ring_certificate_kms_key_arns, local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)) > 0 ? [{
+      ], length(concat(local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)) > 0 ? [{
         Effect   = "Allow"
         Action   = ["kms:Decrypt", "kms:DescribeKey"]
-        Resource = concat(local.operation_key_ring_certificate_kms_key_arns, local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)
+        Resource = concat(local.audit_chain_key_kms_key_arns, local.oidc_signing_kms_arns)
     }] : [])
   })
 }
@@ -965,19 +930,6 @@ resource "aws_secretsmanager_secret" "admin_password" {
 resource "aws_secretsmanager_secret_version" "admin_password" {
   secret_id     = aws_secretsmanager_secret.admin_password.id
   secret_string = var.admin_password
-}
-
-#checkov:skip=CKV2_AWS_57: Secrets rotation is managed outside this module.
-resource "aws_secretsmanager_secret" "master_key" {
-  #checkov:skip=CKV2_AWS_57: Secrets rotation is managed outside this module.
-  name        = "${local.name}/connection-encryption-master-key"
-  description = "Connection-encryption master key for Honua (independent of the admin password)."
-  tags        = local.tags
-}
-
-resource "aws_secretsmanager_secret_version" "master_key" {
-  secret_id     = aws_secretsmanager_secret.master_key.id
-  secret_string = local.master_key
 }
 
 #checkov:skip=CKV2_AWS_57: Secrets rotation is managed outside this module.
@@ -1091,10 +1043,6 @@ resource "aws_lambda_function" "this" {
       error_message = "file_storage_provider=AwsS3 requires file_storage_aws_s3_bucket_name."
     }
 
-    precondition {
-      condition     = var.managed_key_custody != null || !local.redis_enabled || var.operation_key_ring_certificate_secret_arn != ""
-      error_message = "Redis-backed Production functions require managed_key_custody. Deployments using earlier certificate-based server images can supply operation_key_ring_certificate_secret_arn instead."
-    }
   }
 
   depends_on = [
@@ -1111,12 +1059,12 @@ resource "aws_lambda_function" "this" {
     # role-defaults mode: start no client before the role carries its defaults.
     null_resource.db_role_session_defaults,
     aws_secretsmanager_secret_version.admin_password,
-    aws_secretsmanager_secret_version.master_key,
     aws_secretsmanager_secret_version.runtime_settings,
     aws_secretsmanager_secret_version.redis_connection,
     aws_secretsmanager_secret_version.pro_license,
     aws_iam_role_policy.transcript_signing,
     aws_iam_role_policy.managed_key_custody,
+    aws_vpc_endpoint.kms,
     terraform_data.managed_key_custody_validation,
     terraform_data.transcript_signing_validation
   ]

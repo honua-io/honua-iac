@@ -119,6 +119,10 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
 
   image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -330,8 +334,7 @@ run "module_built_redis_string_carries_client_timeouts" {
   variables {
     redis_enabled = true
     # checkov:skip=CKV_SECRET_6: Synthetic test-only Redis token for mocked providers, not a credential.
-    redis_auth_token                          = "SyntheticRedisToken0123456789abcdef"
-    operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
+    redis_auth_token = "SyntheticRedisToken0123456789abcdef"
   }
 
   assert {
@@ -344,9 +347,8 @@ run "caller_redis_string_is_not_rewritten" {
   command = apply
 
   variables {
-    redis_connection_string                   = "redis.example.internal:6379,password=test,ssl=true"
-    redis_connection_cidrs                    = ["10.0.0.0/16"]
-    operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
+    redis_connection_string = "redis.example.internal:6379,password=test,ssl=true"
+    redis_connection_cidrs  = ["10.0.0.0/16"]
   }
 
   assert {

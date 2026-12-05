@@ -157,8 +157,8 @@ resource "aws_iam_role" "batch_job" {
   tags                 = local.tags
 }
 
-# Same secrets the Lambda reads (DB connection string, admin/master key, redis,
-# the operation key-ring certificate, and the license envelope and trust map).
+# Same runtime secrets the Lambda reads (database, admin password, optional
+# Redis, and the license envelope and trust map).
 resource "aws_iam_role_policy" "batch_job_secrets" {
   count = local.gp_batch_enabled ? 1 : 0
   name  = "${local.gp_batch_name}-job-secrets"
@@ -172,16 +172,15 @@ resource "aws_iam_role_policy" "batch_job_secrets" {
         Resource = concat(compact([
           local.runtime_connection_secret.arn,
           aws_secretsmanager_secret.admin_password.arn,
-          aws_secretsmanager_secret.master_key.arn,
           local.redis_enabled ? aws_secretsmanager_secret.redis_connection[0].arn : null,
           local.pro_license_effective_secret_arn,
           local.pro_license_trusted_keys_secret_arn
-        ]), local.operation_key_ring_certificate_secret_arns, local.audit_chain_key_secret_arns)
+        ]), local.audit_chain_key_secret_arns)
       }
-      ], length(concat(local.operation_key_ring_certificate_kms_key_arns, local.audit_chain_key_kms_key_arns)) > 0 ? [{
+      ], length(local.audit_chain_key_kms_key_arns) > 0 ? [{
         Effect   = "Allow"
         Action   = ["kms:Decrypt", "kms:DescribeKey"]
-        Resource = concat(local.operation_key_ring_certificate_kms_key_arns, local.audit_chain_key_kms_key_arns)
+        Resource = local.audit_chain_key_kms_key_arns
     }] : [])
   })
 }
@@ -371,7 +370,7 @@ resource "aws_batch_job_queue" "gp" {
 resource "aws_batch_job_definition" "gp" {
   for_each = local.gp_batch_tiers
 
-  depends_on = [aws_iam_role_policy.batch_job_secrets, aws_iam_role_policy.managed_key_custody_batch, terraform_data.managed_key_custody_validation, terraform_data.pro_license_validation]
+  depends_on = [aws_iam_role_policy.batch_job_secrets, aws_iam_role_policy.managed_key_custody_batch, aws_vpc_endpoint.kms, terraform_data.managed_key_custody_validation, terraform_data.pro_license_validation]
 
   name                  = "${local.gp_batch_name}-${each.key}"
   type                  = "container"
@@ -422,12 +421,8 @@ resource "aws_batch_job_definition" "gp" {
     # that connection's stored reference under the same server policy. Empty
     # lists add no entries.
     #
-    # Redis and the operation key-ring certificate travel together, exactly as
-    # on the Lambda: the GP worker records job state in the durable Redis job
-    # store (without it the job stays "running" forever because the server never
-    # sees the worker's result), and a server with Redis connected refuses to
-    # start in Production without the key-ring certificate. Both are empty when
-    # Redis is off.
+    # The worker and API use the same managed wrapping keys. An optional Redis
+    # reference is shared independently.
     environment = concat([
       {
         name  = "ConnectionStrings__DefaultConnection"
@@ -442,10 +437,7 @@ resource "aws_batch_job_definition" "gp" {
         name  = name
         value = value
       }
-      ], var.managed_key_custody == null ? [{
-        name  = "Security__ConnectionEncryption__MasterKey"
-        value = "aws:secretsmanager:${aws_secretsmanager_secret.master_key.arn}"
-      }] : [], [
+      ], [
       # A GP job that appends audit rows without the key would break the chain.
       for name, value in local.audit_chain_key_environment : {
         name  = name
@@ -476,7 +468,7 @@ resource "aws_batch_job_definition" "gp" {
         value = value
       }
       ], [
-      for name, value in merge(local.redis_secret_environment, local.operation_key_ring_certificate_environment, local.managed_key_custody_environment) : {
+      for name, value in merge(local.redis_secret_environment, local.managed_key_custody_environment) : {
         name  = name
         value = value
       }

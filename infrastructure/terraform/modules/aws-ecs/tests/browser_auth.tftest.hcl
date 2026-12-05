@@ -79,13 +79,15 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
-  operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-browser-auth.tftest-AbC123"
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   # Recommended in Production; unset only plans with a check warning.
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
 
-  image                            = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  admin_password                   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  connection_encryption_master_key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  image          = "ghcr.io/honua-io/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  admin_password = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
   existing_vpc_id             = "vpc-0123456789abcdef0"
   existing_vpc_cidr           = "10.0.0.0/16"
@@ -109,13 +111,12 @@ run "default_browser_auth_disabled" {
 run "typed_browser_auth_primary_and_canary" {
   command = apply
   variables {
-    generic_oidc                              = { authority = "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_fixture", client_id = "real-client-reference", admin_auth_callback_uri = "https://console.example.test/admin/auth/callback", client_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:oidc-client-AbC123", client_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555" }
-    operator_bearer                           = { signing_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-key-AbC123", signing_key_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-3333-4444-555555555555" }
-    canary_enabled                            = true
-    deployment_mode                           = "MultiNode"
-    operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-AbC123"
-    file_storage_provider                     = "AwsS3"
-    file_storage_aws_s3_bucket_name           = "honua-test-files"
+    generic_oidc                    = { authority = "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_fixture", client_id = "real-client-reference", admin_auth_callback_uri = "https://console.example.test/admin/auth/callback", client_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:oidc-client-AbC123", client_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555" }
+    operator_bearer                 = { signing_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-key-AbC123", signing_key_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-3333-4444-555555555555" }
+    canary_enabled                  = true
+    deployment_mode                 = "MultiNode"
+    file_storage_provider           = "AwsS3"
+    file_storage_aws_s3_bucket_name = "honua-test-files"
   }
   assert {
     condition = alltrue([for env in [local.primary_container_environment, local.canary_container_environment] : alltrue([
@@ -367,14 +368,13 @@ run "reject_ambiguous_callback_origin" {
 run "reject_invalid_canary_callback_origin" {
   command = plan
   variables {
-    generic_oidc                              = { authority = "https://issuer.example.test", client_id = "client", client_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:client-AbC123" }
-    additional_env                            = { Public__BaseUrl = "https://server.example.test" }
-    canary_additional_env                     = { Public__BaseUrl = "" }
-    canary_enabled                            = true
-    deployment_mode                           = "MultiNode"
-    operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-AbC123"
-    file_storage_provider                     = "AwsS3"
-    file_storage_aws_s3_bucket_name           = "honua-test-files"
+    generic_oidc                    = { authority = "https://issuer.example.test", client_id = "client", client_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:client-AbC123" }
+    additional_env                  = { Public__BaseUrl = "https://server.example.test" }
+    canary_additional_env           = { Public__BaseUrl = "" }
+    canary_enabled                  = true
+    deployment_mode                 = "MultiNode"
+    file_storage_provider           = "AwsS3"
+    file_storage_aws_s3_bucket_name = "honua-test-files"
   }
   expect_failures = [terraform_data.browser_auth]
 }

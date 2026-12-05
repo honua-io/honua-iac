@@ -11,12 +11,11 @@ Live deployment certification is a separate release gate.
 
 Set `managed_key_custody` to the two immutable KMS key ARNs from the
 [retained key custody root](../../bootstrap/aws-honua-key-custody/README.md).
-Use this pair across the API, workers, migrations, and isolated restores of
+Use this pair across the API, its trusted workers, and isolated restores of
 the database. The module grants each participating workload only
 `kms:Encrypt` and `kms:Decrypt` on each key with its own encryption context.
-The legacy certificate and connection master-key paths below apply to older
-Honua images.
-
+Retain both keys and their grants for every database backup that depends on
+them.
 
 ## Pin to a release
 
@@ -49,7 +48,7 @@ module "honua" {
   environment    = "dev"
   image          = "123456789012.dkr.ecr.us-west-2.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   admin_password = var.honua_admin_password
-  connection_encryption_master_key = null # Deliberate auto-generation for this new deployment
+  managed_key_custody = var.managed_key_custody
   enable_postgis = true  # Required — Honua needs PostGIS + PostGIS Raster
 
   # Optional caller-owned AI provider credential. Only the ARN is passed to Terraform.
@@ -86,7 +85,7 @@ module "honua" {
 
   # Database
   admin_password                   = var.honua_admin_password
-  connection_encryption_master_key = var.honua_connection_encryption_master_key
+  managed_key_custody = var.managed_key_custody
   db_instance_class                = "db.r6g.large"    # Production-grade instance
   db_allocated_storage             = 100               # GB
   db_multi_az                      = true              # Failover replica
@@ -281,7 +280,7 @@ does not provision a cache.
 | `public_base_url` | `""` | Public origin for server-built absolute links (`Public__BaseUrl`), for example `https://gis.example.com`. Empty uses `https://<domain_name>` on an HTTPS custom domain. See [Public base URL on your own domain](#public-base-url-on-your-own-domain). |
 | `ai_provider_secret_arn` | `""` | Optional caller-owned Secrets Manager ARN for `HONUA_AI_PROVIDER_API_KEY`; the module never creates or exposes the value. |
 | `ai_provider_secret_kms_key_arn` | `""` | Optional customer-managed KMS key ARN for the AI provider secret; grants decrypt only when the secret ARN is set. |
-| `connection_encryption_master_key` | Required (nullable) | Fail-closed connection-key decision. Set `null` explicitly only for a new deployment; existing deployments must supply their current key as described below. |
+| `managed_key_custody` | Required | Two immutable AWS KMS key ARNs for the PostgreSQL operation key ring and saved connections. |
 | `task_cpu_architecture` | `X86_64` | Fargate CPU architecture. `X86_64` is release-certified; use `ARM64` only with an independently verified image. |
 | `container_cpu` | 512 | Fargate CPU units (256/512/1024/2048/4096). |
 | `container_memory` | 1024 | Fargate memory in MiB. |
@@ -466,16 +465,6 @@ it as the ECS secret `Licensing__LicenseContent`, publishes
 `Licensing__Edition = licensing_edition`, and scopes the execution role's read
 grant to that ARN (plus `pro_license_secret_kms_key_arn` when the secret uses a
 customer-managed key). The plan fails if the verification public key is missing.
-
-## Upgrade from the aliased connection key
-
-Adding this required input is an intentionally breaking-but-safe module contract. Omission fails planning instead of silently replacing a deployed key. Earlier module versions used `admin_password` as `Security__ConnectionEncryption__MasterKey`. To avoid making existing encrypted connection records unreadable:
-
-1. Before the first apply with this module version, set `connection_encryption_master_key` to the deployment's current connection encryption key. For deployments created by an earlier module version, that value is the current `admin_password`.
-2. Apply and verify that the ECS task now references the separate connection-encryption secret while its value remains unchanged.
-3. Rotate the key only with Honua's supported key rotation and re-encryption procedure. Do not rotate it by changing this Terraform input alone.
-
-Brand-new deployments must set the input explicitly to `null`; Terraform then generates and stores an independent 32-character key. Never use `null` while upgrading an existing deployment.
 
 ## Database connection sizing
 
@@ -800,41 +789,24 @@ Bedrock uses the workload IAM role and configures `StudioAiProxy` as well as
 `WorkflowGeneration`. See [AWS certification inputs](../../../../docs/devops/aws-certification-inputs.md)
 for N-1/N pins, custom-code worker requirements, OIDC roles and live evidence limits.
 
-## Operation key-ring certificate
-
-Every task requires `operation_key_ring_certificate_secret_arn`. Omission fails
-planning. Production persists the operation key ring in PostgreSQL and refuses
-to start without this certificate. The example stack forwards the same input
-and defaults to an empty ARN so a new cell fails closed until protected material
-is supplied. It does not generate a private key in Terraform state.
-
-The ARN must identify an existing operator-owned Secrets Manager secret. Its
-value must be standard base64 PKCS#12 with a private key, or a JSON bundle
-`{"pkcs12":"<base64>","password":"<PKCS#12 password>"}`. Retain the same
-certificate for the lifetime of the key ring and across task replacements and
-stable/canary slots; a new certificate cannot decrypt the old ring. Never put
-the bundle, its password, or a private key into tfvars, `additional_env`, or
-`canary_additional_env`.
+## Managed key custody
 
 ```hcl
-operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
+managed_key_custody = {
+  key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+  connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+}
 ```
 
-ECS resolves the bundle as the secret
-`Operations__SecretChannel__KeyRingCertificatePkcs12` in both task definitions.
-The server writes a unique private temporary file (Unix mode 0600) and loads
-its certificate. No secret value is read or written by this module.
+Both ARNs must identify distinct symmetric customer-managed keys in the
+deployment account and Region. A KMS administrator authorizes the workload
+roles on the key policies. Keep the keys outside the workload stack. Use the
+same key ARNs for replacement workloads and isolated restores, and keep
+historical keys usable for the full lifetime of the backups they protect.
+The runtime verifies key access when starting.
 
-The module grants the execution role read access to exactly this secret. For a
-customer-managed encryption key, supply
-`operation_key_ring_certificate_secret_kms_key_arn`; the module grants
-`kms:Decrypt` and `kms:DescribeKey` on that exact key. The operator must also
-ensure the secret resource policy and KMS key policy permit this role. A valid ARN alone
-does not prove the secret exists, is accessible, or contains valid PKCS#12.
-Terraform checks the input contract without reading the private key; ECS and the
-server reject missing/inaccessible/invalid content before a serving target is
-ready. Validate the operator's bundle privately before its separate provisioning
-operation. No live IAM or secret provisioning is included here.
+The stable and canary tasks use the same ARNs, each scoped to its
+key purpose. Migration tasks need only the database connection.
 
 ## Audit hash-chain key
 

@@ -161,7 +161,7 @@ output "operations_policy_environment" {
 }
 
 output "honua_server_environment" {
-  description = "Server environment for the chart's env values: aws:secretsmanager:<arn> references (database, admin password, master key, Redis, key ring, audit-chain key) resolved by the server with its workload role, the operation policy rules, and the ControlPlane:Kubernetes defaults. Contains ARNs, never secret values."
+  description = "Complete runtime environment with Secrets Manager references, managed key ARNs, operation policy rules and ControlPlane:Kubernetes defaults."
   value       = local.honua_server_environment
 }
 
@@ -187,11 +187,6 @@ output "admin_password_secret_arn" {
   value       = aws_secretsmanager_secret.admin_password.arn
 }
 
-output "master_key_secret_arn" {
-  description = "Secrets Manager ARN holding the connection-encryption master key (Security:ConnectionEncryption:MasterKey)."
-  value       = aws_secretsmanager_secret.master_key.arn
-}
-
 output "postgis_enabled" {
   description = "Whether apply ran the PostGIS bootstrap on the managed database."
   value       = length(null_resource.enable_postgis) > 0
@@ -210,11 +205,6 @@ output "redis_endpoint" {
 output "redis_connection_secret_arn" {
   description = "Secrets Manager ARN holding the Redis connection string (ConnectionStrings:redis; TLS + AUTH). Empty when Redis is off."
   value       = var.redis_enabled ? aws_secretsmanager_secret.redis_connection[0].arn : ""
-}
-
-output "operation_key_ring_certificate_secret_arn" {
-  description = "Operator-owned key-ring certificate secret ARN the workload roles may read. Empty when Redis is off."
-  value       = var.redis_enabled ? var.operation_key_ring_certificate_secret_arn : ""
 }
 
 output "audit_chain_key_secret_arn" {
@@ -252,7 +242,7 @@ output "honua_url" {
 # --- Release harness contract (honua-release e2e/targets/aws_eks.py) --------------
 
 output "chart_config_env" {
-  description = "Non-credential server environment for the chart's config.env: ControlPlane__Kubernetes__*, Operations__Policy__Rules__*, Cors__AllowedOrigins__*, Public__BaseUrl (custom domain or public_base_url), and aws:secretsmanager: references to the operator-owned key-ring and audit-chain secrets. The generated credentials (database, admin password, master key, Redis) are excluded; they belong in the chart's Secret."
+  description = "Non-credential server environment for the chart's config.env: ControlPlane__Kubernetes__*, Operations__Policy__Rules__*, Cors__AllowedOrigins__*, Public__BaseUrl (custom domain or public_base_url), and the optional Secrets Manager reference for the audit-chain key. The chart uses its Secret for credentials and security.managedKeys for custody."
   value       = local.chart_config_env
 }
 

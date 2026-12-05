@@ -43,12 +43,11 @@ and [container-image signing limitation](https://docs.aws.amazon.com/lambda/late
 
 Set `managed_key_custody` to the two immutable KMS key ARNs from the
 [retained key custody root](../../bootstrap/aws-honua-key-custody/README.md).
-Use this pair across the API, workers, migrations, and isolated restores of
+Use this pair across the API, its trusted workers, and isolated restores of
 the database. The module grants each participating workload only
 `kms:Encrypt` and `kms:Decrypt` on each key with its own encryption context.
-The legacy certificate and connection master-key paths below apply to older
-Honua images.
-
+Retain both keys and their grants for every database backup that depends on
+them.
 
 ## Pin to a release
 
@@ -119,8 +118,7 @@ module "honua" {
   redis_enabled            = true
   redis_node_type          = "cache.r6g.large"
   redis_num_cache_clusters = 2
-  # Required with Redis; see "Redis operation key-ring certificate".
-  operation_key_ring_certificate_secret_arn = var.operation_key_ring_certificate_secret_arn
+  managed_key_custody = var.managed_key_custody
 
   # Networking
   enable_nat_gateway = true  # Required for outbound access (OIDC, external APIs)
@@ -179,8 +177,7 @@ module "honua" {
 | `redis_enabled` | true | Provision ElastiCache Redis. |
 | `redis_connection_string` | `""` | Reuse an existing Redis connection string instead of provisioning ElastiCache. |
 | `redis_connection_cidrs` | `[]` | Trusted CIDRs for Redis egress when `redis_connection_string` points to an existing endpoint. |
-| `operation_key_ring_certificate_secret_arn` | `""` | **Required whenever Redis is configured.** ARN of an operator-owned Secrets Manager PKCS#12 bundle; see [Redis operation key-ring certificate](#redis-operation-key-ring-certificate). |
-| `operation_key_ring_certificate_secret_kms_key_arn` | `""` | Customer-managed KMS key encrypting that secret; empty for the AWS-managed key. |
+| `managed_key_custody` | Required | Two immutable AWS KMS key ARNs for the PostgreSQL operation key ring and saved connections. |
 | `audit_chain_key_secret_arn` | `""` | **Recommended.** ARN of an operator-owned Secrets Manager secret holding the base64 audit hash-chain key; see [Audit hash-chain key](#audit-hash-chain-key). |
 | `audit_chain_key_secret_kms_key_arn` | `""` | Customer-managed KMS key encrypting that secret; empty for the AWS-managed key. |
 | `enable_nat_gateway` | true | NAT gateways for outbound access. Required for OIDC. |
@@ -210,71 +207,32 @@ module "honua" {
 
 See `variables.tf` for the complete list.
 
-## Redis operation key-ring certificate
-
-Whenever Redis is configured (`redis_enabled = true`, the default, or a
-caller-owned `redis_connection_string`), the server composes the durable
-operation secret channel and refuses to start without its key-ring certificate.
-Every Redis-backed deployment therefore requires
-`operation_key_ring_certificate_secret_arn`. Omission fails planning with an
-actionable error; Redis-off neither requires nor injects a certificate. The
-example stack forwards the same input and defaults to an empty ARN, so a new
-Redis-on cell fails closed until protected material is supplied. The module does
-not generate a private key in Terraform state or use a shared test key.
-
-The ARN must identify an existing operator-owned Secrets Manager secret. Its
-value must be standard base64 PKCS#12 with a private key, or a JSON bundle
-`{"pkcs12":"<base64>","password":"<PKCS#12 password>"}`. Retain the same
-certificate for the lifetime of the Redis key ring and across function versions
-and alias rollbacks; a new certificate cannot decrypt the old ring. Store and
-rotate it separately from Redis. Never put the bundle, its password, or a
-private key into tfvars or `additional_env` (the module rejects the
-`Operations__SecretChannel__KeyRingCertificate*` keys there).
+## Managed key custody
 
 ```hcl
-redis_enabled                             = true
-operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
+managed_key_custody = {
+  key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+  connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+}
 ```
 
-Lambda cannot resolve Secrets Manager into environment variables the way ECS
-task `secrets` do, so the function (and the control-plane event functions that
-share its environment) receives only a reference:
-`Operations__SecretChannel__KeyRingCertificatePkcs12 = "aws:secretsmanager:<name-or-arn>"`
-(the secret's name when it is in the function's account and region; see
-[Lambda environment budget](#lambda-environment-budget)).
-At startup the server resolves that reference with the function role, writes
-the bundle to a unique private temporary file (Unix mode 0600) and loads its
-certificate; the Redis data-protection ring still requires certificate
-encryption. Use a server image containing that resolution boundary (honua-server
-`StartupConfigurationHelpers.EnsureKeyRingCertificateMaterializedAsync`). No
-secret value is read or written by this module, and the value never appears in
-the Lambda configuration.
+Both ARNs must identify distinct symmetric customer-managed keys in the
+deployment account and Region. A KMS administrator authorizes the workload
+roles on the key policies. Keep the keys outside the workload stack. Use the
+same key ARNs for replacement workloads and isolated restores, and keep
+historical keys usable for the full lifetime of the backups they protect.
+The runtime verifies key access when starting.
 
-The module grants `secretsmanager:GetSecretValue` on exactly this secret to the
-API function role and, when `enable_control_plane_events = true`, to the event
-function role, only while Redis is configured. For a customer-managed
-encryption key, supply `operation_key_ring_certificate_secret_kms_key_arn`; the
-module grants `kms:Decrypt` and `kms:DescribeKey` on that exact key to the API
-function role and, when `enable_gp_batch` is on, the GP Batch job role (the
-event role already holds `kms:Decrypt`). The operator must
-also ensure the secret resource policy and KMS key policy permit these roles,
-and that any `permissions_boundary_arn` admits the secret: the release-cell
-boundary from `bootstrap/aws-release-cells` admits only cell-namespaced secrets
-unless its `runtime_operation_key_ring_certificate_secret_arns` (and
-`..._kms_key_arns`) name this one. A
-valid ARN alone does not prove the secret exists, is accessible, or contains
-valid PKCS#12: Terraform checks the input contract without reading the private
-key, and the server rejects missing, inaccessible or invalid content at startup
-(the function never reports ready). When `enable_gp_batch` is on, the GP Batch
-job definitions carry the same `ConnectionStrings__redis` and
-`Operations__SecretChannel__KeyRingCertificatePkcs12` references as the Lambda:
-the worker runs the same server image and reports job state through the same
-durable Redis job store, so without them a submitted job never leaves
-`running`. The job role is granted read on both secrets, the Batch security
-group gets Redis egress, and a module-managed Redis admits the Batch security
-group. The serverless root's deploy contract
-lists the ARN as `secret_refs.operation_key_ring_certificate` while Redis is
-configured (module output `operation_key_ring_certificate_secret_arn`).
+The API, enabled event functions and trusted GP Batch workers each receive the
+same key ARNs and a context-scoped KMS grant on their workload role. If you use
+the release-cell permissions boundary, set the same pair in
+`runtime_managed_key_custody` in
+[aws-release-cells](../../bootstrap/aws-release-cells/README.md). Custom-code
+workers and database migration functions receive no custody grants.
+
+A no-NAT deployment uses the KMS interface endpoint created by
+`enable_deploy_control_vpc_endpoints`. If you disable it, supply private
+connectivity to the regional KMS API for the participating workloads.
 
 ## Audit hash-chain key
 
@@ -699,7 +657,7 @@ What it creates:
 
 - A **Fargate Spot** Batch compute environment (`MANAGED`, scale-to-zero — no `min_vcpus`/`desired_vcpus`, so nothing stays warm), a **job queue**, and a **pool of 4 job definitions** (`gp-s`/`gp-m`/`gp-l`/`gp-xl`) for the GP container, differing only by ephemeral storage.
 - Optionally (`create_worker_gdal_repo = true`) a dedicated **`<name>-worker-gdal` ECR repository** for the GP/GDAL worker image — scan-on-push, KMS encryption, and a lifecycle policy that retains the most recent `worker_gdal_repo_max_image_count` images. Off by default; GP otherwise reuses the Lambda image via `HONUA_JOB_KIND`. The repo name is stable regardless of the flag, so an operator can pre-create + push, then enable.
-- IAM: the Lambda execution role gets scoped `batch:SubmitJob` / `batch:TerminateJob` / `batch:CancelJob` on the queue + every tier's job-definition (revision wildcard), plus account-wide `batch:DescribeJobs` / `batch:ListJobs` (these do not support resource scoping). The Batch execution role gets ECR pull + CloudWatch Logs; the job role gets the same DB, Redis and operation key-ring certificate secret access the Lambda has (and optional S3), and the job definitions carry the same Redis and key-ring certificate references.
+- IAM: the Lambda execution role gets scoped `batch:SubmitJob` / `batch:TerminateJob` / `batch:CancelJob` on the queue + every tier's job-definition (revision wildcard), plus account-wide `batch:DescribeJobs` / `batch:ListJobs` (these do not support resource scoping). The Batch execution role gets ECR pull + CloudWatch Logs; the job role gets database secret access, the same context-scoped KMS grants as the Lambda, and optional Redis and S3 access. Jobs receive the same KMS key ARNs as the API.
 - A `ControlPlane:ExecutionWorkloads` entry injected into the Lambda env (`Backend=honua-aws-batch`, `TargetKind=AwsBatch`, `Kind=Geoprocessing`) carrying `batch.job_queue_arn` and the per-tier `batch.job_definition_arn.{s,m,l,xl}` parameters the backend reads at submit time. To fit Lambda's 4 KB environment their values are the queue **name** and each job definition's **`name:revision`** (AWS Batch accepts both for same-account resources, and the server passes them to `SubmitJob`/`ListJobs` verbatim); `batch.region` is omitted because the backend then uses the function's own region. The `gp_job_*_arn(s)` outputs still carry full ARNs.
 
 > **Deploy identity:** enabling `enable_gp_batch` needs `batch:*` (scoped) + `iam:PassRole` for the Batch/ECS-tasks service roles. The `bootstrap/aws-serverless` deploy identity now grants these; an older bootstrap apply must be refreshed first or the Batch create calls fail.
@@ -756,7 +714,7 @@ was rendered and granted.
 
 Optional, **off by default**. When `enable_customcode_batch = true`, the module provisions a **SEPARATE, deliberately hardened** Batch substrate for running **untrusted user code** (the custom-code **python** and **dotnet** runtimes — honua-server #2196). It parallels the GP substrate (Fargate-Spot scale-to-zero) but **this family runs untrusted code, so it is locked down**. The **runtime selector** (`customcode.runtime = python | dotnet`) the server sends picks **only the image**: each runtime gets its own size-tier job-def family (`customcode-python-{s,m,l,xl}` and `customcode-dotnet-{s,m,l,xl}`, tiers differing only by ephemeral storage) sharing the **identical** provider execution role, security group, queue, compute environment, and credential-free hardening — **the security posture is defined once and reused, not duplicated per runtime**:
 
-- **Empty secrets/env on the job definition.** Unlike the GDAL job-def (which injects the DB connection string / admin password / master key from Secrets Manager), the custom-code job-def carries an **empty** `environment` and `secrets`. User code receives **only** the scoped runtime env the server adds at `SubmitJob` time (`HONUA_JOB_TOKEN`, `HONUA_API_ENDPOINT`, `customcode.output_prefix`, …).
+- **Empty secrets/env on the job definition.** Unlike the GDAL job-def (which injects Secrets Manager references and managed key ARNs), the custom-code job-def carries an **empty** `environment` and `secrets`. User code receives **only** the scoped runtime env the server adds at `SubmitJob` time (`HONUA_JOB_TOKEN`, `HONUA_API_ENDPOINT`, `customcode.output_prefix`, …).
 - **No task role or cloud credentials.** Untrusted code runs on Fargate with no `jobRoleArn`, no injected secrets, and user `1001:1001`. Fargate has no EC2 instance-profile metadata endpoint. The execution role is provider-only (image pull/logs). Output and diagnostics use the server's job/attempt-bound artifact broker; the runtime verifies the exact definition before dispatch. The legacy artifact-bucket/prefix inputs are ignored and `customcode_task_role_arn` is always null. Apply this change together with the credential-free worker images and broker-capable server; old S3-upload workers are incompatible. No live AWS qualification is implied by Terraform validation.
 - **Constrained egress allowlist.** The task security group is a CIDR **allowlist** (HTTPS 443 + DNS 53 to `customcode_egress_https_cidrs` / `customcode_egress_dns_cidrs`, each defaulting to the VPC CIDR only) — **not** an open `0.0.0.0/0`. Intended destinations: PyPI/GitHub (pip+clone), the Honua API endpoint, the artifact S3. Full **two-phase egress isolation** (deps-on then run-off) is a **Beta hardening (Phase 3)**; for MVP the **scoped token is the primary T1/T2 trust boundary** and the allowlist is defense-in-depth.
 - A **single, shared** compute environment + job queue for **both** runtimes (so untrusted jobs never share a queue with trusted GP jobs), `assignPublicIp = DISABLED`, private subnets. Reuses the Batch **service** role (orchestration only, no user-code trust). The Lambda role gets `batch:SubmitJob`/`TerminateJob`/`CancelJob` scoped to the **custom-code** queue + **all** runtime job definitions only.
@@ -766,7 +724,7 @@ Outputs (cross-repo contract the server consumes; opaque ARNs): `customcode_job_
 
 ## Control-plane event triggers (TriggerMode=Event)
 
-Optional, **off by default**. When `enable_control_plane_events = true`, the module wires the control plane to reconcile **event-driven** instead of on an in-process timer (which has no always-on host on Lambda). Set `ControlPlane__TriggerMode=Event` is injected automatically. Two extra Lambdas are created, both reusing the server image (`control_plane_events_image`, defaulting to `var.image`) and the API host's DI environment (same DB connection, Redis connection, admin/master-key secret refs, same VPC/subnets/security group so they reach Redis and Postgres):
+Optional, **off by default**. When `enable_control_plane_events = true`, the module wires the control plane to reconcile **event-driven** instead of on an in-process timer (which has no always-on host on Lambda). Set `ControlPlane__TriggerMode=Event` is injected automatically. Two extra Lambdas are created, both reusing the server image (`control_plane_events_image`, defaulting to `var.image`) and the API host's environment and network (database and admin secret references, optional Redis, and the same managed key ARNs):
 
 - **Reconcile Lambda** (`HONUA_CONTROL_PLANE_LAMBDA_HANDLER=batch-event`) — fired by an `aws_cloudwatch_event_rule` matching `source = ["aws.batch"]` / `detail-type = ["Batch Job State Change"]`. The fast path: the moment a GP/import job transitions, the reconciler advances the control plane. EventBridge is granted `lambda:InvokeFunction` via an `aws_lambda_permission` scoped to the rule ARN.
 - **Backstop Lambda** (`HONUA_CONTROL_PLANE_LAMBDA_HANDLER=backstop`) — fired every ~2 minutes by an `aws_scheduler_schedule` (`rate(2 minutes)`, `flexible_time_window { mode = "OFF" }`) through a dedicated scheduler IAM role. Catches anything the event path missed (dropped events, jobs with no terminal transition, drift).

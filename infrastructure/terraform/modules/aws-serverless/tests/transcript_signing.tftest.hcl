@@ -114,6 +114,10 @@ mock_provider "random" {}
 mock_provider "null" {}
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   # Recommended in Production; unset only plans with a check warning.
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
 
@@ -125,7 +129,6 @@ variables {
   redis_enabled    = false
   redis_auth_token = "aaaaAAAA1111&&&&aaaaAAAA1111&&&&"
 }
-
 
 # Synthetic references and mocked providers: no AWS calls or private seed reads.
 run "aws_kms_signer_settings_and_permissions" {
@@ -195,8 +198,8 @@ run "two_managed_keys_are_scoped_to_their_own_purpose" {
   }
   assert {
     condition = (
-      aws_iam_role_policy.managed_key_custody[0].role == aws_iam_role.lambda.id &&
-      { for statement in jsondecode(aws_iam_role_policy.managed_key_custody[0].policy).Statement :
+      aws_iam_role_policy.managed_key_custody.role == aws_iam_role.lambda.id &&
+      { for statement in jsondecode(aws_iam_role_policy.managed_key_custody.policy).Statement :
         statement.Condition.StringEquals["kms:EncryptionContext:HonuaPurpose"] => statement.Resource[0]
         if toset(statement.Action) == toset(["kms:Encrypt", "kms:Decrypt"]) && length(statement.Resource) == 1 && statement.Effect == "Allow"
         } == {

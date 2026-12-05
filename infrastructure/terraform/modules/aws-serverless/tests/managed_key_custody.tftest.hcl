@@ -1,18 +1,3 @@
-# Connection-encryption master key reach (honua-release e2e-cloud-aws run
-# 38066103745, aws-serverless redis-on with control-plane events and GP Batch).
-#
-# Every process that composes the server DI from local.lambda_environment
-# resolves Security__ConnectionEncryption__MasterKey from Secrets Manager at
-# startup. The control-plane event functions (reconcile, backstop, tick) run
-# with that environment but their role could not read the master-key secret, so
-# all three crashed at init with "Failed to resolve the security setting
-# 'Security:ConnectionEncryption:MasterKey' from AWS Secrets Manager"
-# (AccessDeniedException, HTTP 400). Their role must read exactly the API role's
-# secret set.
-#
-# Each secret gets a distinct ARN here: the shared mock default would make the
-# master-key and admin-password secrets indistinguishable.
-
 mock_provider "aws" {
   mock_data "aws_availability_zones" {
     defaults = {
@@ -135,14 +120,14 @@ override_resource {
   values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test/admin-password-Ab12Cd" }
 }
 override_resource {
-  target = aws_secretsmanager_secret.master_key
-  values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test/connection-encryption-master-key-Ab12Cd" }
-}
-override_resource {
   target = aws_secretsmanager_secret.redis_connection
   values = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test/redis-connection-Ab12Cd" }
 }
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
 
@@ -152,23 +137,14 @@ variables {
 
   # The failing cell's shape: Redis on, key ring and audit chain key set,
   # control-plane events and GP Batch enabled.
-  redis_enabled                             = true
-  operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-  audit_chain_key_secret_arn                = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
-  enable_control_plane_events               = true
-  enable_gp_batch                           = true
+  redis_enabled               = true
+  audit_chain_key_secret_arn  = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
+  enable_control_plane_events = true
+  enable_gp_batch             = true
 }
 
 run "control_plane_event_role_reads_the_api_secret_set" {
   command = apply
-
-  assert {
-    condition = contains(
-      flatten([for s in jsondecode(aws_iam_role_policy.control_plane_events[0].policy).Statement : s.Resource if contains(s.Action, "secretsmanager:GetSecretValue")]),
-      "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test/connection-encryption-master-key-Ab12Cd"
-    )
-    error_message = "The control-plane event role must read the connection-encryption master-key secret its environment references."
-  }
 
   assert {
     condition = toset(flatten([
@@ -185,43 +161,23 @@ run "control_plane_event_role_reads_the_api_secret_set" {
       ])) == toset([
       "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test/connection-string-Ab12Cd",
       "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test/admin-password-Ab12Cd",
-      "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test/connection-encryption-master-key-Ab12Cd",
       "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test/redis-connection-Ab12Cd",
       aws_secretsmanager_secret.runtime_settings[local.runtime_settings_hash].arn,
-      "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123",
       "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123",
     ])
-    error_message = "The API Lambda role must read exactly its connection string, admin password, master key, Redis, runtime settings, key-ring and audit-chain secrets."
+    error_message = "The API Lambda role must read exactly its connection string, admin password, optional Redis, runtime settings and audit-chain secrets."
   }
 
   assert {
-    condition = alltrue([
-      for fn in [aws_lambda_function.control_plane_reconcile[0], aws_lambda_function.control_plane_backstop[0], aws_lambda_function.control_plane_tick[0]] :
-      fn.environment[0].variables["Security__ConnectionEncryption__MasterKey"] == aws_lambda_function.this.environment[0].variables["Security__ConnectionEncryption__MasterKey"]
-    ])
-    error_message = "Every control-plane event function must reference the API's master-key secret."
-  }
-}
-
-# The GP Batch worker derived its master key from the ADMIN PASSWORD secret, so
-# it could not decrypt connection secrets the API encrypted with the master key.
-run "gp_batch_job_uses_and_reads_the_master_key" {
-  command = apply
-
-  assert {
-    condition = alltrue([
-      for tier, jd in aws_batch_job_definition.gp :
-      one([for e in jsondecode(jd.container_properties).environment : e.value if e.name == "Security__ConnectionEncryption__MasterKey"]) == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test/connection-encryption-master-key-Ab12Cd"
-    ])
-    error_message = "Every GP job-definition tier must reference the connection-encryption master-key secret, not the admin password."
-  }
-
-  assert {
-    condition = contains(
-      flatten([for s in jsondecode(aws_iam_role_policy.batch_job_secrets[0].policy).Statement : s.Resource if contains(s.Action, "secretsmanager:GetSecretValue")]),
-      "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test/connection-encryption-master-key-Ab12Cd"
+    condition = (
+      alltrue([
+        for fn in [aws_lambda_function.control_plane_reconcile[0], aws_lambda_function.control_plane_backstop[0], aws_lambda_function.control_plane_tick[0]] :
+        fn.environment[0].variables["Operations__SecretChannel__AwsKmsKeyArn"] == var.managed_key_custody.key_ring_key_arn &&
+        fn.environment[0].variables["Operations__SecretChannel__AwsKmsConnectionKeyArn"] == var.managed_key_custody.connection_key_arn
+      ]) &&
+      aws_iam_role_policy.managed_key_custody_events[0].policy == aws_iam_role_policy.managed_key_custody.policy
     )
-    error_message = "The GP job role must be able to read the master-key secret its job definition references."
+    error_message = "Every control-plane event function must use the API wrapping keys and exact context-scoped KMS grants."
   }
 }
 
@@ -252,4 +208,58 @@ run "no_request_secret_references_grants_nothing" {
     condition     = length(aws_iam_role_policy.control_plane_events_request_secret_references) == 0
     error_message = "With no request_secret_reference_secret_arns the event role must get no extra grant."
   }
+}
+
+run "gp_batch_uses_managed_keys_with_redis_off" {
+  command = apply
+  variables { redis_enabled = false }
+
+  assert {
+    condition = (
+      alltrue([
+        for job in aws_batch_job_definition.gp :
+        one([for entry in jsondecode(job.container_properties).environment : entry.value if entry.name == "Operations__SecretChannel__AwsKmsKeyArn"]) == var.managed_key_custody.key_ring_key_arn &&
+        one([for entry in jsondecode(job.container_properties).environment : entry.value if entry.name == "Operations__SecretChannel__AwsKmsConnectionKeyArn"]) == var.managed_key_custody.connection_key_arn
+      ]) &&
+      aws_iam_role_policy.managed_key_custody_batch[0].policy == aws_iam_role_policy.managed_key_custody.policy
+    )
+    error_message = "Every GP worker tier must use the API wrapping keys and context-scoped KMS grants, even with Redis off."
+  }
+}
+
+run "required_keys_are_reachable_without_nat" {
+  command = plan
+  variables { enable_nat_gateway = false }
+
+  assert {
+    condition = (
+      aws_vpc_endpoint.kms[0].service_name == "com.amazonaws.us-east-1.kms" &&
+      aws_vpc_endpoint.kms[0].private_dns_enabled &&
+      aws_vpc_endpoint.kms[0].vpc_endpoint_type == "Interface"
+    )
+    error_message = "The default no-NAT deployment must provide private KMS DNS and connectivity."
+  }
+}
+
+run "reject_local_certificate_environment" {
+  command = plan
+  variables { additional_env = { "operations:secretchannel:keyringcertificatepkcs12" = "private-material" } }
+  expect_failures = [terraform_data.managed_key_custody_validation]
+}
+
+run "reject_local_master_key_environment" {
+  command = plan
+  variables { additional_env = { Security__ConnectionEncryption__MasterKey = "retired-local-key" } }
+  expect_failures = [terraform_data.managed_key_custody_validation]
+}
+
+run "reject_reusing_the_same_wrapping_key" {
+  command = plan
+  variables {
+    managed_key_custody = {
+      key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+      connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    }
+  }
+  expect_failures = [var.managed_key_custody]
 }

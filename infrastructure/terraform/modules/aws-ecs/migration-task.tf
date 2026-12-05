@@ -130,7 +130,6 @@ resource "aws_ecs_task_definition" "migrate" {
     aws_secretsmanager_secret_version.db_connection,
     aws_secretsmanager_secret_version.postgis_password,
     aws_secretsmanager_secret_version.admin_password,
-    aws_secretsmanager_secret_version.master_key,
     aws_iam_role_policy.transcript_signing,
     aws_iam_role_policy.managed_key_custody,
     terraform_data.managed_key_custody_validation,

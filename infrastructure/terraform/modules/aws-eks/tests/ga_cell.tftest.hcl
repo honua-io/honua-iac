@@ -74,14 +74,6 @@ override_resource {
 }
 
 override_resource {
-  target          = aws_secretsmanager_secret.master_key
-  override_during = plan
-  values = {
-    arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-connection-encryption-CCCCCC"
-  }
-}
-
-override_resource {
   target          = aws_secretsmanager_secret.redis_connection
   override_during = plan
   values = {
@@ -90,6 +82,10 @@ override_resource {
 }
 
 variables {
+  managed_key_custody = {
+    key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+  }
   name_prefix = "honua"
   environment = "test"
 
@@ -209,15 +205,14 @@ run "managed_database_by_default_redis_off" {
     condition = (
       output.honua_server_environment["ConnectionStrings__DefaultConnection"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-db-AAAAAA" &&
       output.honua_server_environment["HONUA_ADMIN_PASSWORD"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-admin-BBBBBB" &&
-      output.honua_server_environment["Security__ConnectionEncryption__MasterKey"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-connection-encryption-CCCCCC" &&
       output.honua_server_environment["AuditLog__ChainVerification__Key"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
     )
     error_message = "The server environment must carry aws:secretsmanager: references to the runtime secrets."
   }
 
   assert {
-    condition     = !contains(keys(output.honua_server_environment), "ConnectionStrings__redis") && !contains(keys(output.honua_server_environment), "Operations__SecretChannel__KeyRingCertificatePkcs12")
-    error_message = "A Redis-off cell must carry neither the Redis connection nor the key ring."
+    condition     = !contains(keys(output.honua_server_environment), "ConnectionStrings__redis") && output.honua_server_environment["Operations__SecretChannel__AwsKmsKeyArn"] == var.managed_key_custody.key_ring_key_arn && output.honua_server_environment["Operations__SecretChannel__AwsKmsConnectionKeyArn"] == var.managed_key_custody.connection_key_arn
+    error_message = "A Redis-off cell still supplies both managed AWS KMS keys."
   }
 
   assert {
@@ -225,19 +220,17 @@ run "managed_database_by_default_redis_off" {
       toset(jsondecode(aws_iam_role_policy.workload_secrets["server"].policy).Statement[0].Resource) == toset([
         "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-db-AAAAAA",
         "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-admin-BBBBBB",
-        "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-connection-encryption-CCCCCC",
         "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123",
       ]) &&
       toset(jsondecode(aws_iam_role_policy.workload_secrets["gp-job"].policy).Statement[0].Resource) == toset([
         "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-db-AAAAAA",
-        "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-connection-encryption-CCCCCC",
       ])
     )
     error_message = "The GP job role reads only the worker's secrets (honua-helm#110 scopes the worker environment); it must not read the server admin or audit secrets."
   }
 
   assert {
-    condition     = alltrue([for secret in [aws_secretsmanager_secret.db_connection, aws_secretsmanager_secret.admin_password, aws_secretsmanager_secret.master_key] : secret.kms_key_id == null])
+    condition     = alltrue([for secret in [aws_secretsmanager_secret.db_connection, aws_secretsmanager_secret.admin_password] : secret.kms_key_id == null])
     error_message = "Secrets default to the AWS-managed key so an ephemeral cluster strands no CMK."
   }
 }
@@ -287,13 +280,11 @@ run "existing_database_skips_rds" {
   }
 }
 
-run "redis_on_with_key_ring" {
+run "redis_on_keeps_managed_key_custody" {
   command = plan
 
   variables {
-    redis_enabled                                     = true
-    operation_key_ring_certificate_secret_arn         = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-    operation_key_ring_certificate_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+    redis_enabled = true
   }
 
   assert {
@@ -308,19 +299,17 @@ run "redis_on_with_key_ring" {
   assert {
     condition = (
       output.honua_server_environment["ConnectionStrings__redis"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-redis-DDDDDD" &&
-      output.honua_server_environment["Operations__SecretChannel__KeyRingCertificatePkcs12"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
+      alltrue([for policy in aws_iam_role_policy.workload_secrets : contains(jsondecode(policy.policy).Statement[0].Resource, "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-redis-DDDDDD")])
     )
-    error_message = "A Redis-on cell must reference the Redis connection and the key-ring certificate."
+    error_message = "Both workload roles must resolve the optional Redis connection."
   }
 
   assert {
-    condition = alltrue([
-      for policy in aws_iam_role_policy.workload_secrets :
-      contains(jsondecode(policy.policy).Statement[0].Resource, "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123") &&
-      contains(jsondecode(policy.policy).Statement[0].Resource, "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-test-redis-DDDDDD") &&
-      jsondecode(policy.policy).Statement[1].Resource == ["arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"]
-    ])
-    error_message = "Both workload roles must read the key ring and Redis secrets and decrypt the key-ring CMK."
+    condition = (
+      output.honua_server_environment["Operations__SecretChannel__AwsKmsKeyArn"] == var.managed_key_custody.key_ring_key_arn &&
+      output.honua_server_environment["Operations__SecretChannel__AwsKmsConnectionKeyArn"] == var.managed_key_custody.connection_key_arn
+    )
+    error_message = "Enabling optional Redis must preserve both managed keys."
   }
 }
 
@@ -328,11 +317,9 @@ run "gp_job_reads_server_secrets_restores_parity" {
   command = plan
 
   variables {
-    redis_enabled                                     = true
-    operation_key_ring_certificate_secret_arn         = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-    operation_key_ring_certificate_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
-    audit_chain_key_secret_kms_key_arn                = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
-    gp_job_reads_server_secrets                       = true
+    redis_enabled                      = true
+    audit_chain_key_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+    gp_job_reads_server_secrets        = true
   }
 
   # honua-release#1059: with a chart before honua-helm#110 (or environmentScope=server)
@@ -361,10 +348,8 @@ run "gp_job_withholds_the_audit_chain_key_and_its_cmk_by_default" {
   command = plan
 
   variables {
-    redis_enabled                                     = true
-    operation_key_ring_certificate_secret_arn         = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
-    operation_key_ring_certificate_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
-    audit_chain_key_secret_kms_key_arn                = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+    redis_enabled                      = true
+    audit_chain_key_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
   }
 
   # honua-helm#110: the scoped worker environment carries no admin password or audit-chain
@@ -373,21 +358,10 @@ run "gp_job_withholds_the_audit_chain_key_and_its_cmk_by_default" {
     condition = (
       !contains(jsondecode(aws_iam_role_policy.workload_secrets["gp-job"].policy).Statement[0].Resource, "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123") &&
       !contains(jsondecode(aws_iam_role_policy.workload_secrets["gp-job"].policy).Statement[0].Resource, aws_secretsmanager_secret.admin_password.arn) &&
-      !contains(jsondecode(aws_iam_role_policy.workload_secrets["gp-job"].policy).Statement[1].Resource, "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002") &&
-      contains(jsondecode(aws_iam_role_policy.workload_secrets["gp-job"].policy).Statement[0].Resource, "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123")
+      alltrue([for statement in jsondecode(aws_iam_role_policy.workload_secrets["gp-job"].policy).Statement : !contains(statement.Resource, "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002")])
     )
-    error_message = "By default the GP job role must not read the admin password or audit-chain key, nor decrypt the audit-chain CMK; it must still read the key ring."
+    error_message = "By default the GP job role must not read the admin password or audit-chain key, nor decrypt the audit-chain CMK."
   }
-}
-
-run "redis_on_without_key_ring_fails_the_check" {
-  command = plan
-
-  variables {
-    redis_enabled = true
-  }
-
-  expect_failures = [check.redis_requires_operation_key_ring]
 }
 
 # --- Operation policy ----------------------------------------------------------

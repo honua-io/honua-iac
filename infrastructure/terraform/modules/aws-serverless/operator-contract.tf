@@ -2,23 +2,20 @@ locals {
   # Publish the same secret references in deployment and operations contracts.
   # A runtime connection can go through RDS Proxy even when migrations do not.
   operator_contract_secret_refs = { for name, arn in {
-    admin_password                   = aws_secretsmanager_secret.admin_password.arn
-    connection_encryption_master_key = aws_secretsmanager_secret.master_key.arn
-    db_connection                    = local.runtime_connection_secret.arn
-    redis_connection                 = nonsensitive(local.redis_connection_secret_arn)
-    operation_key_ring_certificate   = local.operation_key_ring_certificate_secret_arn
-    audit_chain_key                  = one(local.audit_chain_key_secret_arns)
-    pro_license                      = local.pro_license_effective_secret_arn
-    pro_license_trust                = local.pro_license_trusted_keys_secret_arn
+    admin_password    = aws_secretsmanager_secret.admin_password.arn
+    db_connection     = local.runtime_connection_secret.arn
+    redis_connection  = nonsensitive(local.redis_connection_secret_arn)
+    audit_chain_key   = one(local.audit_chain_key_secret_arns)
+    pro_license       = local.pro_license_effective_secret_arn
+    pro_license_trust = local.pro_license_trusted_keys_secret_arn
   } : name => arn if arn != null }
 
   operator_contract_secret_kms_keys = {
-    operation_key_ring_certificate = var.operation_key_ring_certificate_secret_kms_key_arn == "" ? null : var.operation_key_ring_certificate_secret_kms_key_arn
-    audit_chain_key                = one(local.audit_chain_key_kms_key_arns)
+    audit_chain_key = one(local.audit_chain_key_kms_key_arns)
   }
 
   operator_contract_operator_secrets = toset(concat(
-    ["operation_key_ring_certificate", "audit_chain_key", "pro_license_trust"],
+    ["audit_chain_key", "pro_license_trust"],
     nonsensitive(local.pro_license_manage_version) ? [] : ["pro_license"]
   ))
 
@@ -49,6 +46,11 @@ output "operator_contract_facts" {
     cache_kind        = nonsensitive(local.redis_create) ? "aws-elasticache-redis" : "redis"
     secret_refs       = local.operator_contract_secret_refs
     secret_registry   = local.operator_contract_secret_registry
+    key_custody = {
+      provider           = "aws-kms"
+      key_ring_key_arn   = var.managed_key_custody.key_ring_key_arn
+      connection_key_arn = var.managed_key_custody.connection_key_arn
+    }
     object_storage = {
       kind    = local.file_storage_shared ? "aws-s3" : null
       enabled = local.file_storage_shared
