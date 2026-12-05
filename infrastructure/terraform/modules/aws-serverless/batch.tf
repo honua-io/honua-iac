@@ -369,6 +369,8 @@ resource "aws_batch_job_queue" "gp" {
 resource "aws_batch_job_definition" "gp" {
   for_each = local.gp_batch_tiers
 
+  depends_on = [aws_iam_role_policy.managed_key_custody_batch, terraform_data.managed_key_custody_validation]
+
   name                  = "${local.gp_batch_name}-${each.key}"
   type                  = "container"
   platform_capabilities = ["FARGATE"]
@@ -434,16 +436,13 @@ resource "aws_batch_job_definition" "gp" {
         value = "aws:secretsmanager:${aws_secretsmanager_secret.admin_password.arn}"
       },
       {
-        # The same master key the Lambda derives connection encryption from, so
-        # the worker can decrypt connection secrets the API stored.
-        name  = "Security__ConnectionEncryption__MasterKey"
-        value = "aws:secretsmanager:${aws_secretsmanager_secret.master_key.arn}"
-      },
-      {
         name  = "Licensing__Mode"
         value = local.licensing_mode
       }
-      ], [
+      ], var.managed_key_custody == null ? [{
+        name  = "Security__ConnectionEncryption__MasterKey"
+        value = "aws:secretsmanager:${aws_secretsmanager_secret.master_key.arn}"
+      }] : [], [
       # A GP job that appends audit rows without the key would break the chain.
       for name, value in local.audit_chain_key_environment : {
         name  = name
@@ -474,7 +473,7 @@ resource "aws_batch_job_definition" "gp" {
         value = value
       }
       ], [
-      for name, value in merge(local.redis_secret_environment, local.operation_key_ring_certificate_environment) : {
+      for name, value in merge(local.redis_secret_environment, local.operation_key_ring_certificate_environment, local.managed_key_custody_environment) : {
         name  = name
         value = value
       }

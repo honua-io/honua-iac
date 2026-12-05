@@ -28,17 +28,13 @@ the matching configuration before creating the handoff. Matching contract output
 alone does not prove an installation: the agent must still bind the successful
 apply receipt and independently verify the actual runtime, readiness, and access.
 
-## Redis and the operation key-ring certificate
+## Managed runtime keys
 
-`redis_enabled` defaults to `true`, and a Redis-connected server refuses to start
-without its operation key-ring certificate. Set
-`operation_key_ring_certificate_secret_arn` (and
-`operation_key_ring_certificate_secret_kms_key_arn` for a customer-managed key)
-to an operator-owned Secrets Manager PKCS#12 bundle; planning fails with an
-actionable error when Redis is on and it is missing. Only the ARN enters
-Terraform: the Lambda receives an `aws:secretsmanager:` reference and the server
-reads the value with the function role. See the module README, "Redis operation
-key-ring certificate".
+Deploy the [retained key custody root](../../bootstrap/aws-honua-key-custody/README.md)
+and set `managed_key_custody` to its two immutable outputs before running
+a current Honua image. The Lambda and Batch execution identities receive
+only the operations on each key and its corresponding encryption context.
+Keep the key custody state and keys for the lifetime of all database backups.
 
 ## Audit hash-chain key
 

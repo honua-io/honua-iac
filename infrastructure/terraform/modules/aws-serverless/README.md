@@ -39,6 +39,17 @@ image digest and the matching packaged migration manifest. See AWS's
 [VPC execution-role guidance](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html)
 and [container-image signing limitation](https://docs.aws.amazon.com/lambda/latest/dg/configuration-codesigning-create.html).
 
+## Deploy a current Honua image
+
+Set `managed_key_custody` to the two immutable KMS key ARNs from the
+[retained key custody root](../../bootstrap/aws-honua-key-custody/README.md).
+Use this pair across the API, workers, migrations, and isolated restores of
+the database. The module grants each participating workload only
+`kms:Encrypt` and `kms:Decrypt` on each key with its own encryption context.
+The legacy certificate and connection master-key paths below apply to older
+Honua images.
+
+
 ## Pin to a release
 
 For a versioned, external pin, consume this module by Git source at a SemVer tag

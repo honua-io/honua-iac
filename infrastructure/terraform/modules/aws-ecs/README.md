@@ -7,6 +7,17 @@ a CloudFront shared cache and a static Console on the same domain, use the
 [rc.2 operator guide](../../examples/aws/RC2.md) and its non-secret preset.
 Live deployment certification is a separate release gate.
 
+## Deploy a current Honua image
+
+Set `managed_key_custody` to the two immutable KMS key ARNs from the
+[retained key custody root](../../bootstrap/aws-honua-key-custody/README.md).
+Use this pair across the API, workers, migrations, and isolated restores of
+the database. The module grants each participating workload only
+`kms:Encrypt` and `kms:Decrypt` on each key with its own encryption context.
+The legacy certificate and connection master-key paths below apply to older
+Honua images.
+
+
 ## Pin to a release
 
 For a versioned, external pin, consume this module by Git source at a SemVer tag

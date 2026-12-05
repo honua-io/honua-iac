@@ -37,15 +37,14 @@ variable "honua_admin_password" {
   sensitive   = true
 }
 
-# Redis is always enabled in this certification root. Require the operator to
-# name the certificate secret explicitly; never adopt a standing environment's
-# stale shorthand or read private-key material into Terraform.
+# Redis requires managed key custody or an explicitly selected legacy key-ring certificate.
 variable "operation_key_ring_certificate_secret_arn" {
-  description = "Complete ARN of the operator-owned Secrets Manager PKCS#12 key-ring secret for this cert stack. Required for Redis; use the AWS-managed Secrets Manager encryption key. Only the ARN enters Terraform."
+  description = "Complete ARN of the operator-owned Secrets Manager PKCS#12 key-ring secret for this cert stack. Required for Redis when managed key custody is absent. Use the AWS-managed Secrets Manager encryption key. Only the ARN enters Terraform."
   type        = string
+  default     = ""
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", var.operation_key_ring_certificate_secret_arn))
+    condition     = var.operation_key_ring_certificate_secret_arn == "" || can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", var.operation_key_ring_certificate_secret_arn))
     error_message = "Supply the exact key-ring secret ARN including its six-character suffix, not a shorthand, wildcard, selector, or private-key material."
   }
 }

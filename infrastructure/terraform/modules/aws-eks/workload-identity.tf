@@ -45,15 +45,15 @@ locals {
   # the GP job role reads only those. gp_job_reads_server_secrets restores the
   # server's set for an older chart, or for environmentScope=server.
   # The key-ring reference is present only when configured.
-  operation_key_ring_secret_arns = var.redis_enabled && var.operation_key_ring_certificate_secret_arn != "" ? [var.operation_key_ring_certificate_secret_arn] : []
+  operation_key_ring_secret_arns = var.managed_key_custody == null && var.redis_enabled && var.operation_key_ring_certificate_secret_arn != "" ? [var.operation_key_ring_certificate_secret_arn] : []
   audit_chain_key_secret_arns    = var.audit_chain_key_secret_arn != "" ? [var.audit_chain_key_secret_arn] : []
 
   server_secret_arns = concat(
     [
       aws_secretsmanager_secret.db_connection.arn,
       aws_secretsmanager_secret.admin_password.arn,
-      aws_secretsmanager_secret.master_key.arn,
     ],
+    var.managed_key_custody == null ? [aws_secretsmanager_secret.master_key.arn] : [],
     aws_secretsmanager_secret.redis_connection[*].arn,
     local.operation_key_ring_secret_arns,
     local.audit_chain_key_secret_arns,
@@ -62,8 +62,8 @@ locals {
   gp_job_secret_arns = var.gp_job_reads_server_secrets ? local.server_secret_arns : concat(
     [
       aws_secretsmanager_secret.db_connection.arn,
-      aws_secretsmanager_secret.master_key.arn,
     ],
+    var.managed_key_custody == null ? [aws_secretsmanager_secret.master_key.arn] : [],
     aws_secretsmanager_secret.redis_connection[*].arn,
     local.operation_key_ring_secret_arns,
   )
@@ -75,13 +75,13 @@ locals {
 
   server_kms_key_arns = distinct(concat(
     var.secrets_kms_key_arn != "" ? [var.secrets_kms_key_arn] : [],
-    var.redis_enabled && var.operation_key_ring_certificate_secret_kms_key_arn != "" ? [var.operation_key_ring_certificate_secret_kms_key_arn] : [],
+    var.managed_key_custody == null && var.redis_enabled && var.operation_key_ring_certificate_secret_kms_key_arn != "" ? [var.operation_key_ring_certificate_secret_kms_key_arn] : [],
     var.audit_chain_key_secret_arn != "" && var.audit_chain_key_secret_kms_key_arn != "" ? [var.audit_chain_key_secret_kms_key_arn] : [],
   ))
 
   gp_job_kms_key_arns = var.gp_job_reads_server_secrets ? local.server_kms_key_arns : distinct(concat(
     var.secrets_kms_key_arn != "" ? [var.secrets_kms_key_arn] : [],
-    var.redis_enabled && var.operation_key_ring_certificate_secret_kms_key_arn != "" ? [var.operation_key_ring_certificate_secret_kms_key_arn] : [],
+    var.managed_key_custody == null && var.redis_enabled && var.operation_key_ring_certificate_secret_kms_key_arn != "" ? [var.operation_key_ring_certificate_secret_kms_key_arn] : [],
   ))
 
   workload_kms_key_arns = {

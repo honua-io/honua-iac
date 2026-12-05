@@ -171,7 +171,7 @@ locals {
     FileStorage__AwsS3__BucketName = local.file_storage_bucket_name
     FileStorage__AwsS3__Region     = local.file_storage_aws_s3_region
     FileStorage__AwsS3__KeyPrefix  = var.file_storage_aws_s3_key_prefix
-  } : {}, local.licensing_environment, local.operations_policy_environment, local.studio_end_user_authorization_environment, local.request_secret_reference_environment, local.bedrock_ai_environment, local.transcript_signing_environment, local.cors_environment, local.alb_tls_environment, local.public_base_url_environment, local.import_limits_environment, local.cdn_environment, local.health_check_environment, local.oidc_static_environment, local.browser_auth_environment, local.scim_environment, local.migration_safety_environment, local.migration_task_serving_environment, local.deploy_control_plane_environment)
+  } : {}, local.licensing_environment, local.operations_policy_environment, local.studio_end_user_authorization_environment, local.request_secret_reference_environment, local.bedrock_ai_environment, local.transcript_signing_environment, local.managed_key_custody_environment, local.cors_environment, local.alb_tls_environment, local.public_base_url_environment, local.import_limits_environment, local.cdn_environment, local.health_check_environment, local.oidc_static_environment, local.browser_auth_environment, local.scim_environment, local.migration_safety_environment, local.migration_task_serving_environment, local.deploy_control_plane_environment)
   primary_container_environment = [
     for key, value in merge(local.db_pool_sizing_environment, { for key, value in var.additional_env : key => value if var.platform_release == null || !startswith(lower(replace(key, ":", "__")), "controlplane__platformrelease__") }, local.runtime_environment, local.platform_release_environment.primary) : {
       name  = key
@@ -184,10 +184,7 @@ locals {
       value = value
     }
   ]
-  container_secrets = concat(var.transcript_signing == null ? [] : [{
-    name      = "HONUA_TRANSCRIPT_SIGNING_KEY"
-    valueFrom = "${var.transcript_signing.secret_arn}${var.transcript_signing.version_id == "" ? "" : ":::${var.transcript_signing.version_id}"}"
-    }], [
+  container_secrets = concat([
     {
       name      = "ConnectionStrings__DefaultConnection"
       valueFrom = aws_secretsmanager_secret.db_connection.arn
@@ -195,12 +192,11 @@ locals {
     {
       name      = "HONUA_ADMIN_PASSWORD"
       valueFrom = aws_secretsmanager_secret.admin_password.arn
-    },
-    {
+      }], var.managed_key_custody == null ? [{
       name      = "Security__ConnectionEncryption__MasterKey"
       valueFrom = aws_secretsmanager_secret.master_key.arn
     }
-    ], var.ai_provider_secret_arn != "" ? [
+    ] : [], var.ai_provider_secret_arn != "" ? [
     {
       name      = "HONUA_AI_PROVIDER_API_KEY"
       valueFrom = var.ai_provider_secret_arn
@@ -214,7 +210,7 @@ locals {
       name      = "Licensing__LicenseContent"
       valueFrom = trimspace(var.pro_license_secret_arn)
     }
-    ] : [], var.operation_key_ring_certificate_secret_arn != "" ? [
+    ] : [], var.managed_key_custody == null && var.operation_key_ring_certificate_secret_arn != "" ? [
     {
       # ECS resolves the operator's bundle; Terraform never reads its value.
       # Production persists the operation key ring in PostgreSQL and refuses
@@ -346,8 +342,8 @@ resource "aws_security_group" "alb" {
     }
 
     precondition {
-      condition     = var.operation_key_ring_certificate_secret_arn != ""
-      error_message = "Production tasks require operation_key_ring_certificate_secret_arn: supply an existing operator-owned Secrets Manager PKCS#12 bundle with a private key. Terraform must not receive private-key material."
+      condition     = var.managed_key_custody != null || var.operation_key_ring_certificate_secret_arn != ""
+      error_message = "Production tasks require managed_key_custody. Deployments using earlier certificate-based server images can supply operation_key_ring_certificate_secret_arn instead."
     }
 
     precondition {
@@ -495,6 +491,12 @@ resource "aws_lb" "this" {
   drop_invalid_header_fields = var.alb_drop_invalid_headers
 
   access_logs {
+    enabled = var.alb_access_logs_enabled
+    bucket  = local.alb_logs_bucket_name
+    prefix  = var.alb_access_logs_prefix
+  }
+
+  connection_logs {
     enabled = var.alb_access_logs_enabled
     bucket  = local.alb_logs_bucket_name
     prefix  = var.alb_access_logs_prefix
@@ -662,7 +664,7 @@ resource "aws_lb_listener" "https" {
   load_balancer_arn = aws_lb.this.arn
   port              = 443
   protocol          = "HTTPS"
-  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
   certificate_arn   = local.certificate_arn
 
   dynamic "default_action" {
@@ -924,7 +926,7 @@ resource "aws_iam_policy" "secrets" {
           aws_secretsmanager_secret.master_key.arn,
           var.ai_provider_secret_arn != "" ? var.ai_provider_secret_arn : null,
           local.pro_license_enabled ? trimspace(var.pro_license_secret_arn) : null,
-          var.operation_key_ring_certificate_secret_arn != "" ? var.operation_key_ring_certificate_secret_arn : null,
+          var.managed_key_custody == null && var.operation_key_ring_certificate_secret_arn != "" ? var.operation_key_ring_certificate_secret_arn : null,
           var.audit_chain_key_secret_arn != "" ? var.audit_chain_key_secret_arn : null,
           var.oidc_static_jwt == null ? null : var.oidc_static_jwt.signing_key_secret_arn,
           var.generic_oidc == null ? null : var.generic_oidc.client_secret_arn,
@@ -944,7 +946,7 @@ resource "aws_iam_policy" "secrets" {
         Effect   = "Allow"
         Action   = ["kms:Decrypt", "kms:DescribeKey"]
         Resource = [trimspace(var.pro_license_secret_kms_key_arn)]
-        }] : [], var.operation_key_ring_certificate_secret_kms_key_arn != "" ? [{
+        }] : [], var.managed_key_custody == null && var.operation_key_ring_certificate_secret_kms_key_arn != "" ? [{
         Effect   = "Allow"
         Action   = ["kms:Decrypt", "kms:DescribeKey"]
         Resource = [var.operation_key_ring_certificate_secret_kms_key_arn]
@@ -1265,6 +1267,8 @@ resource "aws_ecs_task_definition" "this" {
     aws_secretsmanager_secret_version.admin_password,
     aws_secretsmanager_secret_version.master_key,
     aws_iam_role_policy.transcript_signing,
+    aws_iam_role_policy.managed_key_custody,
+    terraform_data.managed_key_custody_validation,
     terraform_data.transcript_signing_validation
   ]
 
@@ -1312,6 +1316,8 @@ resource "aws_ecs_task_definition" "canary" {
     aws_secretsmanager_secret_version.admin_password,
     aws_secretsmanager_secret_version.master_key,
     aws_iam_role_policy.transcript_signing,
+    aws_iam_role_policy.managed_key_custody,
+    terraform_data.managed_key_custody_validation,
     terraform_data.transcript_signing_validation
   ]
 

@@ -86,7 +86,7 @@ locals {
   # the admin UI and the upload-size threshold (read only by the HTTP import
   # endpoints, ImportEndpoints) never apply to that request.
   # Transcript signing belongs to HTTP model responses only; event roles never
-  # receive the signing reference or a grant to read the private seed.
+  # receive the signing key ARN or a grant to use it.
   # These settings are left out, from any source (additional_env included):
   # HostValidation__AllowedHosts__*, Cors__AllowedOrigins__*,
   # SecurityHeaders__HstsHttpsOnly, HONUA_SERVE_ADMIN_UI, HONUA_ADMIN_UI,
@@ -94,7 +94,7 @@ locals {
   # (studio request/response size limits; event functions do not serve turns).
   control_plane_events_http_only_key_prefixes = concat(
     ["HostValidation__AllowedHosts__", "Cors__AllowedOrigins__", "StudioAiProxy__Max"],
-    var.transcript_signing == null ? [] : ["StudioAiProxy__TranscriptSigning__"],
+    ["StudioAiProxy__TranscriptSigning__"],
   )
   control_plane_events_http_only_keys = [
     "SecurityHeaders__HstsHttpsOnly",
@@ -315,6 +315,8 @@ resource "aws_lambda_function" "control_plane_reconcile" {
   depends_on = [
     aws_lambda_invocation.migration,
     aws_iam_role_policy.control_plane_events,
+    aws_iam_role_policy.managed_key_custody_events,
+    terraform_data.managed_key_custody_validation,
     aws_iam_role_policy.control_plane_events_request_secret_references,
     aws_ecr_repository_policy.lambda_image_access,
     aws_cloudwatch_log_group.control_plane_reconcile,
@@ -389,6 +391,8 @@ resource "aws_lambda_function" "control_plane_backstop" {
   depends_on = [
     aws_lambda_invocation.migration,
     aws_iam_role_policy.control_plane_events,
+    aws_iam_role_policy.managed_key_custody_events,
+    terraform_data.managed_key_custody_validation,
     aws_iam_role_policy.control_plane_events_request_secret_references,
     aws_ecr_repository_policy.lambda_image_access,
     aws_cloudwatch_log_group.control_plane_backstop,
@@ -477,6 +481,8 @@ resource "aws_lambda_function" "control_plane_tick" {
   depends_on = [
     aws_lambda_invocation.migration,
     aws_iam_role_policy.control_plane_events,
+    aws_iam_role_policy.managed_key_custody_events,
+    terraform_data.managed_key_custody_validation,
     aws_iam_role_policy.control_plane_events_request_secret_references,
     aws_ecr_repository_policy.lambda_image_access,
     aws_cloudwatch_log_group.control_plane_tick,

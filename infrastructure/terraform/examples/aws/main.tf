@@ -15,6 +15,7 @@ module "honua" {
   file_storage_aws_s3_create_bucket                 = var.file_storage_aws_s3_create_bucket
   file_storage_aws_s3_force_destroy                 = var.file_storage_aws_s3_force_destroy
   db_engine_version                                 = var.db_engine_version
+  managed_key_custody                               = var.managed_key_custody
   transcript_signing                                = var.transcript_signing
   operation_key_ring_certificate_secret_arn         = var.operation_key_ring_certificate_secret_arn
   operation_key_ring_certificate_secret_kms_key_arn = var.operation_key_ring_certificate_secret_kms_key_arn

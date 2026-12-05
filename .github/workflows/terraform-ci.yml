@@ -198,6 +198,7 @@ jobs:
             "infrastructure/terraform/bootstrap/aws-bedrock-quotas"
             "infrastructure/terraform/bootstrap/aws-serverless"
             "infrastructure/terraform/bootstrap/aws-eks"
+            "infrastructure/terraform/bootstrap/aws-honua-key-custody"
             "infrastructure/terraform/bootstrap/aws-support-access"
             "infrastructure/terraform/examples/azure"
             "infrastructure/terraform/examples/azure-data"
@@ -245,6 +246,7 @@ jobs:
           done
 
           terraform -chdir=infrastructure/terraform/bootstrap/aws-audit test -no-color
+          terraform -chdir=infrastructure/terraform/bootstrap/aws-honua-key-custody test -no-color
           terraform -chdir=infrastructure/terraform/bootstrap/aws-gate-account test -no-color
           if ! terraform -chdir=infrastructure/terraform/bootstrap/aws-gate-runtime test -json -verbose > "$RUNNER_TEMP/gate-runtime-plan.jsonl"; then
             cat "$RUNNER_TEMP/gate-runtime-plan.jsonl"

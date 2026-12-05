@@ -1,38 +1,36 @@
 variable "transcript_signing" {
-  description = "Optional operator-owned model transcript signer. Supply an existing secret ARN containing a base64 32-byte Ed25519 seed; Terraform never reads the value. Pin version_id for certification and publish the matching public verification manifest separately. Null leaves signing unconfigured."
+  description = "Studio transcript signer ID and immutable ARN of a dedicated AWS KMS ML_DSA_65 signing key."
   type = object({
-    key_id      = string
-    secret_arn  = string
-    version_id  = optional(string, "")
-    kms_key_arn = optional(string, "")
+    key_id  = string
+    key_arn = string
   })
   default = null
 
   validation {
     condition = var.transcript_signing == null ? true : (
       can(regex("^[A-Za-z0-9._-]{1,128}$", var.transcript_signing.key_id)) &&
-      can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", var.transcript_signing.secret_arn)) &&
-      (var.transcript_signing.version_id == "" || can(regex("^[A-Za-z0-9-]{32,64}$", var.transcript_signing.version_id))) &&
-      (var.transcript_signing.kms_key_arn == "" || can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})$", var.transcript_signing.kms_key_arn)))
+      can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|mrk-[0-9a-fA-F]{32})$", var.transcript_signing.key_arn))
     )
-    error_message = "transcript_signing requires a nonempty safe key ID and complete Secrets Manager ARN; optional version ID must be 32-64 letters/digits/hyphens and KMS must be an exact key ARN. Inline material, references, selectors and wildcards are not accepted."
+    error_message = "transcript_signing requires a nonempty safe key ID and an immutable AWS KMS key ARN."
   }
 }
 
 locals {
   transcript_signing_environment = var.transcript_signing == null ? {} : {
-    StudioAiProxy__TranscriptSigning__KeyId               = var.transcript_signing.key_id
-    StudioAiProxy__TranscriptSigning__PrivateKeyReference = "aws:secretsmanager:${var.transcript_signing.secret_arn}${var.transcript_signing.version_id == "" ? "" : "?versionId=${var.transcript_signing.version_id}"}"
+    StudioAiProxy__TranscriptSigning__KeyId  = var.transcript_signing.key_id
+    StudioAiProxy__TranscriptSigning__KeyArn = var.transcript_signing.key_arn
   }
 }
 
 resource "terraform_data" "transcript_signing_validation" {
   lifecycle {
     precondition {
-      condition = var.transcript_signing == null ? true : alltrue([for key in keys(var.additional_env) :
-        !startswith(lower(replace(key, ":", "__")), "studioaiproxy__transcriptsigning__") && lower(key) != "honua_transcript_signing_key"
+      condition = alltrue([for name in keys(var.additional_env) :
+        lower(name) != "honua_transcript_signing_key" &&
+        !startswith(lower(replace(name, ":", "__")), "studioaiproxy__transcriptsigning__privatekey") &&
+        (var.transcript_signing == null || !contains(["studioaiproxy__transcriptsigning__keyid", "studioaiproxy__transcriptsigning__keyarn"], lower(replace(name, ":", "__"))))
       ])
-      error_message = "Use transcript_signing for signer configuration; additional environment maps must not carry signing settings or private key material."
+      error_message = "Use transcript_signing for the signer ID and ARN. Private signing material and private key references are unsupported."
     }
   }
 }
@@ -43,19 +41,23 @@ resource "aws_iam_role_policy" "transcript_signing" {
   role  = aws_iam_role.lambda.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = concat([{
-      Effect   = "Allow"
-      Action   = ["secretsmanager:GetSecretValue"]
-      Resource = [var.transcript_signing.secret_arn]
-      }], var.transcript_signing.kms_key_arn == "" ? [] : [{
-      Effect   = "Allow"
-      Action   = ["kms:Decrypt"]
-      Resource = [var.transcript_signing.kms_key_arn]
-    }])
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["kms:GetPublicKey"]
+        Resource = [var.transcript_signing.key_arn]
+      },
+      {
+        Effect    = "Allow"
+        Action    = ["kms:Sign"]
+        Resource  = [var.transcript_signing.key_arn]
+        Condition = { StringEquals = { "kms:SigningAlgorithm" = "ML_DSA_SHAKE_256" } }
+      }
+    ]
   })
 }
 
 output "transcript_signing_environment_rendered" {
-  description = "Non-secret signer configuration only: public key ID and runtime reference, never private seed material."
+  description = "Public signer identity and KMS key ARN for the Studio server."
   value       = local.transcript_signing_environment
 }

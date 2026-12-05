@@ -18,6 +18,17 @@ For the governed native install against an existing cluster, use
 separate Terraform root owns the Kubernetes Deployment, Service, service
 accounts, Job RBAC and configured public route without a chart write step.
 
+## Deploy a current Honua image
+
+Set `managed_key_custody` to the two immutable KMS key ARNs from the
+[retained key custody root](../../bootstrap/aws-honua-key-custody/README.md).
+Use this pair across the API, workers, migrations, and isolated restores of
+the database. The module grants each participating workload only
+`kms:Encrypt` and `kms:Decrypt` on each key with its own encryption context.
+The legacy certificate and connection master-key paths below apply to older
+Honua images.
+
+
 ## What it provisions
 
 - VPC with public/private subnets and a NAT gateway

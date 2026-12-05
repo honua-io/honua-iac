@@ -36,14 +36,16 @@ locals {
 
   secret_reference_environment = merge(
     {
-      ConnectionStrings__DefaultConnection      = "aws:secretsmanager:${aws_secretsmanager_secret.db_connection.arn}"
-      HONUA_ADMIN_PASSWORD                      = "aws:secretsmanager:${aws_secretsmanager_secret.admin_password.arn}"
-      Security__ConnectionEncryption__MasterKey = "aws:secretsmanager:${aws_secretsmanager_secret.master_key.arn}"
+      ConnectionStrings__DefaultConnection = "aws:secretsmanager:${aws_secretsmanager_secret.db_connection.arn}"
+      HONUA_ADMIN_PASSWORD                 = "aws:secretsmanager:${aws_secretsmanager_secret.admin_password.arn}"
     },
+    var.managed_key_custody == null ? {
+      Security__ConnectionEncryption__MasterKey = "aws:secretsmanager:${aws_secretsmanager_secret.master_key.arn}"
+    } : {},
     var.redis_enabled ? {
       ConnectionStrings__redis = "aws:secretsmanager:${aws_secretsmanager_secret.redis_connection[0].arn}"
     } : {},
-    var.redis_enabled && var.operation_key_ring_certificate_secret_arn != "" ? {
+    var.managed_key_custody == null && var.redis_enabled && var.operation_key_ring_certificate_secret_arn != "" ? {
       Operations__SecretChannel__KeyRingCertificatePkcs12 = "aws:secretsmanager:${var.operation_key_ring_certificate_secret_arn}"
     } : {},
     var.audit_chain_key_secret_arn != "" ? {
@@ -104,5 +106,6 @@ locals {
   honua_server_environment = merge(
     local.secret_reference_environment,
     local.chart_config_env,
+    local.managed_key_custody_environment,
   )
 }

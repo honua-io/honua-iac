@@ -108,6 +108,7 @@
     "aws-eval-docker-hosts": {"applied": false, "state_key": "bootstrap/aws-eval-docker-hosts/terraform.tfstate"},
     "aws-ecs": {"applied": false, "state_key": "bootstrap/aws-ecs/terraform.tfstate"},
     "aws-eks": {"applied": false, "state_key": "bootstrap/aws-eks/terraform.tfstate"},
+    "aws-honua-key-custody": {"applied": false, "state_key": "bootstrap/aws-honua-key-custody/terraform.tfstate", "note": "Operators provision separate state for each deployment. No fleet-managed state is applied."},
     "aws-exec-identity": {"applied": false, "state_key": "bootstrap/aws-exec-identity/terraform.tfstate"},
     "aws-serverless": {"applied": false, "state_key": "bootstrap/aws-serverless/terraform.tfstate"},
     "aws-support-access": {"applied": false, "state_key": "bootstrap/aws-support-access/terraform.tfstate"},

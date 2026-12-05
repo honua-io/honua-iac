@@ -127,6 +127,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "cert_artifacts" {
 # Honua serverless module — GP-over-Batch enabled (durable tiered substrate).
 
 module "honua" {
+  managed_key_custody      = var.managed_key_custody
   transcript_signing       = var.transcript_signing
   source                   = "../../modules/aws-serverless"
   product_release_executor = var.product_release_executor

@@ -52,7 +52,7 @@ ARNs, the surface the OIDC role is scoped to.
 ```bash
 cp infrastructure/terraform/examples/aws-cert/terraform.tfvars.example \
    infrastructure/terraform/examples/aws-cert/terraform.tfvars
-# fill in honua_image, honua_admin_password, operation_key_ring_certificate_secret_arn,
+# fill in honua_image, honua_admin_password, managed_key_custody,
 # budget_alert_emails, OIDC scoping
 terraform -chdir=infrastructure/terraform/examples/aws-cert init
 terraform -chdir=infrastructure/terraform/examples/aws-cert plan
@@ -141,7 +141,7 @@ One-time, per certification account:
    cannot certify anything: the governed wrappers refuse it with
    `REFUSED[local-state-refused]`. See [`docs/operator-state.md`](../../../../docs/operator-state.md).
 3. **Fill `terraform.tfvars`** from the example — `honua_image`,
-   `honua_admin_password`, `operation_key_ring_certificate_secret_arn`,
+   `honua_admin_password`, `managed_key_custody`,
    `db_password`, `budget_alert_emails`, and OIDC
    scoping (`github_oidc_subjects` defaults to the `cert` Environment sub).
 4. **`terraform apply`** (creates billable infra — run intentionally).
@@ -559,8 +559,8 @@ are introduced.
 The [managed basic policy](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AWSLambdaBasicExecutionRole.html)
 is explicitly requested by ruling A. The execution boundary caps both managed
 policies to writes on the precreated lane log streams, the six Lambda ENI
-actions, reads of K and the optional runtime signer T, and decrypt on M only when
-explicitly configured. The [repository service policy](https://docs.aws.amazon.com/lambda/latest/dg/images-create.html#images-permissions)
+actions, reads of K, and operations on the configured runtime wrapping and
+transcript keys. The [repository service policy](https://docs.aws.amazon.com/lambda/latest/dg/images-create.html#images-permissions)
 is installed by Terraform, so the runner does not need `ecr:SetRepositoryPolicy`.
 `logs:DescribeLogGroups` is already allowed by the existing component's
 `CloudWatchReadGlobal`; no global read grant is added. The pre-existing policy
@@ -578,27 +578,17 @@ functions in this dedicated lane namespace.
 ### Manifest-bound runner secret capture (2026.1 prerequisite)
 
 The runner and the Lambda execution role are different principals. The trusted
-producer resolves the bootstrap references declared in its capture contracts
-before deployment so its receipt binds them to immutable VersionIds. The
-transcript signing seed is runtime-only and is excluded from those contracts;
-the operator pins its version and public-manifest identity separately. Runtime grants alone do
-not authorize that preparation call. `CaptureCertificationSecretVersions` grants
-the existing OIDC runner only `secretsmanager:GetSecretValue` on the same exact
-ARN set K, including the explicit operator-owned key-ring secret and the
-audit-chain key when configured. The runtime boundary also admits T when signing
-is enabled; the runner gets neither T nor M, and reuse of a captured secret as T
-fails planning. No secret value enters an output, receipt, or test fixture.
-
-The cert root always enables Redis and now requires
-`operation_key_ring_certificate_secret_arn` as a complete ARN in the cert
-account and region; a policy precondition rejects other accounts or regions.
-The module may
-shorten its environment reference to a same-account name to meet Lambda's 4 KB
-limit; IAM still grants its complete ARN. Use an existing cert key-ring secret
-encrypted with the AWS-managed Secrets Manager key. Customer-managed key
-support for those captured bootstrap secrets is outside this bounded prerequisite.
-The separate optional signer grant permits only runtime decrypt on M; it does
-not add runner KMS access.
+producer resolves its bootstrap secret references before deployment so the
+capture receipt can bind them to immutable version IDs.
+`CaptureCertificationSecretVersions` grants the existing OIDC runner
+`secretsmanager:GetSecretValue` only on exact captured secret ARNs. For older
+images, this set can include the legacy operator-owned key-ring certificate.
+With `managed_key_custody` the pair of immutable KMS key ARNs are passed as
+configuration to the runtime, and do not need a Secrets Manager version bind.
+Enable the [retained key custody root](../../bootstrap/aws-honua-key-custody/README.md)
+for the cert account and region. The optional transcript key is likewise
+managed by KMS. The runtime boundary permits operations for the configured key
+use and the runner gains no key operations.
 
 The optional `audit_chain_key_secret_arn` now also passes through to the maintained
 module and joins the same exact read set only when supplied. Its existing

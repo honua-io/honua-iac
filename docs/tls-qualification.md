@@ -1,0 +1,46 @@
+# Qualify post-quantum TLS by hop
+
+Honua's AWS ECS application load balancer uses the AWS recommended compatible policy
+`ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09` on the managed HTTPS listener.
+The policy permits hybrid TLS 1.3 key exchange with compatible clients as well
+as classical clients. A certificate signature alone does not identify the
+negotiated key exchange group. [ALB TLS policies](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/describe-ssl-policies.html)
+
+| Hop | Configuration and evidence required |
+| --- | --- |
+| Client → ECS ALB, including a direct origin connection | TLS when configured with ACM. Run the two client probes against the listener using its certificate name. Match the connection log's TLS version and final key exchange group when logging is enabled. |
+| Client → AWS CloudFront | AWS terminates viewer TLS. Test the distribution hostname and each published custom hostname that has a separate viewer policy. |
+| CloudFront → AWS ECS ALB | CloudFront initiates a new origin connection. This repository's HTTPS custom origin configuration uses TLS 1.2, which has no hybrid TLS 1.3 exchange. Confirm the deployed origin policy and inspect the ALB origin connection logs. A direct probe from an operator to ALB only measures that operator's connection. |
+| ECS ALB → server, canary or console | Default target groups use HTTP. Record the target group protocol and each routed target. A custom TLS target is independently qualified from the initiating proxy. |
+| Client → AWS Lambda Function URL or API Gateway | AWS terminates TLS. Probe the public endpoint independently. Record AWS-managed TLS beyond the public endpoint as external to Honua. |
+| Client → EKS Service or custom Kubernetes ingress | The Kubernetes platform owns the TLS terminator and cipher policies. The EKS ACM Service defaults to HTTP upstream. For a custom ingress or re-encrypted upstream, record each actual controller policy and separately verify the negotiated group on each TLS hop. |
+| Client → Azure Container Apps or Functions | Azure terminates the managed ingress TLS. Probe the published hostname. For ACA, record the app's configured backend protocol. Remaining platform hops require Azure evidence. |
+| Client → directly exposed Kestrel or operator proxy | The deployment's proxy or .NET/OS TLS stack owns the handshake. Record the actual process, image and TLS settings, and probe the listener. |
+| Honua runtime → PostgreSQL, Redis, KMS, STS, Vault, identity provider, storage or model provider | TLS depends on each connection configuration and client runtime. Inspect effective settings and record the negotiated group from the real initiator or controlled peer telemetry. A generic client probe can establish peer support. |
+| Self-hosted Compose or private workers | Inventory the proxy, forwarded route, data plane and worker listeners separately. An HTTP service reports HTTP for that hop. |
+
+AWS documents the independent TLS policies and the ALB log field
+`tls_keyexchange`. Keep the configured policy, client evidence and observed
+origin evidence together for each deployment.
+[CloudFront viewer TLS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/secure-connections-supported-viewer-protocols-ciphers.html)
+[CloudFront origin TLS](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/secure-connections-supported-ciphers-cloudfront-to-origin.html)
+[ALB connection logs](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-connection-logs.html)
+
+Run from an authorized host with OpenSSL 3.5 or newer and the deployment's
+trusted CA configured. Run the probe from the network of the initiator for
+private listeners. `--starttls postgres` sends PostgreSQL's TLS upgrade first.
+
+```bash
+python3 scripts/probe-tls-hybrid.py \
+  --hop viewer-to-alb \
+  --endpoint honua.example.com:443 \
+  --server-name honua.example.com > viewer-to-alb.json
+```
+
+The probe requires independently certificate-verified TLS 1.3 handshakes with
+an offered group of only `X25519MLKEM768` and only `X25519`, respectively.
+It records the observed group and protocol and exits nonzero when either
+check fails. Save the timestamp, deploy revision, DNS/SNI, initiator, listener
+policy and a redacted sample of connection logs with the result. Origin logs
+should be tied to the initiating service and test window before claiming an
+upstream hop. Record unknown hops as unverified.

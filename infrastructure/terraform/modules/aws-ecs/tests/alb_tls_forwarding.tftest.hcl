@@ -121,6 +121,20 @@ run "operator_certificate_emits_hsts_and_trusts_alb_forwarding" {
     file_storage_provider                     = "AwsS3"
     file_storage_aws_s3_bucket_name           = "honua-test-files"
     operation_key_ring_certificate_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-keyring-ABC123"
+    alb_access_logs_enabled                   = true
+    alb_access_logs_bucket_name               = "honua-test-alb-logs"
+    alb_access_logs_prefix                    = "honua-evidence"
+  }
+  assert {
+    condition     = aws_lb_listener.https[0].ssl_policy == "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
+    error_message = "The HTTPS listener must offer AWS hybrid TLS alongside classical compatibility."
+  }
+  assert {
+    condition = one(aws_lb.this.connection_logs).enabled && (
+      one(aws_lb.this.connection_logs).bucket == var.alb_access_logs_bucket_name &&
+      one(aws_lb.this.connection_logs).prefix == var.alb_access_logs_prefix
+    )
+    error_message = "ALB connection logs must use the configured ALB log bucket and prefix."
   }
   assert {
     condition = alltrue([

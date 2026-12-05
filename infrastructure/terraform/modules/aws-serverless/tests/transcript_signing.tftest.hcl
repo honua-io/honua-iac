@@ -1,11 +1,4 @@
-# Redis operation key-ring certificate on Lambda (honua-iac#213 follow-up).
-#
-# A connected Redis makes the server compose the durable operation secret
-# channel, which refuses to start without the key-ring certificate. Lambda
-# cannot resolve Secrets Manager into env, so the module must hand the function
-# an aws:secretsmanager: REFERENCE (never the value), grant the function roles
-# read on exactly that secret, fail planning when Redis is on without it, and
-# leave Redis-off cells with no certificate dependency.
+# AWS KMS Studio transcript signing and managed wrapping key contracts.
 
 mock_provider "aws" {
   mock_data "aws_availability_zones" {
@@ -135,150 +128,99 @@ variables {
 
 
 # Synthetic references and mocked providers: no AWS calls or private seed reads.
-run "disabled_preserves_existing_environment_contract" {
+run "aws_kms_signer_settings_and_permissions" {
   command = apply
   variables {
-    additional_env = { StudioAiProxy__TranscriptSigning__KeyId = "legacy", StudioAiProxy__TranscriptSigning__PrivateKeyReference = "env://LEGACY_SIGNER" }
+    transcript_signing = { key_id = "approved-model-key", key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007" }
   }
   assert {
-    condition     = length(aws_iam_role_policy.transcript_signing) == 0 && length(local.transcript_signing_environment) == 0 && aws_lambda_function.this.environment[0].variables["StudioAiProxy__TranscriptSigning__KeyId"] == "legacy"
-    error_message = "Null adds no signer permissions or configuration and preserves existing additional_env."
-  }
-}
-run "runtime_versioned_reference_has_exact_function_role_grants" {
-  command = apply
-  variables {
-    transcript_signing = {
-      key_id      = "approved-model-key"
-      secret_arn  = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123"
-      version_id  = "00000000-0000-0000-0000-000000000008"
-      kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007"
-    }
-    enable_control_plane_events = true
+    condition = local.transcript_signing_environment == tomap({
+      StudioAiProxy__TranscriptSigning__KeyId  = "approved-model-key"
+      StudioAiProxy__TranscriptSigning__KeyArn = var.transcript_signing.key_arn
+    })
+    error_message = "The Studio server needs the public signer ID and exact key ARN."
   }
   assert {
-    condition     = aws_lambda_function.this.environment[0].variables["StudioAiProxy__TranscriptSigning__KeyId"] == "approved-model-key" && aws_lambda_function.this.environment[0].variables["StudioAiProxy__TranscriptSigning__PrivateKeyReference"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123?versionId=00000000-0000-0000-0000-000000000008" && !contains(keys(aws_lambda_function.this.environment[0].variables), "HONUA_TRANSCRIPT_SIGNING_KEY")
-    error_message = "Lambda carries the exact runtime reference and public key ID, never the private seed."
+    condition     = lookup(aws_lambda_function.this.environment[0].variables, "StudioAiProxy__TranscriptSigning__KeyArn", null) == var.transcript_signing.key_arn && !contains(keys(aws_lambda_function.this.environment[0].variables), "StudioAiProxy__TranscriptSigning__PrivateKeyReference")
+    error_message = "The serving workload needs the ARN and must never be given a private key reference."
   }
   assert {
     condition = aws_iam_role_policy.transcript_signing[0].role == aws_iam_role.lambda.id && jsondecode(aws_iam_role_policy.transcript_signing[0].policy).Statement == [
-      { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = ["arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123"] },
-    { Effect = "Allow", Action = ["kms:Decrypt"], Resource = ["arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007"] }]
-    error_message = "Only the HTTP function role receives exact secret-read and decrypt grants."
-  }
-  assert {
-    condition     = alltrue([for environment in [aws_lambda_function.control_plane_reconcile[0].environment[0].variables, aws_lambda_function.control_plane_backstop[0].environment[0].variables, aws_lambda_function.control_plane_tick[0].environment[0].variables] : !anytrue([for key in keys(environment) : startswith(key, "StudioAiProxy__TranscriptSigning__")])]) && !contains(local.lambda_secret_arns, "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123")
-    error_message = "Event-only functions neither inherit signer references nor receive signer read grants."
-  }
-  assert {
-    condition     = local.lambda_environment_bytes.api <= 4096 && aws_lambda_function.this.environment[0].variables["Licensing__Mode"] == "Disabled"
-    error_message = "Signing must retain the 4 KiB guard and existing licensing defaults."
+      { Effect = "Allow", Action = ["kms:GetPublicKey"], Resource = [var.transcript_signing.key_arn] },
+      { Effect = "Allow", Action = ["kms:Sign"], Resource = [var.transcript_signing.key_arn], Condition = { StringEquals = { "kms:SigningAlgorithm" = "ML_DSA_SHAKE_256" } } },
+    ]
+    error_message = "The workload role must only retrieve the public key and sign with the dedicated ML-DSA key."
   }
 }
+
+run "reject_signer_alias" {
+  command = plan
+  variables {
+    transcript_signing = { key_id = "active", key_arn = "arn:aws:kms:us-east-1:123456789012:alias/signing" }
+  }
+  expect_failures = [var.transcript_signing]
+}
+
+run "reject_empty_signer_identity" {
+  command = plan
+  variables {
+    transcript_signing = { key_id = "", key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007" }
+  }
+  expect_failures = [var.transcript_signing]
+}
+
+run "reject_legacy_private_key_reference" {
+  command = plan
+  variables {
+    additional_env = { StudioAiProxy__TranscriptSigning__PrivateKeyReference = "legacy" }
+  }
+  expect_failures = [terraform_data.transcript_signing_validation]
+}
+
+run "two_managed_keys_are_scoped_to_their_own_purpose" {
+  command = apply
+  variables {
+    managed_key_custody = {
+      key_ring_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000008"
+      connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000009"
+    }
+  }
+  assert {
+    condition = (
+      lookup(aws_lambda_function.this.environment[0].variables, "Operations__SecretChannel__KeyRingProvider", null) == "AwsKms" &&
+      lookup(aws_lambda_function.this.environment[0].variables, "Operations__SecretChannel__AwsKmsKeyArn", null) == var.managed_key_custody.key_ring_key_arn &&
+      lookup(aws_lambda_function.this.environment[0].variables, "Operations__SecretChannel__AwsKmsConnectionKeyArn", null) == var.managed_key_custody.connection_key_arn
+    )
+    error_message = "The serving workload must receive both distinct wrapping keys."
+  }
+  assert {
+    condition = (
+      aws_iam_role_policy.managed_key_custody[0].role == aws_iam_role.lambda.id &&
+      { for statement in jsondecode(aws_iam_role_policy.managed_key_custody[0].policy).Statement :
+        statement.Condition.StringEquals["kms:EncryptionContext:HonuaPurpose"] => statement.Resource[0]
+        if toset(statement.Action) == toset(["kms:Encrypt", "kms:Decrypt"]) && length(statement.Resource) == 1 && statement.Effect == "Allow"
+        } == {
+        "Honua.Server.DataProtectionKeyRing.v1" = var.managed_key_custody.key_ring_key_arn
+        "Honua.Server.SavedConnection.v1"       = var.managed_key_custody.connection_key_arn
+      }
+    )
+    error_message = "Grant only Encrypt and Decrypt, each tied to its immutable ARN and purpose."
+  }
+}
+
+run "reject_reused_wrapping_key" {
+  command = plan
+  variables {
+    managed_key_custody = { key_ring_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000008", connection_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000008" }
+  }
+  expect_failures = [var.managed_key_custody]
+}
+
 run "signing_cannot_bypass_lambda_environment_budget" {
   command = plan
   variables {
-    transcript_signing = {
-      key_id      = "approved-model-key"
-      secret_arn  = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123"
-      version_id  = "00000000-0000-0000-0000-000000000008"
-      kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007"
-    }
-    additional_env = { HONUA_PADDING = format("%4096s", "x") }
+    transcript_signing = { key_id = "approved-model-key", key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007" }
+    additional_env     = { HONUA_PADDING = format("%4096s", "x") }
   }
   expect_failures = [aws_lambda_function.this]
-}
-run "optional_version_and_kms_remain_absent" {
-  command = apply
-  variables { transcript_signing = { key_id = "approved-model-key", secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123" } }
-  assert {
-    condition     = aws_lambda_function.this.environment[0].variables["StudioAiProxy__TranscriptSigning__PrivateKeyReference"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123" && length(jsondecode(aws_iam_role_policy.transcript_signing[0].policy).Statement) == 1
-    error_message = "An unpinned operator configuration must not invent a version or a KMS grant; certification pins it separately."
-  }
-}
-run "reject_empty_key" {
-  command = plan
-  variables { transcript_signing = { key_id = "", secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123", version_id = "00000000-0000-0000-0000-000000000008", kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007" } }
-  expect_failures = [var.transcript_signing]
-}
-run "reject_empty_secret" {
-  command = plan
-  variables { transcript_signing = { key_id = "approved-model-key", secret_arn = "", version_id = "00000000-0000-0000-0000-000000000008", kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007" } }
-  expect_failures = [var.transcript_signing]
-}
-run "reject_inline_seed" {
-  command = plan
-  variables { transcript_signing = { key_id = "approved-model-key", secret_arn = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", version_id = "00000000-0000-0000-0000-000000000008", kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007" } }
-  expect_failures = [var.transcript_signing]
-}
-run "reject_wildcard_secret" {
-  command = plan
-  variables { transcript_signing = { key_id = "approved-model-key", secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123*", version_id = "00000000-0000-0000-0000-000000000008", kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007" } }
-  expect_failures = [var.transcript_signing]
-}
-run "reject_secret_selector" {
-  command = plan
-  variables { transcript_signing = { key_id = "approved-model-key", secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123:::AWSCURRENT", version_id = "00000000-0000-0000-0000-000000000008", kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007" } }
-  expect_failures = [var.transcript_signing]
-}
-run "reject_unsupported_reference" {
-  command = plan
-  variables { transcript_signing = { key_id = "approved-model-key", secret_arn = "env://KEY", version_id = "00000000-0000-0000-0000-000000000008", kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007" } }
-  expect_failures = [var.transcript_signing]
-}
-run "reject_short_version" {
-  command = plan
-  variables { transcript_signing = { key_id = "approved-model-key", secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123", version_id = "short", kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007" } }
-  expect_failures = [var.transcript_signing]
-}
-run "reject_version_selector" {
-  command = plan
-  variables { transcript_signing = { key_id = "approved-model-key", secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123", version_id = "?versionId=00000000-0000-0000-0000-000000000008", kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007" } }
-  expect_failures = [var.transcript_signing]
-}
-run "reject_long_version" {
-  command = plan
-  variables { transcript_signing = { key_id = "approved-model-key", secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123", version_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007" } }
-  expect_failures = [var.transcript_signing]
-}
-run "reject_kms_alias" {
-  command = plan
-  variables { transcript_signing = { key_id = "approved-model-key", secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123", version_id = "00000000-0000-0000-0000-000000000008", kms_key_arn = "alias/aws/secretsmanager" } }
-  expect_failures = [var.transcript_signing]
-}
-run "reject_kms_wildcard" {
-  command = plan
-  variables { transcript_signing = { key_id = "approved-model-key", secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123", version_id = "00000000-0000-0000-0000-000000000008", kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007*" } }
-  expect_failures = [var.transcript_signing]
-}
-run "reject_malformed_kms_id" {
-  command = plan
-  variables { transcript_signing = { key_id = "approved-model-key", secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123", version_id = "00000000-0000-0000-0000-000000000008", kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/not-a-key" } }
-  expect_failures = [var.transcript_signing]
-}
-run "reject_aliased_settings_when_configured" {
-  command = plan
-  variables {
-    transcript_signing = {
-      key_id      = "approved-model-key"
-      secret_arn  = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123"
-      version_id  = "00000000-0000-0000-0000-000000000008"
-      kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007"
-    }
-    additional_env = { "studioaiproxy:transcriptsigning:keyid" = "other" }
-  }
-  expect_failures = [terraform_data.transcript_signing_validation]
-}
-run "reject_private_key_env_when_configured" {
-  command = plan
-  variables {
-    transcript_signing = {
-      key_id      = "approved-model-key"
-      secret_arn  = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-transcript-ABC123"
-      version_id  = "00000000-0000-0000-0000-000000000008"
-      kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007"
-    }
-    additional_env = { honua_transcript_signing_key = "inline-seed" }
-  }
-  expect_failures = [terraform_data.transcript_signing_validation]
 }

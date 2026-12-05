@@ -3,6 +3,7 @@ provider "aws" {
 }
 
 module "honua" {
+  managed_key_custody           = var.managed_key_custody
   transcript_signing            = var.transcript_signing
   permissions_boundary_arn      = var.permissions_boundary_arn
   product_release_executor      = var.product_release_executor

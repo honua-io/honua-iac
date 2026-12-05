@@ -67,8 +67,8 @@ resource "random_password" "redis_auth" {
 
 check "redis_requires_operation_key_ring" {
   assert {
-    condition     = !var.redis_enabled || var.operation_key_ring_certificate_secret_arn != ""
-    error_message = "redis_enabled requires operation_key_ring_certificate_secret_arn: with Redis connected the Production server composes the durable operation secret channel and refuses to start without the key-ring certificate. Supply an operator-owned Secrets Manager PKCS#12 bundle ARN."
+    condition     = !var.redis_enabled || var.managed_key_custody != null || var.operation_key_ring_certificate_secret_arn != ""
+    error_message = "redis_enabled requires managed_key_custody or operation_key_ring_certificate_secret_arn: with Redis connected the Production server composes the durable operation secret channel and refuses to start without the key-ring certificate. Supply an operator-owned Secrets Manager PKCS#12 bundle ARN."
   }
 }
 

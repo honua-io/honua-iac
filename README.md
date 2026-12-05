@@ -100,6 +100,8 @@ For integration/QA validation flows (policy gates, live applies, drift checks, A
 
 - [infrastructure/terraform/README.md](infrastructure/terraform/README.md)
 - [docs/devops/terraform-validation.md](docs/devops/terraform-validation.md)
+- [Retained AWS key custody](infrastructure/terraform/bootstrap/aws-honua-key-custody/README.md)
+- [TLS qualification by hop](docs/tls-qualification.md)
 
 ## Beta cloud validation
 
