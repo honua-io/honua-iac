@@ -45,7 +45,7 @@ class DiagnosticsTests(unittest.TestCase):
                 value = {"tasks": [{"stoppedReason": "Essential container exited",
                                     "containers": [{"exitCode": 1, "reason": "startup failed"}]}]}
             elif "filter-log-events" in command:
-                value = {"events": [{"message": "KeyRingCertificatePath is required"}]}
+                value = {"events": [{"message": "The configured managed key could not be used"}]}
             else:
                 value = {"services": [{"events": [{"message": "no healthy targets"}]}]}
             return subprocess.CompletedProcess(command, 0, json.dumps(value), "")
@@ -57,7 +57,7 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertEqual(0o700, output.stat().st_mode & 0o777)
             details = json.loads((output / "service-0-stopped-details-0.json").read_text())
             self.assertEqual(1, details["tasks"][0]["containers"][0]["exitCode"])
-            self.assertIn("KeyRingCertificatePath", (output / "container-logs.json").read_text())
+            self.assertIn("The configured managed key could not be used", (output / "container-logs.json").read_text())
             self.assertEqual(2, sum("describe-tasks" in command for command in calls))
             self.assertFalse(any("get-secret-value" in command or "describe-task-definition" in command for command in calls))
 

@@ -477,22 +477,31 @@ run "release_cell_with_shared_file_storage_fits" {
   }
 }
 
-# Operator secrets keep their full ARN when a name would be wrong or ambiguous.
-run "foreign_or_ambiguous_operator_secrets_keep_their_arn" {
+# An unqualified secret name would resolve in the function's own account.
+run "foreign_operator_secret_keeps_its_arn" {
   command = plan
 
   variables {
-    # Another account: a name would resolve in the function's own account.
     audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:111122223333:secret:shared/audit-chain-key-RLtpME"
-    # A name ending in "-" plus six characters is ambiguous with an ARN suffix.
   }
 
   assert {
-    condition = alltrue([
-      local.lambda_environment["AuditLog__ChainVerification__Key"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:111122223333:secret:shared/audit-chain-key-RLtpME",
-      local.lambda_environment["Operations__SecretChannel__KeyRingCertificatePkcs12"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:ops/keyring-ABC123-zDn618",
-    ])
-    error_message = "Cross-account or ambiguous operator secrets must keep the full ARN."
+    condition     = local.lambda_environment["AuditLog__ChainVerification__Key"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:111122223333:secret:shared/audit-chain-key-RLtpME"
+    error_message = "Cross-account operator secrets must keep the full ARN."
+  }
+}
+
+# A secret name ending in a dash and six characters is ambiguous with an ARN suffix.
+run "ambiguous_operator_secret_keeps_its_arn" {
+  command = plan
+
+  variables {
+    audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:ops/audit-chain-key-ABC123-zDn618"
+  }
+
+  assert {
+    condition     = local.lambda_environment["AuditLog__ChainVerification__Key"] == "aws:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:ops/audit-chain-key-ABC123-zDn618"
+    error_message = "Ambiguous operator secrets must keep the full ARN."
   }
 }
 

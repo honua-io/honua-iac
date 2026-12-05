@@ -1,6 +1,6 @@
 # AWS Lambda (Serverless) Module
 
-Deploys Honua Server to AWS Lambda (container image) behind an API Gateway HTTP API, with RDS PostgreSQL and optional ElastiCache Redis.
+Deploys Honua Server to AWS Lambda (container image) behind an API Gateway HTTP API, with RDS PostgreSQL. The Redis switches support older pinned images.
 
 The opt-in migration function has its own role. Its database read is pinned to
 one secret version; ENI creation is limited to this deployment's subnets and
@@ -114,10 +114,7 @@ module "honua" {
   enable_postgis       = true
   skip_migrations      = true   # Run migrations out-of-band
 
-  # Redis
-  redis_enabled            = true
-  redis_node_type          = "cache.r6g.large"
-  redis_num_cache_clusters = 2
+  # Managed key custody
   managed_key_custody = var.managed_key_custody
 
   # Networking
@@ -174,8 +171,8 @@ module "honua" {
 | `rds_proxy_connection_borrow_timeout_seconds` / `rds_proxy_idle_client_timeout_seconds` | `120` / `600` | How long a client waits for a connection at the ceiling, and how long an idle client connection (a frozen Lambda environment's) is kept. |
 | `rds_proxy_set_role_session_defaults` | `null` | With the proxy: run `ALTER ROLE <db_username> SET` for the server's session timeouts during apply (psql, like `enable_postgis`). Null follows `enable_postgis`. See [Database connection budget](#database-connection-budget), Pinning. |
 | `db_multi_az` | false | Enable Multi-AZ failover. |
-| `redis_enabled` | true | Provision ElastiCache Redis. |
-| `redis_connection_string` | `""` | Reuse an existing Redis connection string instead of provisioning ElastiCache. |
+| `redis_enabled` | `false` | Provision ElastiCache Redis for an older pinned image. |
+| `redis_connection_string` | `""` | Supply an existing Redis endpoint for an older pinned image. |
 | `redis_connection_cidrs` | `[]` | Trusted CIDRs for Redis egress when `redis_connection_string` points to an existing endpoint. |
 | `managed_key_custody` | Required | Two immutable AWS KMS key ARNs for the PostgreSQL operation key ring and saved connections. |
 | `audit_chain_key_secret_arn` | `""` | **Recommended.** ARN of an operator-owned Secrets Manager secret holding the base64 audit hash-chain key; see [Audit hash-chain key](#audit-hash-chain-key). |
@@ -444,7 +441,7 @@ defaults of us-west-2/4096/120) so the AI console routes to Bedrock. Optional
 `MaxRequestBytes`, `MaxEventBytes` and `MaxResponseBytes` in the runtime
 settings document for the fields that are set. A genuine-model turn exceeds
 the server's 128,000-character default, and the four values as Lambda
-environment variables push the Redis-on cell past 4096 bytes. The server
+environment variables push the historical Redis-on cell past 4096 bytes. The server
 loads that document as configuration underneath environment variables.
 Control-plane event functions still drop `StudioAiProxy__Max*` environment
 keys. The `WorkflowGeneration__*` settings are no longer emitted: honua-server removed the
@@ -657,7 +654,7 @@ What it creates:
 
 - A **Fargate Spot** Batch compute environment (`MANAGED`, scale-to-zero — no `min_vcpus`/`desired_vcpus`, so nothing stays warm), a **job queue**, and a **pool of 4 job definitions** (`gp-s`/`gp-m`/`gp-l`/`gp-xl`) for the GP container, differing only by ephemeral storage.
 - Optionally (`create_worker_gdal_repo = true`) a dedicated **`<name>-worker-gdal` ECR repository** for the GP/GDAL worker image — scan-on-push, KMS encryption, and a lifecycle policy that retains the most recent `worker_gdal_repo_max_image_count` images. Off by default; GP otherwise reuses the Lambda image via `HONUA_JOB_KIND`. The repo name is stable regardless of the flag, so an operator can pre-create + push, then enable.
-- IAM: the Lambda execution role gets scoped `batch:SubmitJob` / `batch:TerminateJob` / `batch:CancelJob` on the queue + every tier's job-definition (revision wildcard), plus account-wide `batch:DescribeJobs` / `batch:ListJobs` (these do not support resource scoping). The Batch execution role gets ECR pull + CloudWatch Logs; the job role gets database secret access, the same context-scoped KMS grants as the Lambda, and optional Redis and S3 access. Jobs receive the same KMS key ARNs as the API.
+- IAM: the Lambda execution role gets scoped `batch:SubmitJob` / `batch:TerminateJob` / `batch:CancelJob` on the queue + every tier's job-definition (revision wildcard), plus account-wide `batch:DescribeJobs` / `batch:ListJobs` (these do not support resource scoping). The Batch execution role gets ECR pull + CloudWatch Logs; the job role gets database secret access, the same context-scoped KMS grants as the Lambda, and optional legacy Redis and S3 access. Jobs receive the same KMS key ARNs as the API.
 - A `ControlPlane:ExecutionWorkloads` entry injected into the Lambda env (`Backend=honua-aws-batch`, `TargetKind=AwsBatch`, `Kind=Geoprocessing`) carrying `batch.job_queue_arn` and the per-tier `batch.job_definition_arn.{s,m,l,xl}` parameters the backend reads at submit time. To fit Lambda's 4 KB environment their values are the queue **name** and each job definition's **`name:revision`** (AWS Batch accepts both for same-account resources, and the server passes them to `SubmitJob`/`ListJobs` verbatim); `batch.region` is omitted because the backend then uses the function's own region. The `gp_job_*_arn(s)` outputs still carry full ARNs.
 
 > **Deploy identity:** enabling `enable_gp_batch` needs `batch:*` (scoped) + `iam:PassRole` for the Batch/ECS-tasks service roles. The `bootstrap/aws-serverless` deploy identity now grants these; an older bootstrap apply must be refreshed first or the Batch create calls fail.
@@ -724,7 +721,7 @@ Outputs (cross-repo contract the server consumes; opaque ARNs): `customcode_job_
 
 ## Control-plane event triggers (TriggerMode=Event)
 
-Optional, **off by default**. When `enable_control_plane_events = true`, the module wires the control plane to reconcile **event-driven** instead of on an in-process timer (which has no always-on host on Lambda). Set `ControlPlane__TriggerMode=Event` is injected automatically. Two extra Lambdas are created, both reusing the server image (`control_plane_events_image`, defaulting to `var.image`) and the API host's environment and network (database and admin secret references, optional Redis, and the same managed key ARNs):
+Optional, **off by default**. When `enable_control_plane_events = true`, the module wires the control plane to reconcile **event-driven** instead of on an in-process timer (which has no always-on host on Lambda). Set `ControlPlane__TriggerMode=Event` is injected automatically. Two extra Lambdas are created, both reusing the server image (`control_plane_events_image`, defaulting to `var.image`) and the API host's environment and network (database and admin secret references, optional legacy Redis, and the same managed key ARNs):
 
 - **Reconcile Lambda** (`HONUA_CONTROL_PLANE_LAMBDA_HANDLER=batch-event`) — fired by an `aws_cloudwatch_event_rule` matching `source = ["aws.batch"]` / `detail-type = ["Batch Job State Change"]`. The fast path: the moment a GP/import job transitions, the reconciler advances the control plane. EventBridge is granted `lambda:InvokeFunction` via an `aws_lambda_permission` scoped to the rule ARN.
 - **Backstop Lambda** (`HONUA_CONTROL_PLANE_LAMBDA_HANDLER=backstop`) — fired every ~2 minutes by an `aws_scheduler_schedule` (`rate(2 minutes)`, `flexible_time_window { mode = "OFF" }`) through a dedicated scheduler IAM role. Catches anything the event path missed (dropped events, jobs with no terminal transition, drift).
@@ -906,21 +903,14 @@ ref `e02ed05` deliberately; the bump is a separate demo-infra PR.
 
 ## Redis connections
 
-Redis needs no pool formula: each server process holds one StackExchange.Redis
-multiplexer for infrastructure (events, coordination) and a second one for the
-distributed cache when that is enabled, about two sockets each, so roughly
-**4 connections per process** whatever the request concurrency. Budget
-`max processes x 4` against the Redis server's client limit. ElastiCache for Redis allows 65,000 client connections per node (`maxclients`, not configurable), so the connection count is not the constraint; on Lambda it is cold start: in a non-Development environment with Redis configured the server requires durable distributed events and refuses to start until the multiplexer connects (up to `connectTimeout` x `ConnectRetry` 3 on a cold environment, on top of the database preflight).
-
-The server forces only `abortConnect=false`, `connectRetry>=3` and an
-exponential reconnect policy; timeouts come from the connection string. The
-string this module builds therefore ends with
-`,connectTimeout=10000,syncTimeout=10000,keepAlive=60`
-(`redis_connect_timeout_ms`, `redis_sync_timeout_ms`,
-`redis_keep_alive_seconds`); the 5000 ms `syncTimeout` default has timed out
-under load (honua-server PR #4967). It is stored in the connection secret, not
-in the process environment. A caller-supplied `redis_connection_string` is used
-unchanged. Existing deployments see an in-place update of that secret.
+Current Honua images use PostgreSQL with the two managed wrapping keys. Fresh
+installs leave `redis_enabled = false` and `redis_connection_string` empty.
+Older pinned images can explicitly keep the module-managed ElastiCache instance
+or supply `redis_connection_string` and the corresponding egress CIDRs.
+The generated string retains `connectTimeout=10000`, `syncTimeout=10000`, and
+`keepAlive=60` by default, with overrides for each value. The module preserves a
+supplied connection string verbatim. Redis settings do not change the managed
+key requirements.
 
 ## Database connection budget
 
