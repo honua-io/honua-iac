@@ -205,11 +205,9 @@ assert_violation_detected 'aws-data-no-redis' \
 assert_violation_detected 'azure-functions-redis-plaintext-env' \
   'modules/azure-functions/main.tf' "  ConnectionStrings__redis = local.${RC}"
 
-# Data-cache files must never be sourced/executed by the integration runners.
+# The AWS validation runner must never execute its data-cache files.
 assert_violation_detected 'aws-cache-source-execution' \
   'validation/scripts/aws/run-aws-terraform-integration.sh' "  source ${Q}${DOLLAR}DATA_CACHE_FILE${Q}"
-assert_violation_detected 'azure-cache-source-execution' \
-  'validation/scripts/azure/run-azure-terraform-integration.sh' "  source ${Q}${DOLLAR}DATA_CACHE_FILE${Q}"
 
 # Helm provider must declare a kubernetes block, not a kubernetes attribute (=).
 assert_violation_detected 'helm-provider-kubernetes-attribute' \
@@ -283,6 +281,12 @@ assert_missing_property_detected() {
   assert_output_contains "Policy check failed \\($label\\): expected pattern not found"
   rm -rf "$fixture"
 }
+
+# Both archived Azure workload runners must retain the entrypoint guard.
+for archived_runner in run-azure-terraform-integration.sh run-aks-terraform-integration.sh; do
+  assert_missing_property_detected 'archived-azure-validation-entrypoint' \
+    "validation/scripts/azure/$archived_runner" '^refuse_archived_azure_workload '
+done
 
 # Backend hardening: a state bucket that can be published, unversioned, or
 # destroyed is not a trustworthy state store.

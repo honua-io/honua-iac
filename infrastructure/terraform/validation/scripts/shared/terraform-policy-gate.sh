@@ -677,6 +677,11 @@ run_custom_policy_checks() {
   assert_regex_present 'export TF_VAR_managed_key_custody=' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-validation-managed-key-custody"
   assert_regex_present '[[:space:]]-e TF_VAR_managed_key_custody' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-docker-managed-key-custody"
 
+  local archived_runner
+  for archived_runner in run-azure-terraform-integration.sh run-aks-terraform-integration.sh; do
+    assert_regex_present '^refuse_archived_azure_workload[[:space:]]' "$ROOT/validation/scripts/azure/$archived_runner" "archived-azure-validation-entrypoint"
+  done
+
   local archived_root
   for archived_root in modules/azure-aca modules/azure-functions examples/aws-eks-native; do
     assert_regex_present 'condition[[:space:]]*=[[:space:]]*local[.]server_runtime_qualified' "$ROOT/$archived_root/main.tf" "archived-runtime-plan-guard"
@@ -694,9 +699,7 @@ run_custom_policy_checks() {
   assert_regex_present 'name[[:space:]]*=[[:space:]]*"FileStorage__AzureBlob__ConnectionString"' "$ROOT/modules/azure-aca/main.tf" "azure-aca-blob-secret-env"
 
   assert_regex_absent '^[[:space:]]*source[[:space:]]+"\$DATA_CACHE_FILE"' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-cache-source-execution"
-  assert_regex_absent '^[[:space:]]*source[[:space:]]+"\$DATA_CACHE_FILE"' "$ROOT/validation/scripts/azure/run-azure-terraform-integration.sh" "azure-cache-source-execution"
   assert_regex_present 'DATA_CACHE_FORMAT="v2-base64"' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-cache-format-marker"
-  assert_regex_present 'DATA_CACHE_FORMAT="v2-base64"' "$ROOT/validation/scripts/azure/run-azure-terraform-integration.sh" "azure-cache-format-marker"
 
   assert_regex_absent 'ConnectionStrings__redis[[:space:]]*=[[:space:]]*local\.redis_connection' "$ROOT/modules/azure-functions/main.tf" "azure-functions-redis-plaintext-env"
   assert_regex_present 'azurerm_key_vault_secret" "redis_connection"' "$ROOT/modules/azure-functions/main.tf" "azure-functions-redis-secret-resource"

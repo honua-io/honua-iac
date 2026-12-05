@@ -448,6 +448,10 @@ jobs:
         shell: bash
         run: ./infrastructure/terraform/validation/scripts/shared/test-terraform-policy-gate.sh
 
+      - name: Archived Azure workload validation entrypoints
+        shell: bash
+        run: ./infrastructure/terraform/validation/scripts/azure/test-retired-azure-validation.sh
+
       # The infra reaper deletes live cloud resources, so its refusal rules are
       # the thing under test: run against a fake AWS + fake gh, no credentials,
       # no network. See #142.

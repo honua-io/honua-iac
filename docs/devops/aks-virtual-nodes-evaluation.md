@@ -18,9 +18,11 @@ operator actually uses. The serverless-adjacent appeal is real but the
 limitations are disqualifying for a validation workload. Recommendation: leave
 a documented, optional follow-up (below) rather than implement now.
 
-## What the validation path actually deploys
+## AKS infrastructure and the historical validation workload
 
-Grounded in the current code:
+The [AKS infrastructure root](../../infrastructure/terraform/examples/azure-aks/README.md)
+is available independently. The current workload validation entrypoint exits
+before provisioning. See the [historical source and image instructions](terraform-validation.md#historical-azure-workload-validation).
 
 - `infrastructure/terraform/modules/azure-aks/main.tf` provisions a resource
   group and a single `azurerm_kubernetes_cluster` with one
@@ -30,16 +32,16 @@ Grounded in the current code:
   Azure AD RBAC, and optional Log Analytics diagnostics. There is **no**
   `aci_connector_linux` / virtual-node profile in the module.
 - `infrastructure/terraform/validation/scripts/azure/run-aks-terraform-integration.sh`
-  applies that module and hands off to the shared Kubernetes path,
+  applied that module at the historical revision and handed off to the shared Kubernetes path,
   `infrastructure/terraform/validation/scripts/k8s/run-k8s-terraform-integration.sh`.
-- The shared k8s path installs the Honua Helm chart
-  (`infrastructure/helm/honua`) with an **nginx** ingress class, applies the
+- The historical k8s path installed the Honua Helm chart
+  (`infrastructure/helm/honua`) with an **nginx** ingress class, applied the
   in-cluster `postgis/postgis:17-3.5` Deployment
   (`infrastructure/terraform/validation/scripts/k8s/k8s/postgis.yaml`,
-  single replica, `emptyDir`), and installs Prometheus/Grafana via the
+  single replica, `emptyDir`), and installed Prometheus/Grafana via the
   `observability-stack` module.
 
-So, as with EKS, the validation workload is a web Deployment + nginx ingress
+The historical validation workload used a web Deployment + nginx ingress
 controller + an in-cluster stateful database + a DaemonSet-bearing
 observability stack — not a single stateless pod.
 

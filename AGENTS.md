@@ -2,13 +2,11 @@
 
 ## Overview
 
-Operator-focused Terraform (Infrastructure-as-Code) for deploying the Honua
-platform into a user's own AWS or Azure account. The repo provides reusable
-Terraform modules, deployable example stacks for each runtime target
-(ECS/Fargate, Azure Container Apps, AWS Lambda, Azure Functions, EKS, AKS),
-optional least-privilege bootstrap identities, and maintainer-only validation
-automation. There is no application code here — only Terraform, shell scripts,
-one Node ESM script, and docs.
+Operator-focused Terraform for deploying Honua to AWS. The repo provides
+deployable examples for ECS/Fargate, Lambda, and EKS, plus standalone
+PostgreSQL and AKS infrastructure roots for Azure. It also contains the
+archived Azure Container Apps and Functions modules, optional least-privilege
+bootstrap identities, and maintainer-only validation automation.
 
 ## Tech Stack
 
@@ -38,9 +36,9 @@ cp infrastructure/terraform/examples/aws/terraform.tfvars.example \
 
 ## Commands
 
-Build/plan/apply a stack (replace `aws` with `azure`, `aws-serverless`,
-`azure-functions`, `aws-eks`, `azure-aks`, `observability`, `aws-data`,
-`azure-data`):
+Build/plan/apply a stack (replace `aws` with `aws-serverless`, `aws-eks`,
+`observability`, or `aws-data`). The `azure-data` and `azure-aks` roots are
+infrastructure only:
 
 ```bash
 terraform -chdir=infrastructure/terraform/examples/aws init
@@ -71,8 +69,9 @@ HONUA_TERRAFORM_POLICY_STRICT=true \
 Maintainer integration / drift validation (thin wrappers in `scripts/`
 that exec into `infrastructure/terraform/validation/scripts/`):
 
-Use the `scripts/run-{aws,azure,eks,aks,k8s}-terraform-integration.sh` wrappers or
-`scripts/run-terraform-drift-detection.sh` for the authorized target.
+Use the `scripts/run-{aws,eks,k8s}-terraform-integration.sh` wrappers or
+`scripts/run-terraform-drift-detection.sh` for the authorized target. For archived
+Azure workload validation, see the [pinned historical source](docs/devops/terraform-validation.md#historical-azure-workload-validation).
 
 Static validation, policy gates and focused Terraform/build-host tests are defined in
 `.github/workflows/`; live integration and drift checks require explicit authorization.
