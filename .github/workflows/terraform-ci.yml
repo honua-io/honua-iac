@@ -480,6 +480,10 @@ jobs:
         shell: bash
         run: ./infrastructure/terraform/validation/scripts/aws/test-certification-images.sh
 
+      - name: Managed key custody validation inputs
+        shell: bash
+        run: ./infrastructure/terraform/validation/scripts/aws/test-managed-key-custody-inputs.sh
+
       - name: Live licensing-mode check regression test (Community fallback refusal)
         shell: bash
         run: ./infrastructure/terraform/validation/scripts/aws/test-licensing-mode-check.sh

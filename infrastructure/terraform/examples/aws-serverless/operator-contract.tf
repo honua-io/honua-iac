@@ -282,6 +282,7 @@ locals {
       object_storage = module.honua.operator_contract_facts.object_storage
     }
     secret_refs = local.operator_contract_secret_refs
+    key_custody = module.honua.operator_contract_facts.key_custody
   }
 
   operator_contract_validation_base = {
@@ -344,6 +345,7 @@ locals {
     schema_version = local.operator_contract_schema_version
     kind           = "operations"
     identity       = local.operator_contract_identity_base
+    key_custody    = module.honua.operator_contract_facts.key_custody
     observability = {
       telemetry_policy      = module.honua.control_plane_telemetry_policy
       prometheus_job        = null

@@ -207,6 +207,13 @@ run "qualified_lambda_contract" {
   }
   assert {
     condition = (
+      output.deployment_contract.key_custody == merge(var.managed_key_custody, { provider = "aws-kms" }) &&
+      output.operations_contract.key_custody == output.deployment_contract.key_custody
+    )
+    error_message = "Both operator handoffs must identify the configured ring and connection wrapping keys."
+  }
+  assert {
+    condition = (
       output.deployment_contract.rollout.current_revision == "43" &&
       output.deployment_contract.rollout.desired_revision == "43" &&
       data.aws_lambda_function.operator_contract_alias[0].qualifier == "43"

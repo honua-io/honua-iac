@@ -621,7 +621,7 @@ run_custom_policy_checks() {
     grep -qw -- "$inventory_item" "$cert_readme" || inventory_missing+="  ${inventory_item}"$'\n'
   done < <(
     grep -Ev '^[[:space:]]*#' "$lambda_cert" |
-      sed -nE 's/^[[:space:]]*sid[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p; s/^[[:space:]]*(Preserve[A-Za-z]+)[[:space:]]*=.*/\1/p' |
+      sed -nE 's/^[[:space:]]*sid[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p; s/^[[:space:]]*((Preserve|Protect|Transcript)[A-Za-z]+)[[:space:]]*=.*/\1/p' |
       sort -u
   )
   if [[ -n "$inventory_missing" ]]; then

@@ -558,8 +558,10 @@ assert_mutation_detected 'lambda-cert-readme-inventory' "$CERT_README" \
   '/aws_lambda_function_url\.cert_alias`/d' "$NOT_FOUND"
 assert_mutation_detected 'lambda-cert-readme-inventory' "$CERT_README" \
   '/CertificationVpcDescribe/d' "$NOT_FOUND"
-assert_mutation_detected 'lambda-cert-readme-inventory' "$CERT_README" \
-  '/TranscriptSignerDecrypt/d' "$NOT_FOUND"
+for runtime_statement in ProtectKeyRing ProtectSavedConnections TranscriptGetPublicKey TranscriptSign; do
+  assert_mutation_detected 'lambda-cert-readme-inventory' "$CERT_README" \
+    "/${runtime_statement}/d" "$NOT_FOUND"
+done
 assert_mutation_detected 'lambda-cert-readme-inventory' "$CERT_README" \
   '/REALAWS_CERT_LAMBDA_ALIAS/d' "$NOT_FOUND"
 

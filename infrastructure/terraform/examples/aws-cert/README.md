@@ -521,12 +521,13 @@ IAM notation below contains no account identifiers: `F` =
 `arn:<partition>:lambda:<region>:<account>:function:honua-certrun-lambda-*`;
 `L` = `arn:<partition>:logs:<region>:<account>:log-group:/aws/lambda/honua-certrun-lambda-*`;
 `E` = the certification repository ARN; `X` = the execution-role ARN; `S` = the
-standing certification function ARN (`module.honua.lambda_function_arn`); `K` =
-the captured secret ARNs for the database connection, admin password, configured
-audit-chain key, and optional Pro license (2026.2 only). `T` is the optional existing transcript
-signing secret ARN, and `M` is its optional exact customer-managed KMS key ARN.
-T and M belong to the preview runtime only; neither joins K or the runner's
-capture permissions. Account, region, and partition are Terraform-derived. All
+standing certification function ARN (`module.honua.lambda_function_arn`). `K`
+contains the exact Secrets Manager ARNs for the database connection, admin
+password and runtime settings document, plus the audit-chain key and the Pro
+license and trusted-key documents when configured. `R` and `C` identify the
+retained symmetric KMS keys for the Data Protection ring and saved connections.
+`T` identifies the optional KMS ML-DSA-65 transcript signing key. Only the
+preview runtime can use R, C and T. Account, region, and partition are Terraform-derived. All
 statements are Allow unless marked Deny. No OIDC subject or provider changes
 are introduced.
 
@@ -536,11 +537,13 @@ are introduced.
 | AWSLambdaBasicExecutionRole (AWS-managed) | `logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutLogEvents` | `*` in AWS-managed policy | None; effective permissions intersect with the boundary below |
 | Execution boundary / CertificationLogStreamsOnly | `logs:CreateLogStream`, `logs:PutLogEvents` | `L:log-stream:*` | None; runtime cannot create log groups |
 | Execution boundary / CertificationVpcEni | `ec2:CreateNetworkInterface`, `ec2:DescribeNetworkInterfaces`, `ec2:DescribeSubnets`, `ec2:DeleteNetworkInterface`, `ec2:AssignPrivateIpAddresses`, `ec2:UnassignPrivateIpAddresses` | `*` (no resource-level form; the AWSLambdaVPCAccessExecutionRole shape) | None; the policy gate allowlists exactly these six actions |
-| Execution boundary / CertificationStackSecretsRead | `secretsmanager:GetSecretValue` | K, T when configured | Exact existing ARNs; K secrets use the AWS-managed key |
-| Execution boundary / TranscriptSignerDecrypt | `kms:Decrypt` | M | Present only when the signer has an explicit customer-managed key; runtime only |
+| Execution boundary / CertificationStackSecretsRead | `secretsmanager:GetSecretValue` | K | Exact captured secret ARNs |
 | AWSLambdaVPCAccessExecutionRole (AWS-managed) | ENI lifecycle actions | `*` in AWS-managed policy | None; effective permissions intersect with the boundary above |
-| Execution inline / CertificationStackSecretsRead | `secretsmanager:GetSecretValue` | K, T when configured | The boundary above caps it to the same exact ARNs |
-| Execution inline / TranscriptSignerDecrypt | `kms:Decrypt` | M | Same exact signer key as the boundary; no runner decrypt grant |
+| Execution inline / CertificationStackSecretsRead | `secretsmanager:GetSecretValue` | K | Same exact ARNs as the execution boundary |
+| Execution boundary and inline / ProtectKeyRing | `kms:Encrypt`, `kms:Decrypt` | R | `kms:EncryptionContext:HonuaPurpose=Honua.Server.DataProtectionKeyRing.v1` |
+| Execution boundary and inline / ProtectSavedConnections | `kms:Encrypt`, `kms:Decrypt` | C | `kms:EncryptionContext:HonuaPurpose=Honua.Server.SavedConnection.v1` |
+| Execution boundary and inline / TranscriptGetPublicKey | `kms:GetPublicKey` | T | Present when transcript signing is configured |
+| Execution boundary and inline / TranscriptSign | `kms:Sign` | T | `kms:SigningAlgorithm=ML_DSA_SHAKE_256` |
 | ECR policy / LambdaCertificationImagePull | `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer` | E | Service `lambda.amazonaws.com`; StringEquals `aws:SourceAccount=<current account>`; ArnLike `aws:SourceArn=F` |
 | ECR policy / StandingCertificationImagePull | `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer` | E | Service `lambda.amazonaws.com`; StringEquals `aws:SourceAccount=<current account>`; ArnLike `aws:SourceArn=S, S:*` (the upgrade step points the standing function at the mirror) |
 | OIDC / PreserveCertificationRun (Deny) | `lambda:TagResource` | F | Null `aws:ResourceTag/honua-cert-run=false` AND StringNotEquals request run tag to existing resource run tag |
@@ -599,16 +602,17 @@ hash-chain verification is unhealthy. Protected inputs for healthy certification
 must provide the operator-owned key ARN, using the AWS-managed encryption key in
 the cert account/region. Preserve the key for an existing audit history and follow
 the module's activation guidance; selecting a new key is a separate governed
-operation. Terraform receives no key material. The base set has five secrets;
-a configured audit key makes six, and an explicitly enabled 2026.2 license adds
-one more. The real root tests configure an audit key and exercise all checks.
+operation. The capture set starts with three documents. A configured audit key
+adds one, and licensing adds each configured license or trust document. KMS
+wrapping and signing keys stay in KMS throughout deployment and certification.
 
 For **2026.1**, the protected operator flow must reconcile the standing function
 from the maintained root **before rerunning certification**:
 
 1. Check out the reviewed merged IaC revision, retain the existing governed
    backend/workspace and approved image pins, and supply the existing cert
-   key-ring and existing audit-chain key ARNs in the protected input file. Do not create empty state,
+   ring and saved-connection KMS key ARNs and the audit-chain Secrets Manager
+   ARN in the protected input file. Do not create empty state,
    retrieve secret values, or copy the standing function's stale environment.
 2. Set `licensing_mode = "Disabled"`, `enable_pro_license = false`, and leave
    `pro_license_secret_arn`, `pro_license_content`, and the trusted license key
@@ -668,7 +672,7 @@ Apply is **operator-run only**, after publishing a fingerprint-only plan summary
 to the release evidence thread and reviewing the exact saved plan against the
 existing governed backend. Confirm that every preview substrate address in the
 plan appears in the 11-resource inventory above; review standing module changes
-under the preceding secret-capture handoff, limited to the declared keyring/audit keys and
+under the preceding secret-capture handoff, including the two wrapping keys, audit key and
 licensing/environment reconciliation and their corresponding runtime grants.
 There must be **no destroys**.
 Stop on any unexpected change, replacement, or trust difference. Do not create
