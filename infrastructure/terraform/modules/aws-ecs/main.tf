@@ -68,14 +68,18 @@ locals {
   # Enabled, injects the envelope as an ECS Secrets Manager reference, grants the
   # execution role read access to that exact ARN, and declares the edition. With
   # no envelope none of that exists — no secret, no grant, no Licensing__Edition.
-  pro_license_enabled = trimspace(var.pro_license_secret_arn) != ""
-  licensing_mode      = local.pro_license_enabled ? "Enabled" : var.licensing_mode
+  pro_license_enabled                 = trimspace(var.pro_license_secret_arn) != ""
+  pro_license_trusted_keys_secret_arn = local.pro_license_enabled && trimspace(var.pro_license_trusted_keys_secret_arn) != "" ? trimspace(var.pro_license_trusted_keys_secret_arn) : null
+  licensing_mode                      = local.pro_license_enabled ? "Enabled" : var.licensing_mode
   licensing_environment = merge({
     Licensing__Mode = local.licensing_mode
-    }, local.pro_license_enabled ? {
-    Licensing__Edition                                  = var.licensing_edition
-    "Licensing__TrustedKeys__${var.pro_license_key_id}" = var.pro_license_trusted_public_key
-  } : {})
+    }, local.pro_license_enabled ? merge({
+      Licensing__Edition = var.licensing_edition
+      }, local.pro_license_trusted_keys_secret_arn == null ? {
+      "Licensing__TrustedKeys__${var.pro_license_key_id}" = var.pro_license_trusted_public_key
+      } : {
+      Licensing__TrustedKeysSecretRef = "aws:secretsmanager:${local.pro_license_trusted_keys_secret_arn}"
+  }) : {})
   # Allowlist for request-supplied secret references (honua-server #5055):
   # indexed Security__RequestSecretReferences__<List>__<n> entries in list order.
   # Empty lists render nothing, which keeps the server's deny-by-default policy.
@@ -909,6 +913,20 @@ resource "aws_iam_role_policy" "file_storage_s3" {
   })
 }
 
+resource "aws_iam_role_policy" "task_license_trust" {
+  count = local.pro_license_trusted_keys_secret_arn == null ? 0 : 1
+  name  = "${local.name}-license-trust"
+  role  = aws_iam_role.task.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue"]
+      Resource = [local.pro_license_trusted_keys_secret_arn]
+    }]
+  })
+}
+
 resource "aws_iam_policy" "secrets" {
   name        = "${local.name}-secrets"
   description = "Allow ECS task to read Honua secrets"
@@ -1378,12 +1396,16 @@ resource "aws_ecs_service" "this" {
     # the envelope cannot be validated, and a paid deployment that cannot resolve
     # a valid license refuses to start.
     precondition {
-      condition     = !local.pro_license_enabled || trimspace(var.pro_license_trusted_public_key) != ""
-      error_message = "pro_license_secret_arn is set but pro_license_trusted_public_key (the Ed25519 public key) is empty. The public key is required to verify the envelope; it is not secret and is safe to set in config."
+      condition     = !local.pro_license_enabled || ((trimspace(var.pro_license_trusted_public_key) != "") != (local.pro_license_trusted_keys_secret_arn != null))
+      error_message = "pro_license_secret_arn requires exactly one of pro_license_trusted_keys_secret_arn or pro_license_trusted_public_key."
+    }
+    precondition {
+      condition     = local.pro_license_trusted_keys_secret_arn == null ? true : startswith(local.pro_license_trusted_keys_secret_arn, "arn:${data.aws_partition.current.partition}:secretsmanager:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:secret:") && local.pro_license_trusted_keys_secret_arn != trimspace(var.pro_license_secret_arn)
+      error_message = "pro_license_trusted_keys_secret_arn must identify a separate secret in the deployment account and region."
     }
   }
 
-  depends_on = [aws_lb_listener.https, aws_lb_listener.http, aws_lb_listener.http_redirect]
+  depends_on = [aws_lb_listener.https, aws_lb_listener.http, aws_lb_listener.http_redirect, aws_iam_role_policy.task_license_trust]
 
   tags = local.tags
 }
@@ -1421,7 +1443,7 @@ resource "aws_ecs_service" "canary" {
     }
   }
 
-  depends_on = [aws_lb_listener.https, aws_lb_listener.http, aws_lb_listener.http_redirect]
+  depends_on = [aws_lb_listener.https, aws_lb_listener.http, aws_lb_listener.http_redirect, aws_iam_role_policy.task_license_trust]
 
   tags = merge(local.tags, {
     DeploymentSlot = "canary"

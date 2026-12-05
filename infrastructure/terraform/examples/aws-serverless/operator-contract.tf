@@ -209,6 +209,7 @@ locals {
   operator_contract_cache_enabled    = local.operator_contract_redis_secret_arn != null
 
   operator_contract_pro_license_secret_arn = module.honua.pro_license_secret_arn
+  operator_contract_pro_license_trust_arn  = module.honua.pro_license_trusted_keys_secret_arn
 
   operator_contract_database_managed = module.honua.operator_contract_facts.database_managed
 
@@ -220,6 +221,7 @@ locals {
     operation_key_ring_certificate   = module.honua.operation_key_ring_certificate_secret_arn
     audit_chain_key                  = module.honua.audit_chain_key_secret_arn
     pro_license                      = local.operator_contract_pro_license_secret_arn
+    pro_license_trust                = local.operator_contract_pro_license_trust_arn
   } : name => arn if arn != null }
 
   operator_contract_secret_registry = { for name, ref in {
@@ -271,6 +273,13 @@ locals {
       id          = local.operator_contract_pro_license_secret_arn
       kms_key_ref = null
       managed_by  = module.honua.pro_license_secret_managed_by_terraform ? "honua-iac" : "operator"
+    }
+    pro_license_trust = local.operator_contract_pro_license_trust_arn == null ? null : {
+      kind        = "other"
+      provider    = "aws-secretsmanager"
+      id          = local.operator_contract_pro_license_trust_arn
+      kms_key_ref = null
+      managed_by  = "operator"
     }
   } : name => ref if ref != null }
 

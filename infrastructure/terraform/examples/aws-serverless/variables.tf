@@ -328,8 +328,25 @@ variable "pro_license_key_id" {
   default     = "honuademo2026q2"
 }
 
+variable "pro_license_secret_arn" {
+  description = "Exact ARN of an existing Secrets Manager secret holding the signed license envelope. Mutually exclusive with pro_license_content."
+  type        = string
+  default     = ""
+}
+
+variable "pro_license_trusted_keys_secret_arn" {
+  description = "Exact ARN of an existing Secrets Manager secret with a JSON object mapping license key IDs to raw ML-DSA-65 public keys (base64url: prefix or standard base64). Use the default Secrets Manager encryption key. Terraform reads no secret value. Mutually exclusive with pro_license_trusted_public_key."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = trimspace(var.pro_license_trusted_keys_secret_arn) == "" || can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", trimspace(var.pro_license_trusted_keys_secret_arn)))
+    error_message = "pro_license_trusted_keys_secret_arn must be an exact Secrets Manager secret ARN including its suffix, or empty."
+  }
+}
+
 variable "pro_license_trusted_public_key" {
-  description = "Ed25519 public key (base64url, with base64url: prefix) that verifies the Pro license signature. Required when enable_pro_license is true."
+  description = "Inline raw ML-DSA-65 public key with a base64url: prefix for pro_license_key_id. Prefer pro_license_trusted_keys_secret_arn to support key rotation and keep Lambda under its environment limit."
   type        = string
   default     = ""
 }

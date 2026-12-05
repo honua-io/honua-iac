@@ -225,6 +225,7 @@ locals {
     module.honua.operation_key_ring_certificate_secret_arn,
     module.honua.audit_chain_key_secret_arn,
     module.honua.pro_license_secret_arn,
+    module.honua.pro_license_trusted_keys_secret_arn,
     # Redis connection (redis_enabled, 2026-09-08): the candidate boots with
     # the standing environment's aws:secretsmanager: reference and must be
     # allowed to resolve it, or it exits before the shared-key assertion.

@@ -381,7 +381,7 @@ run "pro_license_on_top_of_every_feature_fits" {
     request_secret_reference_allowed_secret_reference_prefixes     = ["aws:secretsmanager:honua/imports/"]
     enable_pro_license                                             = true
     pro_license_secret_arn                                         = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/license-pro-Q1w2E3"
-    pro_license_trusted_public_key                                 = "base64url:Y2XgDBncW5w6n7L3YG-T6HxX51DGybWazt0_gubk30k"
+    pro_license_trusted_keys_secret_arn                            = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-release/cert/license-trust-XyZ123"
   }
 
   assert {
@@ -394,6 +394,20 @@ run "pro_license_on_top_of_every_feature_fits" {
       ] : nonsensitive(sum([for k, v in env : length(k) + length(v) + 6]) + 1) <= 4096 - 16
     ])
     error_message = "The Pro combination must fit the unchanged 4 KB limit with at least 16 bytes of headroom on every function."
+  }
+
+  assert {
+    condition = alltrue([
+      for env in [
+        aws_lambda_function.this.environment[0].variables,
+        aws_lambda_function.control_plane_reconcile[0].environment[0].variables,
+        aws_lambda_function.control_plane_backstop[0].environment[0].variables,
+        aws_lambda_function.control_plane_tick[0].environment[0].variables,
+      ] : lookup(env, "Licensing__TrustedKeysSecretRef", null) == "aws:secretsmanager:honua-release/cert/license-trust" &&
+      lookup(env, "Licensing__LicenseContentSecretRef", null) == "aws:secretsmanager:honua-release/cert/license-pro" &&
+      !anytrue([for key in keys(env) : startswith(key, "Licensing__TrustedKeys__")])
+    ])
+    error_message = "All Lambda entry points must resolve both license references without embedding public-key material."
   }
 }
 

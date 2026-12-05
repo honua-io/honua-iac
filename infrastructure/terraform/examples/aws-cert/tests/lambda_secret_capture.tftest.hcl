@@ -221,13 +221,20 @@ run "reject_keyring_wildcard" {
 run "optional_2026_2_license_is_explicit" {
   command = apply
   variables {
-    enable_pro_license             = true
-    pro_license_secret_arn         = "arn:aws:secretsmanager:us-east-1:123456789012:secret:cert-license-ABC123"
-    pro_license_trusted_public_key = "base64url:c3ludGhldGljLXRlc3Qta2V5"
+    enable_pro_license                  = true
+    pro_license_secret_arn              = "arn:aws:secretsmanager:us-east-1:123456789012:secret:cert-license-ABC123"
+    pro_license_trusted_keys_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:cert-license-trust-XyZ123"
   }
   assert {
-    condition     = output.licensing_mode == "Enabled" && length(local.lambda_preview_secret_arns) == 7 && contains(local.lambda_preview_secret_arns, "arn:aws:secretsmanager:us-east-1:123456789012:secret:cert-license-ABC123")
-    error_message = "The opt-in 2026.2 path may add only the operator's explicit license ARN; it must remain optional for 2026.1."
+    condition = (
+      output.licensing_mode == "Enabled" &&
+      length(local.lambda_preview_secret_arns) == 8 &&
+      contains(local.lambda_preview_secret_arns, var.pro_license_secret_arn) &&
+      contains(local.lambda_preview_secret_arns, var.pro_license_trusted_keys_secret_arn) &&
+      output.deployment_contract.secret_refs.pro_license_trust == var.pro_license_trusted_keys_secret_arn &&
+      output.operations_contract.secrets.references.pro_license_trust.id == var.pro_license_trusted_keys_secret_arn
+    )
+    error_message = "The paid-license path must preserve both exact operator references in the preview and deployment contracts."
   }
 }
 

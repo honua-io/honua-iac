@@ -241,7 +241,8 @@ locals {
     aws_secretsmanager_secret.admin_password.arn,
     aws_secretsmanager_secret.master_key.arn,
     local.redis_enabled ? aws_secretsmanager_secret.redis_connection[0].arn : null,
-    local.pro_license_effective_secret_arn
+    local.pro_license_effective_secret_arn,
+    local.pro_license_trusted_keys_secret_arn
   ]), [for secret in values(aws_secretsmanager_secret.runtime_settings) : secret.arn], local.operation_key_ring_certificate_secret_arns, local.audit_chain_key_secret_arns)
   # Lambda environment budget: AWS Lambda rejects a function whose environment
   # (every key and value) exceeds 4 KB, and the reference VALUES dominate it. A
@@ -262,12 +263,13 @@ locals {
   secret_arn_parts      = "^arn:[^:]+:secretsmanager:([^:]+):([0-9]{12}):secret:(.+)-[A-Za-z0-9]{6}$"
   ambiguous_secret_name = "-[A-Za-z0-9]{6}$"
   lambda_operator_secret_ids = {
-    for arn in compact([
+    for arn in distinct(compact([
       var.operation_key_ring_certificate_secret_arn,
       var.audit_chain_key_secret_arn,
       (var.oidc_static_jwt == null ? "" : var.oidc_static_jwt.signing_key_secret_arn),
       local.pro_license_adopted ? trimspace(var.pro_license_secret_arn) : "",
-      ]) : arn => try(
+      local.pro_license_trusted_keys_secret_arn,
+      ])) : arn => try(
       (
         regex(local.secret_arn_parts, arn)[0] == data.aws_region.current.name &&
         regex(local.secret_arn_parts, arn)[1] == data.aws_caller_identity.current.account_id &&
@@ -334,10 +336,20 @@ locals {
     local.pro_license_manage_secret ? aws_secretsmanager_secret.pro_license[0].arn :
     null
   )
-  pro_license_environment = local.pro_license_enabled ? {
-    Licensing__LicenseContentSecretRef                  = "aws:secretsmanager:${local.pro_license_adopted ? local.lambda_operator_secret_ids[trimspace(var.pro_license_secret_arn)] : local.lambda_module_secret_ids.pro_license}"
+  pro_license_trusted_keys_secret_arn = local.pro_license_enabled && trimspace(var.pro_license_trusted_keys_secret_arn) != "" ? trimspace(var.pro_license_trusted_keys_secret_arn) : null
+  pro_license_inline_trust_environment = {
     "Licensing__TrustedKeys__${var.pro_license_key_id}" = var.pro_license_trusted_public_key
-  } : {}
+  }
+  pro_license_environment = local.pro_license_enabled ? merge({
+    Licensing__LicenseContentSecretRef = "aws:secretsmanager:${local.pro_license_adopted ? local.lambda_operator_secret_ids[trimspace(var.pro_license_secret_arn)] : local.lambda_module_secret_ids.pro_license}"
+    }, local.pro_license_trusted_keys_secret_arn == null ? local.pro_license_inline_trust_environment : {
+    Licensing__TrustedKeysSecretRef = "aws:secretsmanager:${local.lambda_operator_secret_ids[local.pro_license_trusted_keys_secret_arn]}"
+  }) : {}
+  pro_license_batch_environment = local.pro_license_enabled ? merge({
+    Licensing__LicenseContentSecretRef = "aws:secretsmanager:${local.pro_license_effective_secret_arn}"
+    }, local.pro_license_trusted_keys_secret_arn == null ? local.pro_license_inline_trust_environment : {
+    Licensing__TrustedKeysSecretRef = "aws:secretsmanager:${local.pro_license_trusted_keys_secret_arn}"
+  }) : {}
   # Licensing deployment mode (operator ruling, 2026-09-12; honua-server #4721).
   # The 2026.1 candidate ships with licensing DISABLED: no license envelope, no
   # validation, no capacity metering, and every FeatureCatalog entitlement
@@ -843,7 +855,8 @@ locals {
     "${local.lambda_secret_arn_standin_prefix}${local.name}/admin-password-XXXXXX",
     "${local.lambda_secret_arn_standin_prefix}${local.name}/connection-encryption-master-key-XXXXXX",
     local.redis_enabled ? "${local.lambda_secret_arn_standin_prefix}${local.name}/redis-connection-XXXXXX" : null,
-    local.pro_license_adopted ? trimspace(var.pro_license_secret_arn) : local.pro_license_manage_secret ? "${local.lambda_secret_arn_standin_prefix}${local.name}/license-pro-XXXXXX" : null
+    local.pro_license_adopted ? trimspace(var.pro_license_secret_arn) : local.pro_license_manage_secret ? "${local.lambda_secret_arn_standin_prefix}${local.name}/license-pro-XXXXXX" : null,
+    local.pro_license_trusted_keys_secret_arn
   ]), [for hash in keys(local.runtime_settings_documents) : "${local.lambda_secret_arn_standin_prefix}${local.name}/runtime-settings-${hash}-XXXXXX"], local.operation_key_ring_certificate_secret_arns, local.audit_chain_key_secret_arns)
   lambda_secrets_policy_plan_known_json = jsonencode({
     Version = "2012-10-17"
@@ -1124,8 +1137,12 @@ resource "terraform_data" "pro_license_validation" {
 
   lifecycle {
     precondition {
-      condition     = trimspace(var.pro_license_trusted_public_key) != ""
-      error_message = "enable_pro_license is true but pro_license_trusted_public_key (the Ed25519 public key) is empty. The public key is required in every delivery mode; it is not secret and is safe to set in config."
+      condition     = (trimspace(var.pro_license_trusted_public_key) != "") != (local.pro_license_trusted_keys_secret_arn != null)
+      error_message = "enable_pro_license requires exactly one of pro_license_trusted_keys_secret_arn or pro_license_trusted_public_key."
+    }
+    precondition {
+      condition     = local.pro_license_trusted_keys_secret_arn == null ? true : startswith(local.pro_license_trusted_keys_secret_arn, local.lambda_secret_arn_standin_prefix) && local.pro_license_trusted_keys_secret_arn != trimspace(var.pro_license_secret_arn)
+      error_message = "pro_license_trusted_keys_secret_arn must identify a separate secret in the deployment account and region."
     }
     precondition {
       condition     = !(local.pro_license_adopted && trimspace(var.pro_license_content) != "")

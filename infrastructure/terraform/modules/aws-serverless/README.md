@@ -192,7 +192,8 @@ module "honua" {
 | `enable_pro_license` | false | Deliver a signed Pro license to the Lambda via Secrets Manager and set `Licensing__Mode=Enabled`. When off the deployment runs with licensing **disabled** (all entitlements active), not Community. |
 | `pro_license_content` | `""` | Signed Pro license envelope JSON (relabeled hyphen-free keyId). Stored in `<name>/license-pro` and referenced by `Licensing__LicenseContentSecretRef`. Required when `enable_pro_license`. |
 | `pro_license_key_id` | `honuademo2026q2` | Hyphen-free license keyId as relabeled in the envelope; used to build the legal env var name `Licensing__TrustedKeys__<keyId>`. |
-| `pro_license_trusted_public_key` | `""` | Ed25519 public key (`base64url:` prefixed) that verifies the license signature. Required when `enable_pro_license`. |
+| `pro_license_trusted_keys_secret_arn` | `""` | Operator-managed Secrets Manager ARN for the JSON map of trusted ML-DSA-65 keys. Set when providing a paid license. |
+| `pro_license_trusted_public_key` | `""` | Inline ML-DSA-65 public key (`base64url:` prefixed) for `pro_license_key_id`. An alternative to the secret ARN when all Lambda environments fit within their 4 KB limit. |
 | `enable_bedrock_ai` | false | Grant the Lambda role `bedrock:InvokeModel`/`InvokeModelWithResponseStream` for the configured Claude model and route the AI studio (WorkflowGeneration) flows to Amazon Bedrock. |
 | `bedrock_ai_model` | `us.anthropic.claude-sonnet-4-6` | Bedrock model id for the AI studio flows. Default is the shipped Claude Sonnet 4.6 profile. Opus 5.5, Sonnet 5.5, GPT-6.1 Sol and GPT-6.1 Terra use the same `us.` profile shape. |
 | `bedrock_ai_region` | `us-west-2` | Region the server invokes Bedrock in. |
@@ -446,33 +447,29 @@ deployment into licensing. Licensing hardening and metering return in 2026.2.
 
 ## Pro license (Secrets Manager delivery)
 
-Optional, **off by default**; this is the 2026.2 path. The signed Pro license envelope (~2KB) does not fit
-Lambda's 4KB total environment-variable budget, so when `enable_pro_license = true`
-the module stores the envelope in a dedicated Secrets Manager secret
-(`<name_prefix>-<environment>/license-pro`), grants the Lambda role
-`secretsmanager:GetSecretValue` on it, and injects:
+Optional and off by default. Paid licensing reads a signed version 2 Pro license
+and its trusted ML-DSA-65 keys from Secrets Manager. Stage the two values in
+separate secrets in the deployment account and Region with the default
+`aws/secretsmanager` KMS key. Configure their full secret ARNs so the Lambda
+execution role and, when enabled, the Batch job role can read exactly those
+resources. Lambda receives compact secret references to stay within its 4 KB
+environment limit. Batch receives the same license and trust references.
 
-- `Licensing__LicenseContentSecretRef = aws:secretsmanager:<secret-name-or-arn>` — the server
-  resolves and validates the envelope at startup (`Honua.Aws` Secrets Manager resolver).
-- `Licensing__TrustedKeys__<pro_license_key_id> = <pro_license_trusted_public_key>` — the
-  Ed25519 public key that verifies the signature.
-
-The envelope's `keyId` must be **hyphen-free** (e.g. `honuademo2026q2`) because it
-becomes part of the `Licensing__TrustedKeys__<keyId>` env var name; the license
-signature is over the payload only, so relabeling the envelope keyId is safe as long as
-the trusted key still matches. Supplying an envelope forces `Licensing__Mode=Enabled`,
-and a paid deployment that cannot resolve a valid license refuses to start — so
-leave the envelope off rather than relying on a fallback. Cost is effectively
-`$0` (one small secret; negligible reads at cold start).
+The envelope secret holds the signed license JSON. The trust-map secret holds
+a JSON object such as `{ "issuer-2026": "base64url:<encoded public key>" }`. Use the
+envelope's `keyId` as the property name and the base64url encoding of the raw,
+1,952-byte ML-DSA-65 public key as the value, with the `base64url:` prefix. Add a
+new property with a distinct key ID before issuing licenses with a new signer.
+The runtime receives `Licensing__LicenseContentSecretRef` and
+`Licensing__TrustedKeysSecretRef`. Paid startup requires a valid license.
 
 ```hcl
 module "honua" {
   source = "../../modules/aws-serverless"
   # ...
-  enable_pro_license             = true
-  pro_license_content            = file("license-pro.json") # relabeled hyphen-free keyId
-  pro_license_key_id             = "honuademo2026q2"
-  pro_license_trusted_public_key = "base64url:Y2XgDBncW5w6n7L3YG-T6HxX51DGybWazt0_gubk30k"
+  enable_pro_license                  = true
+  pro_license_secret_arn              = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua/license-pro-AbCdEf"
+  pro_license_trusted_keys_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua/license-trust-GhIjKl"
 }
 ```
 

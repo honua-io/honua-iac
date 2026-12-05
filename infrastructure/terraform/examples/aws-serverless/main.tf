@@ -71,11 +71,13 @@ module "honua" {
   enable_xray_tracing    = var.enable_xray_tracing
   enable_lambda_insights = var.enable_lambda_insights
 
-  licensing_mode                 = var.licensing_mode
-  enable_pro_license             = var.enable_pro_license
-  pro_license_content            = var.pro_license_content
-  pro_license_key_id             = var.pro_license_key_id
-  pro_license_trusted_public_key = var.pro_license_trusted_public_key
+  licensing_mode                      = var.licensing_mode
+  enable_pro_license                  = var.enable_pro_license
+  pro_license_content                 = var.pro_license_content
+  pro_license_key_id                  = var.pro_license_key_id
+  pro_license_secret_arn              = var.pro_license_secret_arn
+  pro_license_trusted_keys_secret_arn = var.pro_license_trusted_keys_secret_arn
+  pro_license_trusted_public_key      = var.pro_license_trusted_public_key
 
 
   enable_control_plane_events            = var.enable_control_plane_events

@@ -230,11 +230,10 @@ run "supplying_an_envelope_enables_licensing_and_scopes_access" {
   command = apply
 
   variables {
-    pro_license_secret_arn         = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-pro-AbCdEf"
-    pro_license_secret_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
-    pro_license_key_id             = "honuademo2026q2"
-    pro_license_trusted_public_key = "base64url:Y2XgDBncW5w6n7L3YG-T6HxX51DGybWazt0_gubk30k"
-    licensing_edition              = "Enterprise"
+    pro_license_secret_arn              = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-pro-AbCdEf"
+    pro_license_secret_kms_key_arn      = "arn:aws:kms:us-east-1:123456789012:key/22222222-2222-2222-2222-222222222222"
+    pro_license_trusted_keys_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:honua-license-trust-DeFgHi"
+    licensing_edition                   = "Enterprise"
   }
 
   assert {
@@ -253,9 +252,9 @@ run "supplying_an_envelope_enables_licensing_and_scopes_access" {
   assert {
     condition = length([
       for entry in jsondecode(aws_ecs_task_definition.this.container_definitions)[0].environment :
-      entry if entry.name == "Licensing__TrustedKeys__honuademo2026q2" && entry.value == "base64url:Y2XgDBncW5w6n7L3YG-T6HxX51DGybWazt0_gubk30k"
+      entry if entry.name == "Licensing__TrustedKeysSecretRef" && entry.value == "aws:secretsmanager:${var.pro_license_trusted_keys_secret_arn}"
     ]) == 1
-    error_message = "The verification key must be published under the relabeled, hyphen-free keyId."
+    error_message = "The application task must resolve the operator-managed verification trust map at runtime."
   }
 
   assert {
@@ -269,6 +268,14 @@ run "supplying_an_envelope_enables_licensing_and_scopes_access" {
   assert {
     condition     = strcontains(aws_iam_policy.secrets.policy, var.pro_license_secret_arn) && strcontains(aws_iam_policy.secrets.policy, var.pro_license_secret_kms_key_arn)
     error_message = "The execution-role policy must scope access to the supplied license secret and its customer-managed KMS key."
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_iam_role_policy.task_license_trust[0].policy).Statement[0].Resource == [var.pro_license_trusted_keys_secret_arn] &&
+      !strcontains(aws_iam_policy.secrets.policy, var.pro_license_trusted_keys_secret_arn)
+    )
+    error_message = "Only the runtime task role must be granted access to the exact trust-map ARN."
   }
 
   assert {

@@ -457,14 +457,20 @@ licensing-disabled mode did not yet exist. Those inputs remain wired for the
 | Variable | Effect | Secret? |
 |---|---|---|
 | `licensing_mode` | declares `Licensing__Mode`; `Disabled` (default) is the 2026.1 contract | No |
-| `enable_pro_license` | forces `Licensing__Mode=Enabled`; grants the Lambda role `secretsmanager:GetSecretValue` on the license secret; injects `Licensing__LicenseContentSecretRef` and `Licensing__TrustedKeys__<pro_license_key_id>` | No |
+| `enable_pro_license` | forces `Licensing__Mode=Enabled`; grants the Lambda role `secretsmanager:GetSecretValue` on the license secret; injects `Licensing__LicenseContentSecretRef` and `Licensing__TrustedKeysSecretRef` when using both secret references | No |
 | `pro_license_secret_arn` | an EXISTING secret in this region holding the signed envelope (ruling A: a Secrets Manager replica of the demo stack's `honua-demo-demo/license-pro`); Terraform creates no secret and no version | No, an ARN |
 | `pro_license_key_id` | hyphen-free keyId matching the envelope (`honuademo2026q2`); a mismatch makes the envelope unverifiable | No |
-| `pro_license_trusted_public_key` | the Ed25519 public key (`base64url:` prefix); verifies only, cannot mint | No |
+| `pro_license_trusted_keys_secret_arn` | an existing secret in this account and Region with the ML-DSA-65 trust map. Use the default `aws/secretsmanager` KMS key. | No, an ARN |
+| `pro_license_trusted_public_key` | inline ML-DSA-65 public key (`base64url:` prefix) for `pro_license_key_id`, an alternative to the trust-map ARN when the Lambda environment fits | No |
 | `pro_license_content` | escape hatch for Terraform to own the envelope; never commit a value | **Yes**, local secret tfvars only |
 
-Supplying an envelope forces `Licensing__Mode=Enabled`. The envelope and the
-signing seed never live in this repository, in state outputs, or in logs.
+Supplying an envelope forces `Licensing__Mode=Enabled`. Stage the envelope and
+trust map in distinct secrets. The trust map is a JSON object such as
+`{ "issuer-2026": "base64url:<encoded public key>" }`. Use the envelope's `keyId`
+as the property name and the base64url encoding of the raw, 1,952-byte ML-DSA-65
+public key as the value, with the `base64url:` prefix. Add a distinct key ID to the
+map before issuing licenses with a new signer. Keep the signed envelope and
+private signing material out of this repository and logs.
 
 `terraform.tfvars.example` points the `pro_license_content` escape hatch at a
 local secret tfvars file (`~/.config/honua/aws-cert.secret.tfvars`), but Terraform

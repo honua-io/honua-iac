@@ -176,6 +176,11 @@ output "pro_license_secret_arn" {
   value       = local.pro_license_effective_secret_arn
 }
 
+output "pro_license_trusted_keys_secret_arn" {
+  description = "The operator-managed license trust map secret ARN, or null if inline trust is used or licensing is disabled."
+  value       = local.pro_license_trusted_keys_secret_arn
+}
+
 # nonsensitive() is required and provably safe here. The value derives from
 # var.pro_license_content (sensitive), so Terraform conservatively taints it — but
 # the only operation applied is `!= ""`, so this carries exactly one bit: whether an

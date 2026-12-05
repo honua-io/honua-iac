@@ -158,7 +158,7 @@ resource "aws_iam_role" "batch_job" {
 }
 
 # Same secrets the Lambda reads (DB connection string, admin/master key, redis,
-# and the operation key-ring certificate a connected Redis requires).
+# the operation key-ring certificate, and the license envelope and trust map).
 resource "aws_iam_role_policy" "batch_job_secrets" {
   count = local.gp_batch_enabled ? 1 : 0
   name  = "${local.gp_batch_name}-job-secrets"
@@ -173,7 +173,9 @@ resource "aws_iam_role_policy" "batch_job_secrets" {
           local.runtime_connection_secret.arn,
           aws_secretsmanager_secret.admin_password.arn,
           aws_secretsmanager_secret.master_key.arn,
-          local.redis_enabled ? aws_secretsmanager_secret.redis_connection[0].arn : null
+          local.redis_enabled ? aws_secretsmanager_secret.redis_connection[0].arn : null,
+          local.pro_license_effective_secret_arn,
+          local.pro_license_trusted_keys_secret_arn
         ]), local.operation_key_ring_certificate_secret_arns, local.audit_chain_key_secret_arns)
       }
       ], length(concat(local.operation_key_ring_certificate_kms_key_arns, local.audit_chain_key_kms_key_arns)) > 0 ? [{
@@ -369,7 +371,7 @@ resource "aws_batch_job_queue" "gp" {
 resource "aws_batch_job_definition" "gp" {
   for_each = local.gp_batch_tiers
 
-  depends_on = [aws_iam_role_policy.managed_key_custody_batch, terraform_data.managed_key_custody_validation]
+  depends_on = [aws_iam_role_policy.batch_job_secrets, aws_iam_role_policy.managed_key_custody_batch, terraform_data.managed_key_custody_validation, terraform_data.pro_license_validation]
 
   name                  = "${local.gp_batch_name}-${each.key}"
   type                  = "container"
@@ -434,10 +436,11 @@ resource "aws_batch_job_definition" "gp" {
       {
         name  = "HONUA_ADMIN_PASSWORD"
         value = "aws:secretsmanager:${aws_secretsmanager_secret.admin_password.arn}"
-      },
-      {
-        name  = "Licensing__Mode"
-        value = local.licensing_mode
+      }
+      ], [
+      for name, value in merge(local.licensing_environment, local.pro_license_batch_environment) : {
+        name  = name
+        value = value
       }
       ], var.managed_key_custody == null ? [{
         name  = "Security__ConnectionEncryption__MasterKey"

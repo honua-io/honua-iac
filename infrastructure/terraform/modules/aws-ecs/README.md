@@ -322,7 +322,8 @@ does not provision a cache.
 | `pro_license_secret_arn` | `""` | Caller-owned Secrets Manager ARN whose value is the signed license envelope JSON; injected as the ECS secret `Licensing__LicenseContent`. The module never creates, reads or deletes it. |
 | `pro_license_secret_kms_key_arn` | `""` | Optional customer-managed KMS key ARN for the license secret; grants decrypt only when the license ARN is set. |
 | `pro_license_key_id` | `honuademo2026q2` | Hyphen-free license keyId as relabeled in the envelope; builds the legal env var name `Licensing__TrustedKeys__<keyId>`. |
-| `pro_license_trusted_public_key` | `""` | Ed25519 public key (`base64url:` prefixed) that verifies the license signature. Required when `pro_license_secret_arn` is set. |
+| `pro_license_trusted_keys_secret_arn` | `""` | Operator-managed Secrets Manager ARN for the JSON ML-DSA-65 trust map. The application task role gets read access to this exact ARN. Use the default `aws/secretsmanager` KMS key. |
+| `pro_license_trusted_public_key` | `""` | Inline ML-DSA-65 public key (`base64url:` prefixed) for `pro_license_key_id`. An alternative to the secret ARN. |
 | `request_secret_reference_allowed_environment_variables` | `[]` | Exact environment variable names a request may name as `env:NAME`. Rendered as `Security__RequestSecretReferences__AllowedEnvironmentVariables__<n>`. |
 | `request_secret_reference_allowed_environment_variable_prefixes` | `[]` | Environment variable name prefixes a request may name as `env:NAME` (never matches a name containing `__`). Rendered as `Security__RequestSecretReferences__AllowedEnvironmentVariablePrefixes__<n>`. |
 | `request_secret_reference_allowed_secret_reference_prefixes` | `[]` | Whole-reference prefixes for the other providers, including the provider segment, e.g. `aws:secretsmanager:honua/imports/`. Rendered as `Security__RequestSecretReferences__AllowedSecretReferencePrefixes__<n>`. |
@@ -330,6 +331,13 @@ does not provision a cache.
 | `request_secret_reference_kms_key_arns` | `[]` | Customer-managed KMS keys for those secrets, granted `kms:Decrypt` alongside them. |
 
 See `variables.tf` for the complete list.
+
+For paid licensing with a trust-map secret, put a JSON object such as
+`{ "issuer-2026": "base64url:<encoded public key>" }` in a secret separate from the
+license envelope. Use the envelope's `keyId` as the property name and the
+base64url encoding of the raw, 1,952-byte ML-DSA-65 public key as the value, with
+the `base64url:` prefix. Add a distinct key ID to the map before issuing licenses
+with a new signer.
 
 ## Request-supplied secret references
 
