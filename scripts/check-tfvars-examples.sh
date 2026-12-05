@@ -27,10 +27,7 @@ examples_dir="$repo_root/infrastructure/terraform/examples"
 
 roots=(
   aws
-  azure
   aws-serverless
-  azure-functions
-  aws-eks-native
 )
 
 failures=0

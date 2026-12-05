@@ -668,6 +668,11 @@ run_custom_policy_checks() {
   assert_regex_present 'export TF_VAR_managed_key_custody=' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-validation-managed-key-custody"
   assert_regex_present '[[:space:]]-e TF_VAR_managed_key_custody' "$ROOT/validation/scripts/aws/run-aws-terraform-integration.sh" "aws-docker-managed-key-custody"
 
+  local archived_root
+  for archived_root in modules/azure-aca modules/azure-functions examples/aws-eks-native; do
+    assert_regex_present 'condition[[:space:]]*=[[:space:]]*local[.]server_runtime_qualified' "$ROOT/$archived_root/main.tf" "archived-runtime-plan-guard"
+  done
+
   assert_regex_present 'multi_replica_enabled[[:space:]]*=[[:space:]]*var\.desired_count > 1 \|\| var\.max_capacity > 1' "$ROOT/modules/aws-ecs/main.tf" "aws-ecs-multinode-scale-detection"
   assert_regex_present 'condition[[:space:]]*=[[:space:]]*!local\.multi_replica_enabled \|\| local\.multi_node_topology_ready' "$ROOT/modules/aws-ecs/main.tf" "aws-ecs-multinode-precondition"
   assert_regex_present 'Deployment__Mode[[:space:]]*=[[:space:]]*var\.deployment_mode' "$ROOT/modules/aws-ecs/main.tf" "aws-ecs-deployment-mode-wiring"

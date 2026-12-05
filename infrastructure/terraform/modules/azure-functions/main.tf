@@ -430,6 +430,11 @@ resource "azurerm_linux_function_app" "this" {
   # (for example storage/account telemetry settings), which otherwise causes
   # perpetual drift during idempotency checks.
   lifecycle {
+    precondition {
+      condition     = local.server_runtime_qualified
+      error_message = "This release has no qualified managed key custody for Azure Functions. See the archive instructions for previous deployments."
+    }
+
     ignore_changes = [
       app_settings["APPINSIGHTS_INSTRUMENTATIONKEY"],
       app_settings["APPLICATIONINSIGHTS_CONNECTION_STRING"],

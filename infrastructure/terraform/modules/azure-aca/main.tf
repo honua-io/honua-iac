@@ -497,6 +497,11 @@ resource "azurerm_container_app" "this" {
 
   lifecycle {
     precondition {
+      condition     = local.server_runtime_qualified
+      error_message = "This release has no qualified managed key custody for Azure Container Apps. See the archive instructions for previous deployments."
+    }
+
+    precondition {
       condition     = !local.multi_replica_enabled || local.multi_node_topology_ready
       error_message = "Container Apps can run more than one Honua replica only when deployment_mode is MultiNode, Redis is configured, and file_storage_provider is AzureBlob with an existing connection string and container name."
     }

@@ -1,37 +1,10 @@
-# Git-source pinned example
+# Historical Git-pinned module example
 
-Demonstrates consuming a published Honua module by **Git source at a SemVer
-tag** — the distribution channel chosen in
-[`docs/module-publishing-decision.md`](../../../../docs/module-publishing-decision.md).
-This is the form the `honua.io` site snippet points at, instead of the public
-Terraform Registry (which is unavailable under the Fair Core License (FCL-1.0-ALv2)).
+The [original v0.3.0 demonstration at its immutable Git revision](https://github.com/honua-io/honua-iac/tree/d5b7bec9073e72ad294da5ce802aff0c58abad07/infrastructure/terraform/examples/registry-pin)
+illustrates Git-source pinning for that historical module interface. Use it
+only with the exact earlier Server image digest in the original installation's
+release receipt. It is outside first-release qualification.
 
-This example is intentionally minimal: it pins the `aws-ecs` module at a tag and
-passes the required inputs. It is the external-consumer contract, kept separate
-from the operator `examples/aws` stack (which uses a relative `source` path).
-
-## Usage
-
-```bash
-cp terraform.tfvars.example terraform.tfvars
-# edit terraform.tfvars: set the image, admin password, and required connection-key decision
-terraform -chdir=infrastructure/terraform/examples/registry-pin init
-terraform -chdir=infrastructure/terraform/examples/registry-pin plan
-```
-
-## Pinning to a release
-
-`terraform init` resolves `module.source`'s `?ref=` against a Git ref in this
-repository, so the ref must exist before `init` can fetch the module. The
-operator contract is to pin an immutable SemVer **tag** (e.g. `?ref=v0.3.0`) and
-bump it to move to a newer release, then run `terraform init -upgrade`. See
-`docs/module-versioning.md` for the release process.
-
-`main.tf` pins the latest release tag, `?ref=v0.3.0`.
-
-## CI validation
-
-This root is included in the `static-validate` roots in `.github/workflows/terraform-ci.yml`. `init`
-fetches the `aws-ecs` module from the Git source over the network (unlike the
-other roots, which use relative paths), so this root is the one place CI
-exercises the external git-source consumer contract end to end.
+For current deployments, pin a published IaC revision that supplies managed key
+custody, together with the Server image digest qualified with that revision.
+See [Module Versioning](../../../../docs/module-versioning.md).
