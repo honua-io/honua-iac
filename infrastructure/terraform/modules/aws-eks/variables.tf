@@ -516,6 +516,18 @@ variable "ingress_load_balancer_hostname" {
   nullable    = false
 }
 
+variable "ingress_tls_policy" {
+  description = "Optional AWS ELB TLS 1.3 security policy name (for example ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09) emitted as service.beta.kubernetes.io/aws-load-balancer-ssl-negotiation-policy in ingress_service_annotations when a managed domain is configured. Leave empty for controllers that do not accept TLS 1.3 policies."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = var.ingress_tls_policy == "" || can(regex("^ELBSecurityPolicy-TLS13-[A-Za-z0-9-]+$", var.ingress_tls_policy))
+    error_message = "ingress_tls_policy must be empty or an AWS ELB TLS 1.3 security policy name (for example ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09)."
+  }
+}
+
 # --- Database connection sizing (db-pool-sizing.tf; README: Database connection sizing) ---
 
 variable "db_max_connections_override" {

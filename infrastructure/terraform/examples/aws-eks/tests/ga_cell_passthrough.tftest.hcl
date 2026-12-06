@@ -229,3 +229,31 @@ run "standalone_gdal_hands_pinned_image_and_database_secret_to_chart" {
     error_message = "The EKS root must pass the native runtime, pinned image and externally populated database Secret to the chart."
   }
 }
+
+run "pqc_ingress_tls_policy_and_transcript_signing_passthrough" {
+  command = plan
+
+  variables {
+    domain_name        = "run-aws-eks-pqc.cert.demo.example.com"
+    route53_zone_id    = "Z0123456789ABCDEFGHIJ"
+    ingress_tls_policy = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
+    transcript_signing = {
+      key_id  = "approved-model-key"
+      key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000007"
+    }
+  }
+
+  assert {
+    condition = (
+      length(output.ingress_service_annotations) == 4 &&
+      output.ingress_service_annotations["service.beta.kubernetes.io/aws-load-balancer-ssl-negotiation-policy"] == "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09" &&
+      output.chart_transcript_signing.keyId == "approved-model-key" &&
+      output.chart_transcript_signing.keyArn == var.transcript_signing.key_arn &&
+      output.transcript_signing_environment_rendered["StudioAiProxy__TranscriptSigning__KeyId"] == "approved-model-key" &&
+      output.transcript_signing_environment_rendered["StudioAiProxy__TranscriptSigning__KeyArn"] == var.transcript_signing.key_arn &&
+      output.honua_server_environment["StudioAiProxy__TranscriptSigning__KeyArn"] == var.transcript_signing.key_arn &&
+      !contains(keys(output.chart_config_env), "StudioAiProxy__TranscriptSigning__KeyArn")
+    )
+    error_message = "The EKS root must pass ingress_tls_policy and transcript_signing through to module outputs without duplicating into chart_config_env."
+  }
+}

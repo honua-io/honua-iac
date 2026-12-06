@@ -17,20 +17,35 @@ locals {
 
   # Annotations for the chart's LoadBalancer Service: TLS on 443 with the
   # managed certificate, plain HTTP to the pods. Understood by both the in-tree
-  # cloud provider and the AWS Load Balancer Controller. chart_config_env sets
-  # SecurityHeaders__HstsHttpsOnly=false for this hop (handoff.tf): the server
-  # would otherwise omit Strict-Transport-Security because it sees HTTP.
-  ingress_service_annotations = local.use_managed_cert ? {
-    "service.beta.kubernetes.io/aws-load-balancer-ssl-cert"         = local.certificate_arn
-    "service.beta.kubernetes.io/aws-load-balancer-ssl-ports"        = "443"
-    "service.beta.kubernetes.io/aws-load-balancer-backend-protocol" = "http"
-  } : {}
+  # cloud provider and the AWS Load Balancer Controller. Setting
+  # ingress_tls_policy adds the AWS Load Balancer Controller TLS negotiation
+  # policy annotation (for example ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09).
+  # chart_config_env sets SecurityHeaders__HstsHttpsOnly=false for this hop
+  # (handoff.tf): the server would otherwise omit Strict-Transport-Security
+  # because it sees HTTP.
+  ingress_service_annotations = local.use_managed_cert ? merge(
+    {
+      "service.beta.kubernetes.io/aws-load-balancer-ssl-cert"         = local.certificate_arn
+      "service.beta.kubernetes.io/aws-load-balancer-ssl-ports"        = "443"
+      "service.beta.kubernetes.io/aws-load-balancer-backend-protocol" = "http"
+    },
+    var.ingress_tls_policy != "" ? {
+      "service.beta.kubernetes.io/aws-load-balancer-ssl-negotiation-policy" = var.ingress_tls_policy
+    } : {},
+  ) : {}
 }
 
 check "domain_inputs_paired" {
   assert {
     condition     = (var.domain_name == "") == (var.route53_zone_id == "")
     error_message = "domain_name and route53_zone_id must be set together; with only one of them no certificate or DNS record is managed."
+  }
+}
+
+check "ingress_tls_policy_requires_managed_domain" {
+  assert {
+    condition     = var.ingress_tls_policy == "" || local.use_managed_cert
+    error_message = "ingress_tls_policy is only emitted into ingress_service_annotations when domain_name and route53_zone_id are set together."
   }
 }
 

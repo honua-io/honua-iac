@@ -90,11 +90,12 @@ locals {
     local.bedrock_ai_environment,
   )
 
-  # Complete runtime environment, including Secrets Manager references and the
-  # managed key ARNs.
+  # Complete runtime environment, including Secrets Manager references, managed
+  # key ARNs, and optional Studio transcript signing identity.
   honua_server_environment = merge(
     local.secret_reference_environment,
     local.chart_config_env,
     local.managed_key_custody_environment,
+    local.transcript_signing_environment,
   )
 }

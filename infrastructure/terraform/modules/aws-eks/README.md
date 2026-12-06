@@ -142,6 +142,7 @@ containers use.
 | `Operations__Policy__Rules__<n>__<Field>` | `operations_policy_rules` |
 | `Cors__AllowedOrigins__<n>` | `cors_allowed_origins` |
 | `ControlPlane__Kubernetes__*` | always (image only when set) |
+| `StudioAiProxy__TranscriptSigning__KeyId` / `KeyArn` | `transcript_signing` set |
 
 ## Inputs (GA cell)
 
@@ -181,6 +182,8 @@ the names and semantics of `modules/aws-ecs` and `modules/aws-serverless`:
 | `public_base_url` | `""` | Public origin for server-built absolute links, rendered as `Public__BaseUrl`; overrides the domain. Absolute `http`/`https` URL. |
 | `subject_alternative_names` | `[]` | Extra certificate names. |
 | `ingress_load_balancer_hostname` | `""` | The chart's load balancer DNS name, on a second apply: creates the Route53 CNAME for `domain_name`. |
+| `ingress_tls_policy` | `""` | Optional AWS ELB TLS 1.3 security policy (for example `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`) emitted as `service.beta.kubernetes.io/aws-load-balancer-ssl-negotiation-policy` in `ingress_service_annotations` when a managed domain is configured. |
+| `transcript_signing` | `null` | Optional `{ key_id, key_arn }` for a dedicated AWS KMS `ML_DSA_65` Studio transcript signing key. Grants `kms:GetPublicKey` and `kms:Sign` (`ML_DSA_SHAKE_256`) on the server workload role only. |
 
 ## Custom domain
 
@@ -338,4 +341,5 @@ GA cell handoff:
 | `audit_chain_key_secret_arn` | harness / operator |
 | `domain_name`, `ingress_certificate_arn`, `ingress_service_annotations`, `domain_record_managed`, `honua_url` | chart Service, harness |
 | `chart_managed_keys` | Helm `security.managedKeys` |
+| `chart_transcript_signing`, `transcript_signing_environment_rendered` | Helm `security.transcriptSigning` (or `null` when unset) and server env diagnostics |
 | `chart_config_env`, `certificate_arn` (= `ingress_certificate_arn`), `db_connection_string` (sensitive) | release harness (`e2e/targets/aws_eks.py`) |
