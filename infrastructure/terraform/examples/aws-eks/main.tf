@@ -62,6 +62,8 @@ module "eks" {
   public_base_url                = var.public_base_url
   subject_alternative_names      = var.subject_alternative_names
   ingress_load_balancer_hostname = var.ingress_load_balancer_hostname
+  ingress_tls_policy             = var.ingress_tls_policy
+  transcript_signing             = var.transcript_signing
 
   enable_bedrock_ai          = var.enable_bedrock_ai
   bedrock_ai_model           = var.bedrock_ai_model

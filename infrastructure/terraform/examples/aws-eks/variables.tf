@@ -365,6 +365,13 @@ variable "ingress_load_balancer_hostname" {
   default     = ""
 }
 
+variable "ingress_tls_policy" {
+  description = "Optional AWS ELB TLS 1.3 security policy name (for example ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09) emitted as service.beta.kubernetes.io/aws-load-balancer-ssl-negotiation-policy in ingress_service_annotations when a managed domain is configured."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
 variable "enable_bedrock_ai" {
   description = "Grant the EKS server workload role bedrock:InvokeModel and InvokeModelWithResponseStream for one configured model. Off by default. The GP job role is not granted invoke."
   type        = bool
