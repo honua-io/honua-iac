@@ -174,7 +174,6 @@ the names and semantics of `modules/aws-ecs` and `modules/aws-serverless`:
 | `admin_password` | generated | Bootstrap admin password (root: `honua_admin_password`). |
 | `managed_key_custody` | Required | Two immutable AWS KMS key ARNs for the PostgreSQL operation key ring and saved connections. |
 | `secrets_kms_key_arn` | `""` | CMK for the module's secrets; empty uses `aws/secretsmanager` so a throwaway cluster strands no CMK. |
-| `redis_enabled` | `false` | Retired. The module rejects `true`. The example root also rejects `enable_redis = true` and any non-null `redis_node_type`. |
 | `audit_chain_key_secret_arn` / `_kms_key_arn` | `""` | Operator-owned audit hash-chain key; recommended (a check warns when empty). |
 | `operations_policy_rules` | `[]` | Ordered first-match-wins rules, same shape as aws-ecs; rendered as `Operations__Policy__Rules__<n>__<Field>`. Production denies every typed operation until a rule allows it. |
 | `cors_allowed_origins` | `[]` | Browser origins, same definition as aws-ecs; rendered as `Cors__AllowedOrigins__<n>`. |
@@ -302,11 +301,6 @@ set `server_max_replicas` and the keys join `chart_config_env` and
 `67 / (5 x 2) = 6` per pool (worst case 60 of 79 usable).
 
 **Upgrade note.** With `server_max_replicas` unset nothing changes.
-
-## Historical EKS cells
-
-Use the Terraform revision, chart version, and image digest recorded for the
-historical cell when replaying or tearing down an older Redis-backed deployment.
 
 ## Outputs
 

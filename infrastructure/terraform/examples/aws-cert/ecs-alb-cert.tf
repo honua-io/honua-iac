@@ -428,7 +428,7 @@ resource "aws_ecs_service" "cert_cutover" {
   network_configuration {
     subnets = module.honua.private_subnet_ids
     # Serving mode adds the module's Lambda security group, which the cert
-    # PostGIS and Redis security groups already admit.
+    # PostGIS security group already admits.
     security_groups  = local.ecs_alb_honua ? [aws_security_group.cert_cutover_ecs[0].id, module.honua.lambda_security_group_id] : [aws_security_group.cert_cutover_ecs[0].id]
     assign_public_ip = false
   }

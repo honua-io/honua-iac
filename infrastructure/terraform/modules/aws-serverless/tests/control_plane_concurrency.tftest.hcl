@@ -1,5 +1,5 @@
 # Control-plane concurrency (honua-release e2e-cloud-aws run 38125145738,
-# aws-serverless/redis-on): the scheduled-tick function exhausted RDS
+# aws-serverless): the scheduled-tick function exhausted RDS
 # ("53300: remaining connection slots are reserved", "PostGIS preflight check
 # failed ... Startup aborted"). EventBridge Scheduler fires one tick per kind,
 # each overlapping invocation started a new instance with its own pool, and
@@ -151,7 +151,6 @@ variables {
   image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
 
-  redis_enabled               = false
   enable_control_plane_events = true
   enable_gp_batch             = true
 }

@@ -130,7 +130,6 @@ variables {
   image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
 
-  redis_enabled               = false
   enable_gp_batch             = true
   db_additional_ingress_cidrs = ["203.0.113.10/32", "198.51.100.0/24"]
 }

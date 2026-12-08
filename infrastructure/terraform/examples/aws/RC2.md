@@ -12,7 +12,7 @@ This preset adds private-network PostGIS initialization, a CloudFront distributi
 that is the deployment's shared cache, and a static Console on that distribution.
 
 Use `bootstrap/aws-exec-identity` with the regenerated ECS manifest from this
-revision with `topology.static_console=true` (and `compute="ecs"`, `redis=false`,
+revision with `topology.static_console=true` (and `compute="ecs"`,
 `custom_domain=true`). `topology.static_console=true` is the switch for every
 CloudFront permission, with or without a Console: its feature manifest includes
 CloudFront distribution, cache policy, origin access control and function

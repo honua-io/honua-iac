@@ -40,14 +40,6 @@ variables {
   oidc_subjects     = ["repo:honua-io/honua-iac:environment:prod"]
 }
 
-run "redis_request_is_refused" {
-  command = plan
-  variables {
-    topology = { compute = "lambda", redis = true }
-  }
-  expect_failures = [var.topology]
-}
-
 run "ecs_default" {
   command = plan
 
@@ -74,7 +66,7 @@ run "ecs_default" {
   }
 
   assert {
-    condition     = output.deploy_identity_contract.topology.compute == "ecs" && !output.deploy_identity_contract.topology.redis && output.deploy_identity_contract.role_arn == "arn:aws:iam::123456789012:role/honua-prod-deploy"
+    condition     = output.deploy_identity_contract.topology.compute == "ecs" && output.deploy_identity_contract.role_arn == "arn:aws:iam::123456789012:role/honua-prod-deploy"
     error_message = "The deploy contract must name the default ECS topology and the role to assume."
   }
 
@@ -125,7 +117,7 @@ run "ecs_default" {
   }
 }
 
-run "ecs_without_redis" {
+run "ecs_exact_actions" {
   command = plan
 
   assert {
@@ -142,7 +134,6 @@ run "ecs_without_redis" {
   variables {
     topology = {
       compute = "ecs"
-      redis   = false
     }
   }
 
@@ -160,7 +151,7 @@ run "ecs_without_redis" {
         if statement.Sid == "CreateServiceLinkedRoles"
       ]).Condition.StringEquals["iam:AWSServiceName"]]), "elasticache.amazonaws.com")
     )
-    error_message = "ECS without redis must not grant ElastiCache actions or its service-linked role."
+    error_message = "ECS must not grant ElastiCache actions or its service-linked role."
   }
 }
 
@@ -222,7 +213,7 @@ run "eks" {
   }
 }
 
-run "lambda_without_redis" {
+run "lambda" {
   command = plan
 
   assert {
@@ -239,7 +230,6 @@ run "lambda_without_redis" {
   variables {
     topology = {
       compute = "lambda"
-      redis   = false
     }
   }
 
@@ -257,7 +247,7 @@ run "lambda_without_redis" {
         flatten([for statement in jsondecode(file("${path.module}/manifests/${id}.json")).iam_statements : statement.actions]),
       )
     ]))
-    error_message = "Lambda without redis must render exactly the iam-workload and aws-serverless manifest actions."
+    error_message = "Lambda must render exactly the iam-workload and aws-serverless manifest actions."
   }
 
   assert {
@@ -271,7 +261,7 @@ run "lambda_without_redis" {
       && length(replace(replace(replace(data.aws_iam_policy_document.deployment.json, " ", ""), "\n", ""), "\t", "")) <= 6144
       && length(replace(replace(replace(data.aws_iam_policy_document.deployment_workload.json, " ", ""), "\n", ""), "\t", "")) <= 6144
     )
-    error_message = "Lambda without redis has no ElastiCache, EKS, ECS, or Batch actions, and both policies fit the managed-policy quota."
+    error_message = "Lambda has no ElastiCache, EKS, ECS, or Batch actions, and both policies fit the managed-policy quota."
   }
 }
 

@@ -57,7 +57,7 @@
 #     and PreparedStatementCache PREPAREs repeated request SQL. PREPARE pins,
 #     and the pinned connection stays in the Npgsql pool of a frozen
 #     environment until the proxy reaps it (idle_client_timeout). honua-release
-#     e2e-cloud-aws run 40865466550 (aws-serverless/redis-on, db.t3.micro): the
+#     e2e-cloud-aws run 40865466550 (aws-serverless, db.t3.micro): the
 #     proxy's pinned count equalled its borrowed count all run (4 of 4 before
 #     load); the S9 demo burst took the API to 39 concurrent environments, every
 #     one of the proxy's 25 allowed database connections was pinned, borrow

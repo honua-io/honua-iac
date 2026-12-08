@@ -24,7 +24,6 @@ variable "topology" {
 
     compute       "ecs", "eks", or "lambda".
     static_console CloudFront static Console (ECS only). Off leaves CloudFront out.
-    redis         Must be false. Honua stores shared state in PostgreSQL.
     custom_domain ACM and Route 53 for a customer hostname. Off leaves both out.
     waf           WAFv2 web ACLs. Off leaves every wafv2 action out.
     gp_batch      AWS Batch for the serverless module, including custom-code
@@ -33,7 +32,6 @@ variable "topology" {
   type = object({
     compute        = string
     static_console = optional(bool, false)
-    redis          = optional(bool, false)
     custom_domain  = optional(bool, false)
     waf            = optional(bool, false)
     gp_batch       = optional(bool, false)
@@ -42,10 +40,6 @@ variable "topology" {
   validation {
     condition     = contains(["ecs", "eks", "lambda"], var.topology.compute)
     error_message = "topology.compute must be one of: ecs, eks, lambda."
-  }
-  validation {
-    condition     = !var.topology.redis
-    error_message = "Honua stores shared state in PostgreSQL. Omit topology.redis or set it to false."
   }
   validation {
     condition     = !var.topology.static_console || var.topology.compute == "ecs"

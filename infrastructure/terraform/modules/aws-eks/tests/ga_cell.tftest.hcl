@@ -367,16 +367,6 @@ run "existing_database_skips_rds" {
   }
 }
 
-run "rejects_redis_for_fresh_module" {
-  command = plan
-
-  variables {
-    redis_enabled = true
-  }
-
-  expect_failures = [var.redis_enabled]
-}
-
 run "gp_job_reads_server_secrets_restores_parity" {
   command = plan
 

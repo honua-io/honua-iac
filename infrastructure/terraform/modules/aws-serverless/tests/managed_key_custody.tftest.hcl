@@ -127,7 +127,6 @@ variables {
   image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
 
-
   audit_chain_key_secret_arn  = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
   enable_control_plane_events = true
   enable_gp_batch             = true
@@ -304,24 +303,6 @@ run "reject_local_master_key_environment" {
   command = plan
   variables { additional_env = { Security__ConnectionEncryption__MasterKey = "retired-local-key" } }
   expect_failures = [terraform_data.managed_key_custody_validation]
-}
-
-run "reject_redis_enabled" {
-  command = plan
-  variables { redis_enabled = true }
-  expect_failures = [var.redis_enabled]
-}
-
-run "reject_redis_connection_string" {
-  command = plan
-  variables { redis_connection_string = "redis.example.internal:6379,ssl=true" }
-  expect_failures = [var.redis_connection_string]
-}
-
-run "reject_redis_connection_cidrs" {
-  command = plan
-  variables { redis_connection_cidrs = ["10.0.0.0/16"] }
-  expect_failures = [var.redis_connection_cidrs]
 }
 
 run "reject_redis_environment_connection_string" {

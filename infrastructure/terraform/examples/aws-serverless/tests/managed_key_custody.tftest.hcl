@@ -145,21 +145,3 @@ run "deploy_contract_lists_the_audit_chain_key" {
     error_message = "The deploy contract must advertise the operator-owned audit-chain key."
   }
 }
-
-run "reject_redis_enabled" {
-  command = plan
-  variables { redis_enabled = true }
-  expect_failures = [var.redis_enabled]
-}
-
-run "reject_redis_connection_string" {
-  command = plan
-  variables { redis_connection_string = "redis.example.internal:6379,ssl=true" }
-  expect_failures = [var.redis_connection_string]
-}
-
-run "reject_redis_connection_cidrs" {
-  command = plan
-  variables { redis_connection_cidrs = ["10.0.0.0/16"] }
-  expect_failures = [var.redis_connection_cidrs]
-}

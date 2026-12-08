@@ -1,7 +1,7 @@
 # API Gateway access log fields that place a slow request's time
 # (honua-release e2e-cloud-aws run 40832719280).
 #
-# Three requests on the aws-serverless redis-off cell stalled 30 s and got the
+# Three requests on the aws-serverless cell stalled 30 s and got the
 # gateway's own 503 "Service Unavailable" (integration timeout). The access log
 # then carried only status 503 and integrationStatus 200, and the function's
 # log group had no "Task timed out", so whether the time went to a cold start,
@@ -102,7 +102,6 @@ variables {
 
   image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
-  redis_enabled  = false
 }
 
 run "access_log_places_the_time_of_a_request" {

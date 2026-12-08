@@ -53,18 +53,6 @@ variable "postgis_readiness_sleep_seconds" {
   default     = 10
 }
 
-variable "redis_enabled" {
-  description = "Honua uses PostgreSQL for shared state. Redis must be disabled."
-  type        = bool
-  default     = false
-  nullable    = false
-
-  validation {
-    condition     = !var.redis_enabled
-    error_message = "Honua data stacks use PostgreSQL. Set redis_enabled to false."
-  }
-}
-
 variable "tags" {
   description = "Additional tags for resources."
   type        = map(string)

@@ -1,7 +1,7 @@
 # Import background-job threshold (import_background_job_threshold_bytes).
 #
 # The release harness passes import_background_job_threshold_bytes=67108864 on
-# the Redis-on cells when the root declares it (honua-release#548, S10
+# its cells when the root declares it (honua-release#548, S10
 # large-import), so an upload between 64 MiB and the 100 MiB staging cap runs
 # as a background import. The root passes it to the module, which renders
 # Import__Limits__BackgroundJobThresholdBytes on every server process; null

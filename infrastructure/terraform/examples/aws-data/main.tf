@@ -13,7 +13,6 @@ module "data" {
   enable_postgis                  = var.enable_postgis
   postgis_readiness_max_attempts  = var.postgis_readiness_max_attempts
   postgis_readiness_sleep_seconds = var.postgis_readiness_sleep_seconds
-  redis_enabled                   = var.redis_enabled
   tags                            = var.tags
 }
 
