@@ -11,11 +11,7 @@ terraform init
 terraform plan -var-file=presets/small.tfvars.example
 ```
 
-Fresh deployments use PostgreSQL for durable Honua state. Terraform rejects
-Redis provisioning, external Redis endpoints and Redis egress CIDRs. For a
-stack created by an earlier Redis-enabled revision, retain that revision and
-its exact inputs and state for teardown. Provision a fresh stack in separate
-state. See [existing Redis deployments](../../modules/aws-serverless/README.md#existing-deployments-that-use-redis).
+Honua stores durable state in PostgreSQL.
 
 ## Agent handoff
 

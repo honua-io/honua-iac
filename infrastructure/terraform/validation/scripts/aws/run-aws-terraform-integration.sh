@@ -2610,11 +2610,6 @@ cleanup() {
 
 main() {
   parse_args "$@"
-  if [[ "${TF_VAR_redis_enabled:-false}" != "false" ]]; then
-    log_error "Redis is retired. Omit TF_VAR_redis_enabled or set it to false."
-    exit 1
-  fi
-  unset TF_VAR_redis_enabled
   apply_aot_mode
   validate_requested_images
   validate_ecs_canary_inputs

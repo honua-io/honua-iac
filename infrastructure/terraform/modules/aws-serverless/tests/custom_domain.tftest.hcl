@@ -112,7 +112,6 @@ variables {
 
   image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
-  redis_enabled  = false
 }
 
 run "no_domain_creates_nothing_and_keeps_execute_api" {

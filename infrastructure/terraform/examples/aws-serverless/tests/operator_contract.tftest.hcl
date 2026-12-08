@@ -146,7 +146,6 @@ variables {
   honua_admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
   # checkov:skip=CKV_SECRET_6: Synthetic test-only database password.
   db_password                = "Synthetic-Terraform-Test-Db-4721aA1"
-  redis_enabled              = false
   enable_postgis             = false
   audit_chain_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:operator-audit-chain-AbC123"
   operator_contract_identity = {

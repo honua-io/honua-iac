@@ -11,11 +11,3 @@ mock_provider "null" {}
 run "postgresql_data_stack" {
   command = plan
 }
-
-run "reject_retired_cache" {
-  command = plan
-  variables {
-    redis_enabled = true
-  }
-  expect_failures = [var.redis_enabled]
-}

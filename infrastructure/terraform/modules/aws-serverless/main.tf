@@ -400,7 +400,7 @@ locals {
   # measures the variables as a JSON object: every key and value plus six bytes
   # of quoting and separators per entry and the two braces. That formula
   # reproduces exactly the 4118 bytes Lambda measured for honua-release
-  # e2e-cloud-aws run 38046060497 (aws-serverless/redis-on). The function
+  # e2e-cloud-aws run 38046060497 (aws-serverless). The function
   # resources assert it at plan time.
   #
   # Some values are unknown on a first plan: a secret ARN's random suffix and a

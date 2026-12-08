@@ -172,47 +172,6 @@ variable "audit_chain_key_secret_arn" {
   nullable    = false
 }
 
-# Keep retired inputs declared so Terraform can reject legacy Redis settings during planning.
-# tflint-ignore: terraform_unused_declarations
-variable "redis_enabled" {
-  description = "Retired input. Omit this setting or leave it at its default."
-  type        = bool
-  default     = false
-  nullable    = false
-
-  validation {
-    condition     = var.redis_enabled == false
-    error_message = "Provisioning Redis is unsupported for AWS serverless. Use PostgreSQL for durable Honua state."
-  }
-}
-
-# tflint-ignore: terraform_unused_declarations
-variable "redis_connection_string" {
-  description = "Retired input. Omit this setting or leave it at its default."
-  type        = string
-  default     = ""
-  nullable    = false
-  sensitive   = true
-
-  validation {
-    condition     = var.redis_connection_string == ""
-    error_message = "An external Redis endpoint is unsupported for AWS serverless. Use PostgreSQL for durable Honua state."
-  }
-}
-
-# tflint-ignore: terraform_unused_declarations
-variable "redis_connection_cidrs" {
-  description = "Retired input. Omit this setting or leave it at its default."
-  type        = list(string)
-  default     = []
-  nullable    = false
-
-  validation {
-    condition     = length(var.redis_connection_cidrs) == 0
-    error_message = "Redis egress CIDRs are unsupported for AWS serverless. Remove redis_connection_cidrs."
-  }
-}
-
 variable "migration_image" {
   description = "Optional preview image derived from the exact serving Lambda image with docker/Dockerfile.migration-lambda. Must be digest-pinned in the same ECR repository. Enables isolated schema initialization and receipt verification before serving deployment. No matching public migration artifact is currently qualified; leave null for existing installs."
   type        = string

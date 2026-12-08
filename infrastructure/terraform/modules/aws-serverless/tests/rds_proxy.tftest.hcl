@@ -166,7 +166,6 @@ variables {
   # checkov:skip=CKV_SECRET_6: Synthetic test-only database password for mocked providers, not a credential.
   db_password = "Synthetic-Terraform-Test-Db-Password-1"
 
-  redis_enabled               = false
   enable_control_plane_events = true
   enable_gp_batch             = true
 }

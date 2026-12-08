@@ -36,7 +36,6 @@ locals {
     Environment                = var.environment
     HonuaTopologyStaticConsole = var.topology.static_console ? "true" : "false"
     HonuaTopologyCompute       = var.topology.compute
-    HonuaTopologyRedis         = var.topology.redis ? "true" : "false"
     HonuaTopologyCustomDomain  = var.topology.custom_domain ? "true" : "false"
     HonuaTopologyWaf           = var.topology.waf ? "true" : "false"
     HonuaTopologyGpBatch       = var.topology.gp_batch ? "true" : "false"
@@ -735,7 +734,7 @@ locals {
     topology = {
       compute        = var.topology.compute
       static_console = var.topology.static_console
-      redis          = var.topology.redis
+      redis          = false
       custom_domain  = var.topology.custom_domain
       waf            = var.topology.waf
       gp_batch       = var.topology.gp_batch

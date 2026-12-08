@@ -130,8 +130,6 @@ variables {
   honua_image_uri      = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   honua_admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
 
-  redis_enabled = false
-
 }
 
 override_resource {

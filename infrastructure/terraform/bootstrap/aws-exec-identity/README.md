@@ -166,8 +166,8 @@ remaining work.
 
 Set `topology.compute` to `ecs`, `eks`, or `lambda`. The optional features
 `static_console` (ECS only), `custom_domain`, `waf`, and `gp_batch` default to false.
-Honua stores shared state in PostgreSQL. Every deployment role excludes
-ElastiCache, and planning with `topology.redis=true` fails.
+Honua stores shared state in PostgreSQL, and every deployment role excludes
+ElastiCache. The contract's `topology.redis` is always `false`.
 The deployment policy combines the action manifests selected for that shape, assembled by
 `infrastructure/terraform/validation/scripts/aws/generate-deploy-identity-manifests.py`.
 Service actions are exact IAM actions, split so

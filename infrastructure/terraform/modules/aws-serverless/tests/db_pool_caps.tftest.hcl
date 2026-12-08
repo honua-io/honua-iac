@@ -1,5 +1,5 @@
 # Database pool caps (honua-release e2e-cloud-aws run 38107383082,
-# aws-serverless/redis-on): every warm Lambda instance and GP Batch job opened
+# aws-serverless): every warm Lambda instance and GP Batch job opened
 # its own Npgsql pools with the server's defaults (MaxConnectionPoolSize 200,
 # MinConnectionPoolSize 20), and the db.t3.micro ran out of slots
 # ("53300: remaining connection slots are reserved").
@@ -131,7 +131,6 @@ variables {
   image          = "123456789012.dkr.ecr.us-east-1.amazonaws.com/honua-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   admin_password = "Synthetic-Terraform-Test-Admin-4721!aA1"
 
-  redis_enabled               = false
   enable_control_plane_events = true
   enable_gp_batch             = true
 }

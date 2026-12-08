@@ -429,18 +429,6 @@ variable "audit_chain_key_secret_arn" {
   }
 }
 
-variable "redis_enabled" {
-  description = "Retired input. Fresh Honua EKS deployments require PostgreSQL shared state."
-  type        = bool
-  default     = false
-  nullable    = false
-
-  validation {
-    condition     = !var.redis_enabled
-    error_message = "redis_enabled must be false. Fresh Honua EKS deployments use PostgreSQL shared state."
-  }
-}
-
 # --- Operation policy -----------------------------------------------------------
 
 variable "operations_policy_rules" {

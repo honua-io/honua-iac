@@ -78,7 +78,7 @@ run "guardrail_denies_are_present" {
     error_message = "The apply role must never delete the database, the data bucket, the VPC or the zone."
   }
 
-  # A secret the demo stack removes (honua-demo-demo/redis-connection) is
+  # A secret the demo stack removes (under honua-demo-demo/) is
   # deleted by the apply; anything outside the demo prefixes is not.
   assert {
     condition = (

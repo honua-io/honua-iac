@@ -153,41 +153,15 @@ run "postgresql_cell_second_apply_with_load_balancer" {
   command = plan
 
   variables {
-    enable_redis                   = false
     domain_name                    = "run-aws-eks-postgresql.cert.demo.example.com"
     route53_zone_id                = "Z0123456789ABCDEFGHIJ"
     ingress_load_balancer_hostname = "a1b2c3-123456789.us-east-1.elb.amazonaws.com"
   }
 
   assert {
-    condition     = !contains(keys(output.honua_server_environment), "ConnectionStrings__redis")
-    error_message = "An explicit retired false flag leaves the PostgreSQL environment unchanged."
-  }
-
-  assert {
     condition     = output.domain_record_managed && output.honua_url == "https://run-aws-eks-postgresql.cert.demo.example.com"
     error_message = "The second apply points the cell domain at the chart's load balancer."
   }
-}
-
-run "rejects_redis_for_fresh_example" {
-  command = plan
-
-  variables {
-    enable_redis = true
-  }
-
-  expect_failures = [var.enable_redis]
-}
-
-run "rejects_retired_redis_node_type" {
-  command = plan
-
-  variables {
-    redis_node_type = "cache.t3.micro"
-  }
-
-  expect_failures = [var.redis_node_type]
 }
 
 run "bedrock_opus_reaches_the_server_environment" {

@@ -527,31 +527,6 @@ variable "file_storage_aws_s3_key_prefix" {
   nullable    = false
 }
 
-variable "redis_connection_string" {
-  description = "Retired input. Omit this setting or leave it at its default."
-  type        = string
-  default     = ""
-  nullable    = false
-  sensitive   = true
-
-  validation {
-    condition     = var.redis_connection_string == ""
-    error_message = "An external Redis endpoint is unsupported for AWS serverless. Use PostgreSQL for durable Honua state."
-  }
-}
-
-variable "redis_connection_cidrs" {
-  description = "Retired input. Omit this setting or leave it at its default."
-  type        = list(string)
-  default     = []
-  nullable    = false
-
-  validation {
-    condition     = length(var.redis_connection_cidrs) == 0
-    error_message = "Redis egress CIDRs are unsupported for AWS serverless. Remove redis_connection_cidrs."
-  }
-}
-
 variable "additional_allowed_hosts" {
   description = "Extra host patterns the server accepts besides the API Gateway domain (HostValidation__AllowedHosts__N), e.g. \"*.lambda-url.<region>.on.aws\" when a Function URL fronts the alias."
   type        = list(string)
@@ -579,18 +554,6 @@ variable "audit_chain_key_secret_arn" {
   validation {
     condition     = var.audit_chain_key_secret_arn == "" || can(regex("^arn:aws[a-z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$", var.audit_chain_key_secret_arn))
     error_message = "audit_chain_key_secret_arn must be a complete Secrets Manager secret ARN (including its six-character suffix), not key material, a wildcard, or a JSON-key selector."
-  }
-}
-
-variable "redis_enabled" {
-  description = "Retired input. Omit this setting or leave it at its default."
-  type        = bool
-  default     = false
-  nullable    = false
-
-  validation {
-    condition     = var.redis_enabled == false
-    error_message = "Provisioning Redis is unsupported for AWS serverless. Use PostgreSQL for durable Honua state."
   }
 }
 

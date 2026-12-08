@@ -907,17 +907,6 @@ drop them when it moves to a module revision with this change, and set
 `lambda_db_max_pool_size` only to pin a value. honua-demo-infra pins module
 ref `e02ed05` deliberately; the bump is a separate demo-infra PR.
 
-## Existing deployments that use Redis
-
-The current module accepts only the disabled defaults for `redis_enabled`,
-`redis_connection_string` and `redis_connection_cidrs`. Supplying a Redis
-connection string through `additional_env` also fails validation.
-
-For an existing Redis-backed stack, keep the exact Terraform revision, image,
-state and inputs that provisioned it for rollback or teardown. Use separate
-state for a fresh installation. Review the plan before applying any retained
-configuration so its changes match the intended rollback or teardown.
-
 ## Database connection budget
 
 Every process that runs the server opens its own PostgreSQL connection pools:
@@ -1137,7 +1126,7 @@ runs `PREPARE` on one pooled connection about 5 s after start, and
 environment keeps that pinned connection in its pool until the proxy reaps it
 (`rds_proxy_idle_client_timeout_seconds`), so the proxy can serve no more API
 environments than it has database connections. On honua-release e2e-cloud-aws
-historical run 40865466550 (aws-serverless/redis-on, db.t3.micro) the proxy's pinned
+historical run 40865466550 (aws-serverless, db.t3.micro) the proxy's pinned
 count equalled its borrowed count all run; a demo burst took the API to 39
 concurrent environments, all 25 allowed database connections were pinned,
 `DatabaseConnectionsBorrowLatency` reached 29 s, API invocations and inits hit

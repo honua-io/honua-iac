@@ -1,5 +1,5 @@
 # Lambda environment budget (honua-release e2e-cloud-aws run 38046060497,
-# aws-serverless/redis-on, iac 57b9417): CreateFunction failed with
+# aws-serverless, iac 57b9417): CreateFunction failed with
 # "environment variables ... exceeded the 4KB limit. Measured size: 4118 bytes"
 # once the audit-chain key reference joined Redis, the key-ring certificate and
 # GP Batch. Lambda's 4 KB cap covers every key and value and is hard.

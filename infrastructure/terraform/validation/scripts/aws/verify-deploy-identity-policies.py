@@ -26,9 +26,9 @@ REPO = Path(__file__).resolve().parents[5]
 MANIFEST_DIR = REPO / "infrastructure" / "terraform" / "bootstrap" / "aws-exec-identity" / "manifests"
 REQUIRED_RUNS = (
     "ecs_default",
-    "ecs_without_redis",
+    "ecs_exact_actions",
     "eks",
-    "lambda_without_redis",
+    "lambda",
     "lambda_with_domain",
 )
 ACCOUNT = "123456789012"
