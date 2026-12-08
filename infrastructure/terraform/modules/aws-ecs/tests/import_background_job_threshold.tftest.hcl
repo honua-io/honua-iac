@@ -2,8 +2,7 @@
 #
 # honua-server hands an upload larger than Import:Limits:BackgroundJobThresholdBytes
 # (default 100 MiB) to a background job instead of importing it inline. The
-# release harness lowers it on its cells (honua-release#548, S10
-# large-import). The module renders the key only when the input is set, on
+# release harness lowers it on its cells (S10 large-import). The module renders the key only when the input is set, on
 # the primary and canary containers; null keeps the server default.
 
 mock_provider "aws" {
