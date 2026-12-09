@@ -95,6 +95,8 @@ locals {
   dev_change_sets = "arn:aws:cloudformation:${coalesce(var.dev_stack_region, "unset")}:${local.account_id}:changeSet/honua-auto-update-*/*"
   dev_region_arn  = "${coalesce(var.dev_stack_region, "unset")}:${local.account_id}"
   dev_iam_arn     = "arn:aws:iam::${local.account_id}"
+  # Every write happens only inside a CloudFormation operation on the caller's credentials, never as a direct call.
+  through_cloudformation = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["cloudformation.amazonaws.com"] } }
 
   # One statement per Bedrock role: the model-ID prefixes its workflow selects,
   # as foundation models and as this account's US inference profiles.
@@ -156,63 +158,74 @@ locals {
       Action   = ["cloudformation:SetStackPolicy", "cloudformation:UpdateTerminationProtection"]
       Resource = [local.dev_stack_arn]
       }, {
-      Sid      = "RegisterServerTaskDefinitions"
+      Sid      = "ReadServerRollout"
       Effect   = "Allow"
-      Action   = ["ecs:RegisterTaskDefinition", "ecs:DeregisterTaskDefinition", "ecs:DescribeTaskDefinition"]
+      Action   = ["ecs:DescribeTaskDefinition", "batch:DescribeJobDefinitions", "elasticloadbalancing:DescribeTargetHealth"]
       Resource = ["*"]
       }, {
-      Sid       = "TagRegisteredTaskDefinitions"
+      Sid      = "ReadDevServiceAndTasks"
+      Effect   = "Allow"
+      Action   = ["ecs:DescribeServices", "ecs:DescribeTasks"]
+      Resource = ["arn:aws:ecs:${local.dev_region_arn}:service/${local.dev_stack}-*/${local.dev_stack}-*", "arn:aws:ecs:${local.dev_region_arn}:task/${local.dev_stack}-*/*"]
+      }, {
+      Sid       = "RegisterServerTaskDefinitionsThroughCloudFormation"
       Effect    = "Allow"
-      Action    = ["ecs:TagResource"]
+      Action    = ["ecs:RegisterTaskDefinition", "ecs:DeregisterTaskDefinition"]
       Resource  = ["*"]
-      Condition = { StringEquals = { "ecs:CreateAction" = "RegisterTaskDefinition" } }
+      Condition = local.through_cloudformation
       }, {
-      Sid      = "RollOutDevService"
+      Sid      = "TagRegisteredTaskDefinitionsThroughCloudFormation"
       Effect   = "Allow"
-      Action   = ["ecs:UpdateService", "ecs:DescribeServices"]
-      Resource = ["arn:aws:ecs:${local.dev_region_arn}:service/${local.dev_stack}-*/${local.dev_stack}-*"]
+      Action   = ["ecs:TagResource"]
+      Resource = ["*"]
+      Condition = merge(local.through_cloudformation, {
+        StringEquals = { "ecs:CreateAction" = "RegisterTaskDefinition" }
+      })
       }, {
-      Sid      = "ReadDevTasks"
-      Effect   = "Allow"
-      Action   = ["ecs:DescribeTasks"]
-      Resource = ["arn:aws:ecs:${local.dev_region_arn}:task/${local.dev_stack}-*/*"]
+      Sid       = "RollOutDevServiceThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["ecs:UpdateService"]
+      Resource  = ["arn:aws:ecs:${local.dev_region_arn}:service/${local.dev_stack}-*/${local.dev_stack}-*"]
+      Condition = local.through_cloudformation
       }, {
-      Sid    = "PassDevTaskRoles"
+      Sid    = "PassDevTaskRolesThroughCloudFormation"
       Effect = "Allow"
       Action = ["iam:PassRole"]
       Resource = [for role in ["TaskRole", "ExecutionRole", "BatchJobRole", "BatchExecutionRole"] :
       "${local.dev_iam_arn}:role/${local.dev_stack}-${role}-*"]
-      Condition = { StringEquals = { "iam:PassedToService" = ["ecs-tasks.amazonaws.com", "batch.amazonaws.com"] } }
+      Condition = merge(local.through_cloudformation, {
+        StringEquals = { "iam:PassedToService" = ["ecs-tasks.amazonaws.com", "batch.amazonaws.com"] }
+      })
       }, {
-      Sid      = "RegisterBatchJobDefinitions"
-      Effect   = "Allow"
-      Action   = ["batch:RegisterJobDefinition", "batch:DeregisterJobDefinition", "batch:TagResource"]
-      Resource = ["arn:aws:batch:${local.dev_region_arn}:job-definition/*"]
+      # CloudFormation names an unnamed job definition <LogicalId>-<suffix>, without the stack name.
+      Sid       = "RegisterBatchJobDefinitionsThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["batch:RegisterJobDefinition", "batch:DeregisterJobDefinition", "batch:TagResource"]
+      Resource  = ["arn:aws:batch:${local.dev_region_arn}:job-definition/BatchDefinition-*"]
+      Condition = local.through_cloudformation
       }, {
-      Sid      = "DescribeBatchJobDefinitions"
+      Sid      = "ReadStackRuntimePolicies"
       Effect   = "Allow"
-      Action   = ["batch:DescribeJobDefinitions"]
-      Resource = ["*"]
+      Action   = ["iam:GetRolePolicy", "iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions"]
+      Resource = ["${local.dev_iam_arn}:role/${local.dev_stack}-TaskRole-*", "${local.dev_iam_arn}:policy/${local.dev_stack}-BatchSubmitPolicy-*"]
       }, {
-      Sid      = "UpdateOperationsPolicy"
-      Effect   = "Allow"
-      Action   = ["iam:GetRolePolicy", "iam:PutRolePolicy"]
-      Resource = ["${local.dev_iam_arn}:role/${local.dev_stack}-TaskRole-*"]
+      Sid       = "UpdateOperationsPolicyThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["iam:PutRolePolicy"]
+      Resource  = ["${local.dev_iam_arn}:role/${local.dev_stack}-TaskRole-*"]
+      Condition = local.through_cloudformation
       }, {
-      Sid      = "UpdateBatchSubmitPolicy"
-      Effect   = "Allow"
-      Action   = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions", "iam:CreatePolicyVersion", "iam:DeletePolicyVersion"]
-      Resource = ["${local.dev_iam_arn}:policy/${local.dev_stack}-BatchSubmitPolicy-*"]
+      Sid       = "UpdateBatchSubmitPolicyThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["iam:CreatePolicyVersion", "iam:DeletePolicyVersion"]
+      Resource  = ["${local.dev_iam_arn}:policy/${local.dev_stack}-BatchSubmitPolicy-*"]
+      Condition = local.through_cloudformation
       }, {
-      Sid      = "InvokePreUpgradeSnapshot"
-      Effect   = "Allow"
-      Action   = ["lambda:InvokeFunction"]
-      Resource = ["arn:aws:lambda:${local.dev_region_arn}:function:${local.dev_stack}-PrefixLookupFunction-*"]
-      }, {
-      Sid      = "ReadTargetHealth"
-      Effect   = "Allow"
-      Action   = ["elasticloadbalancing:DescribeTargetHealth"]
-      Resource = ["*"]
+      Sid       = "InvokePreUpgradeSnapshotThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["lambda:InvokeFunction"]
+      Resource  = ["arn:aws:lambda:${local.dev_region_arn}:function:${local.dev_stack}-PrefixLookupFunction-*"]
+      Condition = local.through_cloudformation
     }]
   }
 }

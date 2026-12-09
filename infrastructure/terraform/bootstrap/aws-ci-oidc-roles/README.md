@@ -40,21 +40,20 @@ stack's `<stack>-<LogicalId>-*` resources:
   read and set its stack policy, turn termination protection on, and create,
   describe, execute and delete change sets named `honua-auto-update-*`. It
   cannot create, update or delete a stack directly.
-- ECS: register, deregister and describe task definitions (no resource-level
-  support), tag one only while registering it, update and describe the
-  stack's service, and describe its tasks.
-- Pass only the stack's task, execution and Batch roles, to ECS tasks or Batch.
-- Batch: register, deregister and tag job definitions in that Region; describe
-  them.
-- IAM writes limited to what the change set rewrites: the inline policy on the
-  stack's `TaskRole` (`OpsRuntimePolicy`) and new versions of its
-  `BatchSubmitPolicy`.
-- Invoke the stack's `PrefixLookupFunction`, which takes the pre-upgrade
-  database snapshot under its own role.
-- Read target health (no resource-level support).
+- Reads the workflow makes itself: the stack's service and tasks, task and job
+  definitions, and target health.
+- Writes only through CloudFormation (`aws:CalledVia` is
+  `cloudformation.amazonaws.com`), never as a direct call: register and
+  deregister task definitions and tag them while registering, update the
+  stack's service, pass its task, execution and Batch roles to ECS tasks or
+  Batch, register and deregister `BatchDefinition-*` job definitions
+  (CloudFormation leaves the stack name out of a generated job definition name),
+  put the `TaskRole` inline policy (`OpsRuntimePolicy`), version its
+  `BatchSubmitPolicy`, and invoke its `PrefixLookupFunction`, which takes the
+  pre-upgrade database snapshot under its own role.
 
 It has no Secrets Manager, SSM, RDS, S3 or KMS rights and no stack delete.
-Control of the dev stack's service is control of its runtime (a task
+A change set on the dev stack still controls its runtime (a task
 definition runs with the stack's task role), so the role is named for one
 non-customer stack and nothing else. `sts:GetCallerIdentity` needs no grant.
 Its environment should allow trunk only, plus the honua-marketplace repository

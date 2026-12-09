@@ -312,28 +312,38 @@ run "dev_stack_role_changes_only_the_named_stack_image" {
       Action   = ["cloudformation:SetStackPolicy", "cloudformation:UpdateTerminationProtection"]
       Resource = ["arn:aws:cloudformation:us-west-2:123456789012:stack/honua-dev/*"]
       }, {
-      Sid      = "RegisterServerTaskDefinitions"
+      Sid      = "ReadServerRollout"
       Effect   = "Allow"
-      Action   = ["ecs:RegisterTaskDefinition", "ecs:DeregisterTaskDefinition", "ecs:DescribeTaskDefinition"]
+      Action   = ["ecs:DescribeTaskDefinition", "batch:DescribeJobDefinitions", "elasticloadbalancing:DescribeTargetHealth"]
       Resource = ["*"]
       }, {
-      Sid       = "TagRegisteredTaskDefinitions"
+      Sid      = "ReadDevServiceAndTasks"
+      Effect   = "Allow"
+      Action   = ["ecs:DescribeServices", "ecs:DescribeTasks"]
+      Resource = ["arn:aws:ecs:us-west-2:123456789012:service/honua-dev-*/honua-dev-*", "arn:aws:ecs:us-west-2:123456789012:task/honua-dev-*/*"]
+      }, {
+      Sid       = "RegisterServerTaskDefinitionsThroughCloudFormation"
       Effect    = "Allow"
-      Action    = ["ecs:TagResource"]
+      Action    = ["ecs:RegisterTaskDefinition", "ecs:DeregisterTaskDefinition"]
       Resource  = ["*"]
-      Condition = { StringEquals = { "ecs:CreateAction" = "RegisterTaskDefinition" } }
+      Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["cloudformation.amazonaws.com"] } }
       }, {
-      Sid      = "RollOutDevService"
+      Sid      = "TagRegisteredTaskDefinitionsThroughCloudFormation"
       Effect   = "Allow"
-      Action   = ["ecs:UpdateService", "ecs:DescribeServices"]
-      Resource = ["arn:aws:ecs:us-west-2:123456789012:service/honua-dev-*/honua-dev-*"]
+      Action   = ["ecs:TagResource"]
+      Resource = ["*"]
+      Condition = {
+        "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["cloudformation.amazonaws.com"] }
+        StringEquals               = { "ecs:CreateAction" = "RegisterTaskDefinition" }
+      }
       }, {
-      Sid      = "ReadDevTasks"
-      Effect   = "Allow"
-      Action   = ["ecs:DescribeTasks"]
-      Resource = ["arn:aws:ecs:us-west-2:123456789012:task/honua-dev-*/*"]
+      Sid       = "RollOutDevServiceThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["ecs:UpdateService"]
+      Resource  = ["arn:aws:ecs:us-west-2:123456789012:service/honua-dev-*/honua-dev-*"]
+      Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["cloudformation.amazonaws.com"] } }
       }, {
-      Sid    = "PassDevTaskRoles"
+      Sid    = "PassDevTaskRolesThroughCloudFormation"
       Effect = "Allow"
       Action = ["iam:PassRole"]
       Resource = [
@@ -342,37 +352,39 @@ run "dev_stack_role_changes_only_the_named_stack_image" {
         "arn:aws:iam::123456789012:role/honua-dev-BatchJobRole-*",
         "arn:aws:iam::123456789012:role/honua-dev-BatchExecutionRole-*",
       ]
-      Condition = { StringEquals = { "iam:PassedToService" = ["ecs-tasks.amazonaws.com", "batch.amazonaws.com"] } }
+      Condition = {
+        "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["cloudformation.amazonaws.com"] }
+        StringEquals               = { "iam:PassedToService" = ["ecs-tasks.amazonaws.com", "batch.amazonaws.com"] }
+      }
       }, {
-      Sid      = "RegisterBatchJobDefinitions"
-      Effect   = "Allow"
-      Action   = ["batch:RegisterJobDefinition", "batch:DeregisterJobDefinition", "batch:TagResource"]
-      Resource = ["arn:aws:batch:us-west-2:123456789012:job-definition/*"]
+      Sid       = "RegisterBatchJobDefinitionsThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["batch:RegisterJobDefinition", "batch:DeregisterJobDefinition", "batch:TagResource"]
+      Resource  = ["arn:aws:batch:us-west-2:123456789012:job-definition/BatchDefinition-*"]
+      Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["cloudformation.amazonaws.com"] } }
       }, {
-      Sid      = "DescribeBatchJobDefinitions"
+      Sid      = "ReadStackRuntimePolicies"
       Effect   = "Allow"
-      Action   = ["batch:DescribeJobDefinitions"]
-      Resource = ["*"]
+      Action   = ["iam:GetRolePolicy", "iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions"]
+      Resource = ["arn:aws:iam::123456789012:role/honua-dev-TaskRole-*", "arn:aws:iam::123456789012:policy/honua-dev-BatchSubmitPolicy-*"]
       }, {
-      Sid      = "UpdateOperationsPolicy"
-      Effect   = "Allow"
-      Action   = ["iam:GetRolePolicy", "iam:PutRolePolicy"]
-      Resource = ["arn:aws:iam::123456789012:role/honua-dev-TaskRole-*"]
+      Sid       = "UpdateOperationsPolicyThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["iam:PutRolePolicy"]
+      Resource  = ["arn:aws:iam::123456789012:role/honua-dev-TaskRole-*"]
+      Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["cloudformation.amazonaws.com"] } }
       }, {
-      Sid      = "UpdateBatchSubmitPolicy"
-      Effect   = "Allow"
-      Action   = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions", "iam:CreatePolicyVersion", "iam:DeletePolicyVersion"]
-      Resource = ["arn:aws:iam::123456789012:policy/honua-dev-BatchSubmitPolicy-*"]
+      Sid       = "UpdateBatchSubmitPolicyThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["iam:CreatePolicyVersion", "iam:DeletePolicyVersion"]
+      Resource  = ["arn:aws:iam::123456789012:policy/honua-dev-BatchSubmitPolicy-*"]
+      Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["cloudformation.amazonaws.com"] } }
       }, {
-      Sid      = "InvokePreUpgradeSnapshot"
-      Effect   = "Allow"
-      Action   = ["lambda:InvokeFunction"]
-      Resource = ["arn:aws:lambda:us-west-2:123456789012:function:honua-dev-PrefixLookupFunction-*"]
-      }, {
-      Sid      = "ReadTargetHealth"
-      Effect   = "Allow"
-      Action   = ["elasticloadbalancing:DescribeTargetHealth"]
-      Resource = ["*"]
+      Sid       = "InvokePreUpgradeSnapshotThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["lambda:InvokeFunction"]
+      Resource  = ["arn:aws:lambda:us-west-2:123456789012:function:honua-dev-PrefixLookupFunction-*"]
+      Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["cloudformation.amazonaws.com"] } }
     }]
     error_message = "The dev stack role holds only what an image-only change set on the named stack calls."
   }
@@ -383,6 +395,15 @@ run "dev_stack_role_changes_only_the_named_stack_image" {
       length([for action in statement.Action : action if can(regex("^(secretsmanager|rds|s3|kms|ssm):|^cloudformation:(DeleteStack|UpdateStack|CreateStack)$", action))]) == 0
     ])
     error_message = "The dev stack role must not read secrets, write RDS, S3, KMS or SSM, or create, update or delete stacks directly."
+  }
+
+  assert {
+    condition = alltrue([
+      for statement in jsondecode(aws_iam_role_policy.grant["dev-stack-update"].policy).Statement :
+      try(statement.Condition["ForAnyValue:StringEquals"]["aws:CalledVia"], []) == ["cloudformation.amazonaws.com"]
+      if length([for action in statement.Action : action if can(regex(":(Put|Create|Delete|Register|Deregister|Update|Tag|Pass|Invoke)", action)) && !startswith(action, "cloudformation:")]) > 0
+    ])
+    error_message = "Every non-CloudFormation write must happen only through CloudFormation (aws:CalledVia)."
   }
 
   assert {
