@@ -257,3 +257,164 @@ run "reject_invalid_template_bucket" {
   }
   expect_failures = [var.launch_stack_template_bucket]
 }
+
+run "no_dev_stack_role_until_the_stack_is_named" {
+  command = plan
+
+  assert {
+    condition     = !contains(keys(module.oidc), "dev-stack-update")
+    error_message = "Without dev_stack_name there must be no dev stack update role."
+  }
+}
+
+run "dev_stack_role_changes_only_the_named_stack_image" {
+  command = plan
+  variables {
+    dev_stack_name   = "honua-dev"
+    dev_stack_region = "us-west-2"
+  }
+
+  override_data {
+    target = module.oidc["dev-stack-update"].data.aws_caller_identity.current
+    values = { account_id = "123456789012", arn = "arn:aws:iam::123456789012:user/t", user_id = "AIDATEST" }
+  }
+
+  override_data {
+    target = module.oidc["dev-stack-update"].data.aws_region.current
+    values = { name = "us-east-1", id = "us-east-1" }
+  }
+
+  assert {
+    condition = jsondecode(module.oidc["dev-stack-update"].trust_policy_json).Statement[0].Condition == {
+      StringEquals = {
+        "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+        "token.actions.githubusercontent.com:sub" = "repo:honua-io/honua-marketplace:environment:dev-stack-update"
+      }
+    }
+    error_message = "The dev stack role must trust only the honua-marketplace dev-stack-update environment."
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role_policy.grant["dev-stack-update"].policy).Statement == [{
+      Sid      = "ReadDevStack"
+      Effect   = "Allow"
+      Action   = ["cloudformation:DescribeStacks", "cloudformation:DescribeStackEvents", "cloudformation:DescribeStackResource", "cloudformation:ListStackResources", "cloudformation:GetStackPolicy"]
+      Resource = ["arn:aws:cloudformation:us-west-2:123456789012:stack/honua-dev/*"]
+      }, {
+      Sid       = "RunAutoUpdateChangeSets"
+      Effect    = "Allow"
+      Action    = ["cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet"]
+      Resource  = ["arn:aws:cloudformation:us-west-2:123456789012:stack/honua-dev/*", "arn:aws:cloudformation:us-west-2:123456789012:changeSet/honua-auto-update-*/*"]
+      Condition = { StringLike = { "cloudformation:ChangeSetName" = "honua-auto-update-*" } }
+      }, {
+      Sid      = "KeepDevStackProtected"
+      Effect   = "Allow"
+      Action   = ["cloudformation:SetStackPolicy", "cloudformation:UpdateTerminationProtection"]
+      Resource = ["arn:aws:cloudformation:us-west-2:123456789012:stack/honua-dev/*"]
+      }, {
+      Sid      = "RegisterServerTaskDefinitions"
+      Effect   = "Allow"
+      Action   = ["ecs:RegisterTaskDefinition", "ecs:DeregisterTaskDefinition", "ecs:DescribeTaskDefinition"]
+      Resource = ["*"]
+      }, {
+      Sid       = "TagRegisteredTaskDefinitions"
+      Effect    = "Allow"
+      Action    = ["ecs:TagResource"]
+      Resource  = ["*"]
+      Condition = { StringEquals = { "ecs:CreateAction" = "RegisterTaskDefinition" } }
+      }, {
+      Sid      = "RollOutDevService"
+      Effect   = "Allow"
+      Action   = ["ecs:UpdateService", "ecs:DescribeServices"]
+      Resource = ["arn:aws:ecs:us-west-2:123456789012:service/honua-dev-*/honua-dev-*"]
+      }, {
+      Sid      = "ReadDevTasks"
+      Effect   = "Allow"
+      Action   = ["ecs:DescribeTasks"]
+      Resource = ["arn:aws:ecs:us-west-2:123456789012:task/honua-dev-*/*"]
+      }, {
+      Sid    = "PassDevTaskRoles"
+      Effect = "Allow"
+      Action = ["iam:PassRole"]
+      Resource = [
+        "arn:aws:iam::123456789012:role/honua-dev-TaskRole-*",
+        "arn:aws:iam::123456789012:role/honua-dev-ExecutionRole-*",
+        "arn:aws:iam::123456789012:role/honua-dev-BatchJobRole-*",
+        "arn:aws:iam::123456789012:role/honua-dev-BatchExecutionRole-*",
+      ]
+      Condition = { StringEquals = { "iam:PassedToService" = ["ecs-tasks.amazonaws.com", "batch.amazonaws.com"] } }
+      }, {
+      Sid      = "RegisterBatchJobDefinitions"
+      Effect   = "Allow"
+      Action   = ["batch:RegisterJobDefinition", "batch:DeregisterJobDefinition", "batch:TagResource"]
+      Resource = ["arn:aws:batch:us-west-2:123456789012:job-definition/*"]
+      }, {
+      Sid      = "DescribeBatchJobDefinitions"
+      Effect   = "Allow"
+      Action   = ["batch:DescribeJobDefinitions"]
+      Resource = ["*"]
+      }, {
+      Sid      = "UpdateOperationsPolicy"
+      Effect   = "Allow"
+      Action   = ["iam:GetRolePolicy", "iam:PutRolePolicy"]
+      Resource = ["arn:aws:iam::123456789012:role/honua-dev-TaskRole-*"]
+      }, {
+      Sid      = "UpdateBatchSubmitPolicy"
+      Effect   = "Allow"
+      Action   = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions", "iam:CreatePolicyVersion", "iam:DeletePolicyVersion"]
+      Resource = ["arn:aws:iam::123456789012:policy/honua-dev-BatchSubmitPolicy-*"]
+      }, {
+      Sid      = "InvokePreUpgradeSnapshot"
+      Effect   = "Allow"
+      Action   = ["lambda:InvokeFunction"]
+      Resource = ["arn:aws:lambda:us-west-2:123456789012:function:honua-dev-PrefixLookupFunction-*"]
+      }, {
+      Sid      = "ReadTargetHealth"
+      Effect   = "Allow"
+      Action   = ["elasticloadbalancing:DescribeTargetHealth"]
+      Resource = ["*"]
+    }]
+    error_message = "The dev stack role holds only what an image-only change set on the named stack calls."
+  }
+
+  assert {
+    condition = alltrue([
+      for statement in jsondecode(aws_iam_role_policy.grant["dev-stack-update"].policy).Statement :
+      length([for action in statement.Action : action if can(regex("^(secretsmanager|rds|s3|kms|ssm):|^cloudformation:(DeleteStack|UpdateStack|CreateStack)$", action))]) == 0
+    ])
+    error_message = "The dev stack role must not read secrets, write RDS, S3, KMS or SSM, or create, update or delete stacks directly."
+  }
+
+  assert {
+    condition     = module.oidc["dev-stack-update"].role_name == "honua-marketplace-gha-dev-stack-update" && length(module.oidc["dev-stack-update"].cert_policy_names) == 0
+    error_message = "The dev stack role carries no certification policy and has the documented name."
+  }
+}
+
+run "dev_stack_needs_its_region" {
+  command = plan
+  variables {
+    dev_stack_name = "honua-dev"
+  }
+
+  override_data {
+    target = module.oidc["dev-stack-update"].data.aws_caller_identity.current
+    values = { account_id = "123456789012", arn = "arn:aws:iam::123456789012:user/t", user_id = "AIDATEST" }
+  }
+
+  override_data {
+    target = module.oidc["dev-stack-update"].data.aws_region.current
+    values = { name = "us-east-1", id = "us-east-1" }
+  }
+
+  expect_failures = [aws_iam_role_policy.grant]
+}
+
+run "reject_long_or_invalid_dev_stack_name" {
+  command = plan
+  variables {
+    dev_stack_name   = "a-stack-name-longer-than-thirty-two-chars"
+    dev_stack_region = "us-west-2"
+  }
+  expect_failures = [var.dev_stack_name]
+}

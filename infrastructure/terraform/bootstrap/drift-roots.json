@@ -52,9 +52,7 @@
     "aws-ci-oidc-roles": {
       "applied": true,
       "state_key": "bootstrap/aws-ci-oidc-roles/terraform.tfstate",
-      "vars": {
-        "oidc_provider_arn": "arn:aws:iam::{account_id}:oidc-provider/token.actions.githubusercontent.com"
-      }
+      "operator": { "tfvars_parameter": "/honua/ci-oidc-roles/tfvars", "region": "us-east-1" }
     },
     "aws-demo-deploy": {
       "applied": true,

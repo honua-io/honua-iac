@@ -38,3 +38,24 @@ variable "launch_stack_template_bucket" {
     error_message = "launch_stack_template_bucket must be an S3 bucket name."
   }
 }
+
+variable "dev_stack_name" {
+  description = "The one dev qualification Launch Stack the honua-marketplace dev-stack-auto-update workflow moves to each certified server image. Set, the dev-stack-update role may change that stack's server image only; null, no role is created. Supplied from the SSM tfvars, never committed."
+  type        = string
+  default     = null
+  validation {
+    # CloudFormation keeps the whole stack name in <stack>-BatchExecutionRole-<suffix> only up to 32 characters.
+    condition     = var.dev_stack_name == null || can(regex("^[A-Za-z][A-Za-z0-9-]{0,31}$", var.dev_stack_name))
+    error_message = "dev_stack_name must be a CloudFormation stack name of at most 32 characters."
+  }
+}
+
+variable "dev_stack_region" {
+  description = "Region of dev_stack_name; required with it."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.dev_stack_region == null || can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", var.dev_stack_region))
+    error_message = "dev_stack_region must be an AWS Region name."
+  }
+}
