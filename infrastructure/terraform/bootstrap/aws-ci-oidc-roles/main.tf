@@ -75,10 +75,28 @@ locals {
       kind        = "template-publish"
       models      = []
     }
+    }, var.dev_stack_name == null ? {} : {
+    dev-stack-update = {
+      repository  = "honua-marketplace"
+      environment = "dev-stack-update"
+      role_name   = "honua-marketplace-gha-dev-stack-update"
+      kind        = "dev-stack-update"
+      models      = []
+    }
   })
 
   inventory_role_arn = "arn:aws:iam::${local.account_id}:role/${var.inventory_role_name}"
   template_objects   = "arn:aws:s3:::${coalesce(var.launch_stack_template_bucket, "unset")}/templates/*"
+
+  # CloudFormation names the dev stack's resources <stack>-<LogicalId>-<suffix>; the update runs with this role's
+  # own credentials, so it holds exactly what an image-only change set and its rollback call.
+  dev_stack       = coalesce(var.dev_stack_name, "unset")
+  dev_stack_arn   = "arn:aws:cloudformation:${coalesce(var.dev_stack_region, "unset")}:${local.account_id}:stack/${local.dev_stack}/*"
+  dev_change_sets = "arn:aws:cloudformation:${coalesce(var.dev_stack_region, "unset")}:${local.account_id}:changeSet/honua-auto-update-*/*"
+  dev_region_arn  = "${coalesce(var.dev_stack_region, "unset")}:${local.account_id}"
+  dev_iam_arn     = "arn:aws:iam::${local.account_id}"
+  # Every write happens only inside a CloudFormation operation on the caller's credentials, never as a direct call.
+  through_cloudformation = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["cloudformation.amazonaws.com"] } }
 
   # One statement per Bedrock role: the model-ID prefixes its workflow selects,
   # as foundation models and as this account's US inference profiles.
@@ -123,6 +141,92 @@ locals {
       Action   = ["s3:GetObject"]
       Resource = [local.template_objects]
     }]
+    dev-stack-update = [{
+      Sid      = "ReadDevStack"
+      Effect   = "Allow"
+      Action   = ["cloudformation:DescribeStacks", "cloudformation:DescribeStackEvents", "cloudformation:DescribeStackResource", "cloudformation:ListStackResources", "cloudformation:GetStackPolicy"]
+      Resource = [local.dev_stack_arn]
+      }, {
+      Sid       = "RunAutoUpdateChangeSets"
+      Effect    = "Allow"
+      Action    = ["cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet"]
+      Resource  = [local.dev_stack_arn, local.dev_change_sets]
+      Condition = { StringLike = { "cloudformation:ChangeSetName" = "honua-auto-update-*" } }
+      }, {
+      Sid      = "KeepDevStackProtected"
+      Effect   = "Allow"
+      Action   = ["cloudformation:SetStackPolicy", "cloudformation:UpdateTerminationProtection"]
+      Resource = [local.dev_stack_arn]
+      }, {
+      Sid      = "ReadServerRollout"
+      Effect   = "Allow"
+      Action   = ["ecs:DescribeTaskDefinition", "batch:DescribeJobDefinitions", "elasticloadbalancing:DescribeTargetHealth"]
+      Resource = ["*"]
+      }, {
+      Sid      = "ReadDevServiceAndTasks"
+      Effect   = "Allow"
+      Action   = ["ecs:DescribeServices", "ecs:DescribeTasks"]
+      Resource = ["arn:aws:ecs:${local.dev_region_arn}:service/${local.dev_stack}-*/${local.dev_stack}-*", "arn:aws:ecs:${local.dev_region_arn}:task/${local.dev_stack}-*/*"]
+      }, {
+      Sid       = "RegisterServerTaskDefinitionsThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["ecs:RegisterTaskDefinition", "ecs:DeregisterTaskDefinition"]
+      Resource  = ["*"]
+      Condition = local.through_cloudformation
+      }, {
+      Sid      = "TagRegisteredTaskDefinitionsThroughCloudFormation"
+      Effect   = "Allow"
+      Action   = ["ecs:TagResource"]
+      Resource = ["*"]
+      Condition = merge(local.through_cloudformation, {
+        StringEquals = { "ecs:CreateAction" = "RegisterTaskDefinition" }
+      })
+      }, {
+      Sid       = "RollOutDevServiceThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["ecs:UpdateService"]
+      Resource  = ["arn:aws:ecs:${local.dev_region_arn}:service/${local.dev_stack}-*/${local.dev_stack}-*"]
+      Condition = local.through_cloudformation
+      }, {
+      Sid    = "PassDevTaskRolesThroughCloudFormation"
+      Effect = "Allow"
+      Action = ["iam:PassRole"]
+      Resource = [for role in ["TaskRole", "ExecutionRole", "BatchJobRole", "BatchExecutionRole"] :
+      "${local.dev_iam_arn}:role/${local.dev_stack}-${role}-*"]
+      Condition = merge(local.through_cloudformation, {
+        StringEquals = { "iam:PassedToService" = ["ecs-tasks.amazonaws.com", "batch.amazonaws.com"] }
+      })
+      }, {
+      # CloudFormation names an unnamed job definition <LogicalId>-<suffix>, without the stack name.
+      Sid       = "RegisterBatchJobDefinitionsThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["batch:RegisterJobDefinition", "batch:DeregisterJobDefinition", "batch:TagResource"]
+      Resource  = ["arn:aws:batch:${local.dev_region_arn}:job-definition/BatchDefinition-*"]
+      Condition = local.through_cloudformation
+      }, {
+      Sid      = "ReadStackRuntimePolicies"
+      Effect   = "Allow"
+      Action   = ["iam:GetRolePolicy", "iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions"]
+      Resource = ["${local.dev_iam_arn}:role/${local.dev_stack}-TaskRole-*", "${local.dev_iam_arn}:policy/${local.dev_stack}-BatchSubmitPolicy-*"]
+      }, {
+      Sid       = "UpdateOperationsPolicyThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["iam:PutRolePolicy"]
+      Resource  = ["${local.dev_iam_arn}:role/${local.dev_stack}-TaskRole-*"]
+      Condition = local.through_cloudformation
+      }, {
+      Sid       = "UpdateBatchSubmitPolicyThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["iam:CreatePolicyVersion", "iam:DeletePolicyVersion"]
+      Resource  = ["${local.dev_iam_arn}:policy/${local.dev_stack}-BatchSubmitPolicy-*"]
+      Condition = local.through_cloudformation
+      }, {
+      Sid       = "InvokePreUpgradeSnapshotThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["lambda:InvokeFunction"]
+      Resource  = ["arn:aws:lambda:${local.dev_region_arn}:function:${local.dev_stack}-PrefixLookupFunction-*"]
+      Condition = local.through_cloudformation
+    }]
   }
 }
 
@@ -138,8 +242,8 @@ module "oidc" {
   github_oidc_subjects     = ["repo:honua-io/${each.value.repository}:environment:${each.value.environment}"]
   role_name                = each.value.role_name
   cert_permissions_enabled = false
-  # Eval and live-LLM runs can outlast one hour; inventory runs take minutes.
-  max_session_duration_seconds = each.value.kind == "bedrock" ? 7200 : 3600
+  # Eval and live-LLM runs, and a stack update that runs on its caller's session, can outlast one hour.
+  max_session_duration_seconds = contains(["bedrock", "dev-stack-update"], each.value.kind) ? 7200 : 3600
 
   name_prefix = each.value.repository
   environment = each.value.environment
@@ -160,4 +264,11 @@ resource "aws_iam_role_policy" "grant" {
     Version   = "2012-10-17"
     Statement = local.policies[each.value.kind]
   })
+
+  lifecycle {
+    precondition {
+      condition     = var.dev_stack_name == null || var.dev_stack_region != null
+      error_message = "dev_stack_region is required with dev_stack_name."
+    }
+  }
 }
