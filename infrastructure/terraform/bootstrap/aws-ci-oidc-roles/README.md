@@ -31,34 +31,27 @@ deployment branch, plus the variables `LAUNCH_STACK_TEMPLATE_BUCKET`,
 `LAUNCH_STACK_TEMPLATE_REGION` and `LAUNCH_STACK_PUBLISH_ROLE_ARN` (the
 `role_arns` output).
 The dev stack role exists only when `dev_stack_name` (with `dev_stack_region`)
-names the dev qualification Launch Stack. That stack has no CloudFormation
-service role, so its updates run on the caller's credentials, and the role holds
-exactly what an image-only change set and its rollback call, scoped to that
-stack's `<stack>-<LogicalId>-*` resources:
+names the dev qualification Launch Stack. CloudFormation changes that stack's
+resources with the stack's own service role, `honua-cfn-<stack>`, created by
+the Launch Stack's companion service role template; it never acts with this
+role. The role holds only:
 
 - CloudFormation on that stack only: describe it, its events and resources,
   read and set its stack policy, turn termination protection on, and create,
   describe, execute and delete change sets named `honua-auto-update-*`. It
   cannot create, update or delete a stack directly.
-- Reads the workflow makes itself: the stack's service and tasks, task and job
-  definitions, and target health.
-- Writes only through CloudFormation (`aws:CalledVia` is
-  `cloudformation.amazonaws.com`), never as a direct call: register and
-  deregister task definitions and tag them while registering, update the
-  stack's service, pass its task, execution and Batch roles to ECS tasks or
-  Batch, register and deregister `BatchDefinition-*` job definitions
-  (CloudFormation leaves the stack name out of a generated job definition name),
-  put the `TaskRole` inline policy (`OpsRuntimePolicy`), version its
-  `BatchSubmitPolicy`, and invoke its `PrefixLookupFunction`, which takes the
-  pre-upgrade database snapshot under its own role.
+- Reads the workflow makes itself: the stack's service and tasks, task
+  definitions and target health.
+- `iam:PassRole` on `honua-cfn-<stack>` alone, and only to CloudFormation.
 
-It has no Secrets Manager, SSM, RDS, S3 or KMS rights and no stack delete.
-A change set on the dev stack still controls its runtime (a task
+It has no resource write, Secrets Manager, SSM, RDS, S3 or KMS rights and no
+stack delete. A change set on the dev stack still controls its runtime (a task
 definition runs with the stack's task role), so the role is named for one
 non-customer stack and nothing else. `sts:GetCallerIdentity` needs no grant.
-Its environment should allow trunk only, plus the honua-marketplace repository
-variables `DEV_STACK_AUTO_UPDATE_STACK`, `DEV_STACK_AUTO_UPDATE_REGION` and
-`DEV_STACK_AUTO_UPDATE_ROLE_ARN` (the `role_arns` output).
+Its environment should allow trunk only, plus the updater repository's
+variables `DEV_STACK_AUTO_UPDATE_STACK`, `DEV_STACK_AUTO_UPDATE_REGION`,
+`DEV_STACK_AUTO_UPDATE_ROLE_ARN` (the `role_arns` output) and
+`DEV_STACK_AUTO_UPDATE_SERVICE_ROLE_ARN` (the stack's service role).
 
 The inventory grants are limited to `inventory_role_name` (default
 `honua-release-cicd`). The inventory environments are used by
