@@ -876,13 +876,15 @@ Its trust policy pins `aud` (`sts.amazonaws.com`), `sub`
 with `StringEquals`.
 
 Every mutating permission (CloudFormation change-set updates, ECS task stops,
-RDS stop/start, CloudWatch alarm state changes, and SNS/SQS notification checks)
-and SSM watchdog parameter read is fenced to `honua-gate-*` resources in
+RDS stop/start, CloudWatch alarm state changes, and reading and deleting messages
+from the producer's own `honua-gate-*` notification subscription queue) and SSM
+watchdog parameter read is fenced to `honua-gate-*` resources in
 `us-east-1`, with `iam:PassRole` limited to `HonuaGateCloudFormation` for
 `cloudformation.amazonaws.com`. Stack creation, deletion, import, and refactor,
 ECS task-definition and exec reads, Secrets Manager reads, protected bootstrap
 controls, and (in shared-account mode) non-`us-east-1` regions are explicitly
-denied.
+denied. The role neither publishes notices nor uses stack KMS keys: gate rows
+prove the product's own notices.
 
 ### Temporary orphan network cleanup
 
