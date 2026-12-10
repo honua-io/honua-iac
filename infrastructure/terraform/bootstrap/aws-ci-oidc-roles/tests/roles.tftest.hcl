@@ -390,7 +390,7 @@ run "dev_stack_role_changes_only_the_named_stack_image" {
       Action    = ["lambda:InvokeFunction"]
       Resource  = ["arn:aws:lambda:us-west-2:123456789012:function:honua-dev-PrefixLookupFunction-*"]
       Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["cloudformation.amazonaws.com"] } }
-    }, {
+      }, {
       Sid      = "ReadDevStackRoles"
       Effect   = "Allow"
       Action   = ["iam:GetRole"]
