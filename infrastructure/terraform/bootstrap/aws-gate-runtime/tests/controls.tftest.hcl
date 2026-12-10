@@ -27,12 +27,13 @@ run "lane_is_stack_only_and_workloads_are_bounded" {
   assert {
     condition = alltrue([for policy in [aws_iam_role_policy.lane.policy, aws_iam_policy.lane_boundary.policy] :
       length([for statement in jsondecode(policy).Statement : statement if try(
-        statement.Sid == "ListGateSnapshots" && statement.Effect == "Allow" && statement.Action == "rds:DescribeDBSnapshots", false
+        statement.Sid == "ListGateSnapshots" && statement.Effect == "Allow" && statement.Action == "rds:DescribeDBSnapshots" &&
+        alltrue([for resource in statement.Resource : can(regex(":(db|snapshot):honua-gate-\\*$", resource))]), false
         )]) == 1 && !anytrue([for statement in jsondecode(policy).Statement : try(
         statement.Effect == "Allow" && anytrue([for action in flatten([statement.Action]) :
         startswith(action, "rds:") && action != "rds:DescribeDBSnapshots"]), false
     )])])
-    error_message = "The lane may list database snapshot metadata and holds no other RDS permission."
+    error_message = "The lane may list gate database snapshot metadata and holds no other RDS permission."
   }
   assert {
     condition     = jsondecode(aws_iam_role_policy.cloudformation.policy).Statement[2].Condition.ArnEquals["iam:PermissionsBoundary"] == aws_iam_policy.workload_boundary.arn

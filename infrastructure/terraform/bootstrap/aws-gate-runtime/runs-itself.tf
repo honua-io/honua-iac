@@ -81,15 +81,21 @@ locals {
         Resource = local.watchdog_parameters
       },
       {
-        # The release producer reads its own SNS subscription queue (honua-gate-<run>-tap) to record
-        # notice message IDs; product queues are only inspected for depth.
+        # Product queues are only inspected for depth.
         Sid    = "GateNotifications"
         Effect = "Allow"
-        Action = ["sns:ListSubscriptionsByTopic", "sqs:GetQueueAttributes", "sqs:ReceiveMessage", "sqs:DeleteMessage"]
+        Action = ["sns:ListSubscriptionsByTopic", "sqs:GetQueueAttributes"]
         Resource = [
           "arn:aws:sns:us-east-1:${var.member_account_id}:honua-gate-*",
           "arn:aws:sqs:us-east-1:${var.member_account_id}:honua-gate-*"
         ]
+      },
+      {
+        # The release producer drains only its own SNS subscription queue to record notice message IDs.
+        Sid      = "GateNotificationTap"
+        Effect   = "Allow"
+        Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage"]
+        Resource = "arn:aws:sqs:us-east-1:${var.member_account_id}:honua-gate-*-tap"
       },
       {
         # DescribeAlarms with CompositeAlarm (needed for OpsAlarmSiteDown) evaluates against alarm:* in CloudWatch;

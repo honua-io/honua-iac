@@ -223,14 +223,22 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
       for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
         statement.Sid == "GateNotifications" &&
         statement.Effect == "Allow" &&
-        toset(statement.Action) == toset(["sns:ListSubscriptionsByTopic", "sqs:GetQueueAttributes", "sqs:ReceiveMessage", "sqs:DeleteMessage"]),
+        toset(statement.Action) == toset(["sns:ListSubscriptionsByTopic", "sqs:GetQueueAttributes"]),
+        false
+      )
+      ]) && anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "GateNotificationTap" &&
+        statement.Effect == "Allow" &&
+        toset(statement.Action) == toset(["sqs:ReceiveMessage", "sqs:DeleteMessage"]) &&
+        statement.Resource == "arn:aws:sqs:us-east-1:000000000002:honua-gate-*-tap",
         false
       )
       ]) && !anytrue([
       for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement :
       statement.Effect == "Allow" && length(setintersection(toset(flatten([try(statement.Action, [])])), toset(["sns:Publish", "sqs:SendMessage", "kms:Decrypt", "kms:GenerateDataKey*"]))) > 0
     ])
-    error_message = "Runs-Itself reads gate notification queues and never publishes notices or uses stack keys."
+    error_message = "Runs-Itself drains only its tap queue and never publishes notices or uses stack keys."
   }
   assert {
     condition = (
