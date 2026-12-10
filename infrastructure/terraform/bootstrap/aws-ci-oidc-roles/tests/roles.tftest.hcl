@@ -390,6 +390,28 @@ run "dev_stack_role_changes_only_the_named_stack_image" {
       Action    = ["lambda:InvokeFunction"]
       Resource  = ["arn:aws:lambda:us-west-2:123456789012:function:honua-dev-PrefixLookupFunction-*"]
       Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["cloudformation.amazonaws.com"] } }
+    }, {
+      Sid      = "ReadDevStackRoles"
+      Effect   = "Allow"
+      Action   = ["iam:GetRole"]
+      Resource = ["arn:aws:iam::123456789012:role/honua-dev-TaskRole-*", "arn:aws:iam::123456789012:role/honua-dev-ExecutionRole-*", "arn:aws:iam::123456789012:role/honua-dev-BatchJobRole-*", "arn:aws:iam::123456789012:role/honua-dev-BatchExecutionRole-*"]
+      }, {
+      Sid      = "ReadDevScalingAndAlarms"
+      Effect   = "Allow"
+      Action   = ["application-autoscaling:DescribeScalableTargets", "application-autoscaling:DescribeScalingPolicies", "application-autoscaling:DescribeScalingActivities", "cloudwatch:DescribeAlarms"]
+      Resource = ["*"]
+      }, {
+      Sid       = "UpdateDevScalingThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["application-autoscaling:RegisterScalableTarget", "application-autoscaling:PutScalingPolicy"]
+      Resource  = ["*"]
+      Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["cloudformation.amazonaws.com"] } }
+      }, {
+      Sid       = "UpdateDevAlarmsThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["cloudwatch:PutMetricAlarm"]
+      Resource  = ["arn:aws:cloudwatch:us-west-2:123456789012:alarm:honua-dev-*"]
+      Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["cloudformation.amazonaws.com"] } }
     }]
     error_message = "The dev stack role holds only what an image-only change set on the named stack calls."
   }
