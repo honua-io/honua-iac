@@ -301,9 +301,14 @@ run "dev_stack_role_changes_only_the_named_stack_image" {
       Action   = ["cloudformation:DescribeStacks", "cloudformation:DescribeStackEvents", "cloudformation:DescribeStackResource", "cloudformation:ListStackResources", "cloudformation:GetStackPolicy"]
       Resource = ["arn:aws:cloudformation:us-west-2:123456789012:stack/honua-dev/*"]
       }, {
+      Sid      = "DescribeAutoUpdateChangeSets"
+      Effect   = "Allow"
+      Action   = ["cloudformation:DescribeChangeSet"]
+      Resource = ["arn:aws:cloudformation:us-west-2:123456789012:stack/honua-dev/*", "arn:aws:cloudformation:us-west-2:123456789012:changeSet/honua-auto-update-*/*"]
+      }, {
       Sid       = "RunAutoUpdateChangeSets"
       Effect    = "Allow"
-      Action    = ["cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet"]
+      Action    = ["cloudformation:CreateChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet"]
       Resource  = ["arn:aws:cloudformation:us-west-2:123456789012:stack/honua-dev/*", "arn:aws:cloudformation:us-west-2:123456789012:changeSet/honua-auto-update-*/*"]
       Condition = { StringLike = { "cloudformation:ChangeSetName" = "honua-auto-update-*" } }
       }, {

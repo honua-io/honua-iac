@@ -147,9 +147,14 @@ locals {
       Action   = ["cloudformation:DescribeStacks", "cloudformation:DescribeStackEvents", "cloudformation:DescribeStackResource", "cloudformation:ListStackResources", "cloudformation:GetStackPolicy"]
       Resource = [local.dev_stack_arn]
       }, {
+      Sid      = "DescribeAutoUpdateChangeSets"
+      Effect   = "Allow"
+      Action   = ["cloudformation:DescribeChangeSet"]
+      Resource = [local.dev_stack_arn, local.dev_change_sets]
+      }, {
       Sid       = "RunAutoUpdateChangeSets"
       Effect    = "Allow"
-      Action    = ["cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet"]
+      Action    = ["cloudformation:CreateChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet"]
       Resource  = [local.dev_stack_arn, local.dev_change_sets]
       Condition = { StringLike = { "cloudformation:ChangeSetName" = "honua-auto-update-*" } }
       }, {
