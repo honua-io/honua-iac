@@ -264,7 +264,7 @@ locals {
       Effect    = "Allow"
       Action    = ["kms:DescribeKey"]
       Resource  = ["*"]
-      Condition = { StringEquals = { "aws:ResourceTag/aws:cloudformation:stack-name" = local.dev_stack } }
+      Condition = { StringEquals = { "aws:ResourceTag/HonuaStack" = local.dev_stack } }
       }, {
       Sid      = "ResolveDevStackAttributesWithoutResourceScope"
       Effect   = "Allow"
