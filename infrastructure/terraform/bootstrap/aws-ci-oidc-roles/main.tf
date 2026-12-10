@@ -254,6 +254,22 @@ locals {
       Action    = ["cloudwatch:PutMetricAlarm"]
       Resource  = ["arn:aws:cloudwatch:${local.dev_region_arn}:alarm:${local.dev_stack}-*"]
       Condition = local.through_cloudformation
+      }, {
+      Sid      = "ResolveDevStackAttributes"
+      Effect   = "Allow"
+      Action   = ["rds:DescribeDBInstances", "lambda:GetFunction"]
+      Resource = ["arn:aws:rds:${local.dev_region_arn}:db:${local.dev_stack}-*", "arn:aws:lambda:${local.dev_region_arn}:function:${local.dev_stack}-*"]
+      }, {
+      Sid       = "ResolveDevStackKeyAttributes"
+      Effect    = "Allow"
+      Action    = ["kms:DescribeKey"]
+      Resource  = ["*"]
+      Condition = { StringEquals = { "aws:ResourceTag/aws:cloudformation:stack-name" = local.dev_stack } }
+      }, {
+      Sid      = "ResolveDevStackAttributesWithoutResourceScope"
+      Effect   = "Allow"
+      Action   = ["ecs:DescribeClusters", "elasticloadbalancing:DescribeLoadBalancers", "elasticloadbalancing:DescribeTargetGroups", "ec2:DescribeVpcs", "cloudfront:GetDistribution", "backup:DescribeBackupVault"]
+      Resource = ["*"]
     }]
   }
 }

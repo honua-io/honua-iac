@@ -412,6 +412,22 @@ run "dev_stack_role_changes_only_the_named_stack_image" {
       Action    = ["cloudwatch:PutMetricAlarm"]
       Resource  = ["arn:aws:cloudwatch:us-west-2:123456789012:alarm:honua-dev-*"]
       Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["cloudformation.amazonaws.com"] } }
+      }, {
+      Sid      = "ResolveDevStackAttributes"
+      Effect   = "Allow"
+      Action   = ["rds:DescribeDBInstances", "lambda:GetFunction"]
+      Resource = ["arn:aws:rds:us-west-2:123456789012:db:honua-dev-*", "arn:aws:lambda:us-west-2:123456789012:function:honua-dev-*"]
+      }, {
+      Sid       = "ResolveDevStackKeyAttributes"
+      Effect    = "Allow"
+      Action    = ["kms:DescribeKey"]
+      Resource  = ["*"]
+      Condition = { StringEquals = { "aws:ResourceTag/aws:cloudformation:stack-name" = "honua-dev" } }
+      }, {
+      Sid      = "ResolveDevStackAttributesWithoutResourceScope"
+      Effect   = "Allow"
+      Action   = ["ecs:DescribeClusters", "elasticloadbalancing:DescribeLoadBalancers", "elasticloadbalancing:DescribeTargetGroups", "ec2:DescribeVpcs", "cloudfront:GetDistribution", "backup:DescribeBackupVault"]
+      Resource = ["*"]
     }]
     error_message = "The dev stack role holds only what an image-only change set on the named stack calls."
   }
@@ -419,9 +435,9 @@ run "dev_stack_role_changes_only_the_named_stack_image" {
   assert {
     condition = alltrue([
       for statement in jsondecode(aws_iam_role_policy.grant["dev-stack-update"].policy).Statement :
-      length([for action in statement.Action : action if can(regex("^(secretsmanager|rds|s3|kms|ssm):|^cloudformation:(DeleteStack|UpdateStack|CreateStack)$", action))]) == 0
+      length([for action in statement.Action : action if can(regex("^(secretsmanager|rds|s3|kms|ssm):|^cloudformation:(DeleteStack|UpdateStack|CreateStack)$", action)) && !contains(["rds:DescribeDBInstances", "kms:DescribeKey"], action)]) == 0
     ])
-    error_message = "The dev stack role must not read secrets, write RDS, S3, KMS or SSM, or create, update or delete stacks directly."
+    error_message = "The dev stack role must not read secrets, write RDS, S3, KMS or SSM (it may only describe the database and keys), or create, update or delete stacks directly."
   }
 
   assert {
