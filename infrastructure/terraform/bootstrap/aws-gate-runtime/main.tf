@@ -51,7 +51,7 @@ locals {
     Version = "2012-10-17"
     Statement = concat([{
       Sid       = "GateStacksOnly", Effect = "Allow"
-      Action    = ["cloudformation:CreateStack", "cloudformation:UpdateStack", "cloudformation:DeleteStack"]
+      Action    = ["cloudformation:CreateStack", "cloudformation:UpdateStack", "cloudformation:DeleteStack", "cloudformation:ContinueUpdateRollback"]
       Resource  = local.stack_arn
       Condition = { StringEquals = { "cloudformation:RoleArn" = local.service_role_arn } }
       }, {
@@ -64,6 +64,10 @@ locals {
       # ecs:ListClusters lists cluster ARNs only and takes no resource scope.
       Effect   = "Allow", Action = ["cloudformation:ListStacks", "cloudformation:ValidateTemplate", "cloudformation:GetTemplateSummary", "ecs:ListClusters"]
       Resource = "*"
+      }, {
+      # Snapshot metadata only: the reaper reports final snapshots deleted gate stacks leave behind.
+      Sid      = "ListGateSnapshots", Effect = "Allow", Action = "rds:DescribeDBSnapshots"
+      Resource = ["arn:aws:rds:us-east-1:${var.member_account_id}:db:honua-gate-*", "arn:aws:rds:us-east-1:${var.member_account_id}:snapshot:honua-gate-*"]
       }, {
       Effect    = "Allow", Action = "iam:PassRole", Resource = local.service_role_arn
       Condition = { StringEquals = { "iam:PassedToService" = "cloudformation.amazonaws.com" } }

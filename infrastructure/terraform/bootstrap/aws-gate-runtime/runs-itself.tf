@@ -81,28 +81,21 @@ locals {
         Resource = local.watchdog_parameters
       },
       {
+        # Product queues are only inspected for depth.
         Sid    = "GateNotifications"
         Effect = "Allow"
-        Action = ["sns:ListSubscriptionsByTopic", "sns:Publish", "sqs:GetQueueAttributes", "sqs:SendMessage"]
+        Action = ["sns:ListSubscriptionsByTopic", "sqs:GetQueueAttributes"]
         Resource = [
           "arn:aws:sns:us-east-1:${var.member_account_id}:honua-gate-*",
           "arn:aws:sqs:us-east-1:${var.member_account_id}:honua-gate-*"
         ]
       },
       {
-        # OpsTopic and OpsEvents are encrypted with the gate stack's KMS key (tagged HonuaGate=true).
-        # Row 12 publishes human-needed lifecycle notices via SNS and SQS, so KMS access is scoped
-        # strictly to gate-owned keys invoked through SNS or SQS in us-east-1.
-        Sid      = "GateNotificationKeys"
+        # The release producer drains only its own SNS subscription queue to record notice message IDs.
+        Sid      = "GateNotificationTap"
         Effect   = "Allow"
-        Action   = ["kms:Decrypt", "kms:GenerateDataKey*"]
-        Resource = "arn:aws:kms:us-east-1:${var.member_account_id}:key/*"
-        Condition = {
-          StringEquals = {
-            "aws:ResourceTag/HonuaGate" = "true"
-            "kms:ViaService"            = ["sns.us-east-1.amazonaws.com", "sqs.us-east-1.amazonaws.com"]
-          }
-        }
+        Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage"]
+        Resource = "arn:aws:sqs:us-east-1:${var.member_account_id}:honua-gate-*-tap"
       },
       {
         # DescribeAlarms with CompositeAlarm (needed for OpsAlarmSiteDown) evaluates against alarm:* in CloudWatch;
