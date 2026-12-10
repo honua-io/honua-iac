@@ -51,7 +51,7 @@ locals {
     Version = "2012-10-17"
     Statement = concat([{
       Sid       = "GateStacksOnly", Effect = "Allow"
-      Action    = ["cloudformation:CreateStack", "cloudformation:UpdateStack", "cloudformation:DeleteStack"]
+      Action    = ["cloudformation:CreateStack", "cloudformation:UpdateStack", "cloudformation:DeleteStack", "cloudformation:ContinueUpdateRollback"]
       Resource  = local.stack_arn
       Condition = { StringEquals = { "cloudformation:RoleArn" = local.service_role_arn } }
       }, {

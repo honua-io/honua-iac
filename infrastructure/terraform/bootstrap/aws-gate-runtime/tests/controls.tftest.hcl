@@ -21,6 +21,10 @@ run "lane_is_stack_only_and_workloads_are_bounded" {
     error_message = "Lane mutations require a gate stack name and the single service role."
   }
   assert {
+    condition     = contains(jsondecode(aws_iam_role_policy.lane.policy).Statement[0].Action, "cloudformation:ContinueUpdateRollback")
+    error_message = "The lane continues a failed gate rollback only through the single service role."
+  }
+  assert {
     condition     = jsondecode(aws_iam_role_policy.cloudformation.policy).Statement[2].Condition.ArnEquals["iam:PermissionsBoundary"] == aws_iam_policy.workload_boundary.arn
     error_message = "CloudFormation must enforce the workload boundary at role creation."
   }
