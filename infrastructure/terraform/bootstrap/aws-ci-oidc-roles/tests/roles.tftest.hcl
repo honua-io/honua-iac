@@ -422,7 +422,7 @@ run "dev_stack_role_changes_only_the_named_stack_image" {
       Effect    = "Allow"
       Action    = ["kms:DescribeKey"]
       Resource  = ["*"]
-      Condition = { StringEquals = { "aws:ResourceTag/aws:cloudformation:stack-name" = "honua-dev" } }
+      Condition = { StringEquals = { "aws:ResourceTag/HonuaStack" = "honua-dev" } }
       }, {
       Sid      = "ResolveDevStackAttributesWithoutResourceScope"
       Effect   = "Allow"
