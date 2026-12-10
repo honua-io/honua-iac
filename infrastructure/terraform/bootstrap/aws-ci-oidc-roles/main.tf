@@ -231,6 +231,29 @@ locals {
       Action    = ["lambda:InvokeFunction"]
       Resource  = ["arn:aws:lambda:${local.dev_region_arn}:function:${local.dev_stack}-PrefixLookupFunction-*"]
       Condition = local.through_cloudformation
+      }, {
+      Sid    = "ReadDevStackRoles"
+      Effect = "Allow"
+      Action = ["iam:GetRole"]
+      Resource = [for role in ["TaskRole", "ExecutionRole", "BatchJobRole", "BatchExecutionRole"] :
+      "${local.dev_iam_arn}:role/${local.dev_stack}-${role}-*"]
+      }, {
+      Sid      = "ReadDevScalingAndAlarms"
+      Effect   = "Allow"
+      Action   = ["application-autoscaling:DescribeScalableTargets", "application-autoscaling:DescribeScalingPolicies", "application-autoscaling:DescribeScalingActivities", "cloudwatch:DescribeAlarms"]
+      Resource = ["*"]
+      }, {
+      Sid       = "UpdateDevScalingThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["application-autoscaling:RegisterScalableTarget", "application-autoscaling:PutScalingPolicy"]
+      Resource  = ["*"]
+      Condition = local.through_cloudformation
+      }, {
+      Sid       = "UpdateDevAlarmsThroughCloudFormation"
+      Effect    = "Allow"
+      Action    = ["cloudwatch:PutMetricAlarm"]
+      Resource  = ["arn:aws:cloudwatch:${local.dev_region_arn}:alarm:${local.dev_stack}-*"]
+      Condition = local.through_cloudformation
     }]
   }
 }
