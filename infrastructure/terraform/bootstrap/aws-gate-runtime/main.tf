@@ -65,6 +65,10 @@ locals {
       Effect   = "Allow", Action = ["cloudformation:ListStacks", "cloudformation:ValidateTemplate", "cloudformation:GetTemplateSummary", "ecs:ListClusters"]
       Resource = "*"
       }, {
+      # Snapshot metadata only: the reaper reports final snapshots deleted gate stacks leave behind.
+      Sid      = "ListGateSnapshots", Effect = "Allow", Action = "rds:DescribeDBSnapshots"
+      Resource = ["arn:aws:rds:us-east-1:${var.member_account_id}:db:*", "arn:aws:rds:us-east-1:${var.member_account_id}:snapshot:*"]
+      }, {
       Effect    = "Allow", Action = "iam:PassRole", Resource = local.service_role_arn
       Condition = { StringEquals = { "iam:PassedToService" = "cloudformation.amazonaws.com" } }
       }, {
