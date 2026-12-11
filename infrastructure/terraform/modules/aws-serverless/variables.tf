@@ -859,21 +859,154 @@ variable "customcode_github_egress_cidrs" {
 # job-def DEFAULTS (1 vCPU / 2048 MiB) the server overrides. There are
 # intentionally NO per-job vcpus/memory/timeout/retry/ephemeral/gpu variables.
 
-# --- GPU (substrate flag, out of scope) ---------------------------------------
-# GPU is NOT supported on the Fargate-Spot path (GPU requires an EC2 / managed-EC2
-# compute environment with a GPU instance type and an ECS-GPU AMI). Enabling it
-# is a separate, opt-in GPU compute environment, out of scope for this substrate.
-# This flag exists only to make that decision explicit; it provisions NOTHING
-# today (no EC2/GPU resources). Leave false on the default Fargate-Spot path.
+# --- GPU (Managed EC2 Spot compute environment, opt-in) -----------------------
+# GPU is NOT supported on the Fargate-Spot path (GPU requires an EC2 compute
+# environment with an ECS-GPU AMI). Enabling gp_gpu_enabled provisions a
+# hardened, scale-to-zero (min_vcpus = 0) Managed EC2 Spot GPU substrate in
+# gpu-batch.tf with bridge networking, IMDSv2 hop=1 + DOCKER-USER IMDS DROP,
+# non-root uid 1001, zero task role, bounded Spot retry, and optional AWS
+# Budgets alerting. Off by default.
 variable "gp_gpu_enabled" {
-  description = "Out-of-scope placeholder for a future opt-in GPU compute environment. GPU is NOT supported on Fargate-Spot and this flag provisions no EC2/GPU resources today; leave false."
+  description = "Enable the opt-in scale-to-zero Managed EC2 GPU Spot Batch substrate (gpu-batch.tf) for Honua GeoAI / NVIDIA GeoNeMo packs. Off by default."
   type        = bool
   default     = false
+}
+
+variable "gpu_batch_image" {
+  description = "Digest-pinned (@sha256:...) ECR image URI for the worker-nvidia-geoai GPU pack worker. Required when gp_gpu_enabled = true."
+  type        = string
+  default     = ""
+}
+
+variable "gpu_batch_instance_types" {
+  description = "EC2 GPU instance types allowed in the scale-to-zero Managed GPU Spot compute environment."
+  type        = list(string)
+  default     = ["g6.xlarge", "g5.xlarge"]
+}
+
+variable "gpu_batch_max_vcpus" {
+  description = "Maximum aggregate vCPUs the Managed GPU Spot compute environment may scale up to (cost ceiling; 16 vCPUs = up to 4x g5/g6.xlarge)."
+  type        = number
+  default     = 16
 
   validation {
-    condition     = var.gp_gpu_enabled == false
-    error_message = "gp_gpu_enabled is a placeholder only — GPU compute environments are out of scope and not yet implemented. Leave it false."
+    condition     = var.gpu_batch_max_vcpus >= 4 && var.gpu_batch_max_vcpus <= 256
+    error_message = "gpu_batch_max_vcpus must be between 4 and 256."
   }
+}
+
+variable "gpu_batch_default_vcpus" {
+  description = "Default vCPU allocation on the Managed GPU job definition."
+  type        = number
+  default     = 4
+}
+
+variable "gpu_batch_default_memory_mib" {
+  description = "Default memory allocation (MiB) on the Managed GPU job definition."
+  type        = number
+  default     = 14336
+}
+
+variable "gpu_batch_shm_mib" {
+  description = "Shared memory size (/dev/shm, MiB) for PyTorch / DataLoader IPC (capped at 16384 MiB)."
+  type        = number
+  default     = 8192
+
+  validation {
+    condition     = var.gpu_batch_shm_mib >= 512 && var.gpu_batch_shm_mib <= 16384
+    error_message = "gpu_batch_shm_mib must be between 512 and 16384 MiB."
+  }
+}
+
+variable "gpu_batch_root_volume_gib" {
+  description = "Encrypted gp3 root volume size (GiB) on Managed GPU Spot instances for CUDA layers and /work scratch."
+  type        = number
+  default     = 100
+
+  validation {
+    condition     = var.gpu_batch_root_volume_gib >= 50 && var.gpu_batch_root_volume_gib <= 500
+    error_message = "gpu_batch_root_volume_gib must be between 50 and 500 GiB."
+  }
+}
+
+variable "gpu_batch_attempt_timeout_seconds" {
+  description = "Hard AWS Batch attempt timeout ceiling (seconds) for Managed GPU jobs."
+  type        = number
+  default     = 1800
+
+  validation {
+    condition     = var.gpu_batch_attempt_timeout_seconds >= 60 && var.gpu_batch_attempt_timeout_seconds <= 7200
+    error_message = "gpu_batch_attempt_timeout_seconds must be between 60 and 7200 seconds."
+  }
+}
+
+variable "gpu_batch_egress_https_cidrs" {
+  description = "Allowlisted destination CIDRs for TCP/443 egress from Managed GPU workers. Empty defaults to the VPC CIDR only."
+  type        = list(string)
+  default     = []
+}
+
+variable "gpu_batch_weights_bucket_arn" {
+  description = "Optional S3 bucket ARN holding pinned model checkpoints read exclusively by the API Lambda weights broker (never granted to the GPU container)."
+  type        = string
+  default     = ""
+}
+
+variable "gpu_batch_weights_prefix" {
+  description = "S3 key prefix under gpu_batch_weights_bucket_arn for pinned model weights."
+  type        = string
+  default     = "models/"
+}
+
+variable "gpu_batch_monthly_budget_usd" {
+  description = "Monthly USD spend ceiling for the GPU compute AWS Budgets alarm (0 disables budget creation)."
+  type        = number
+  default     = 100
+
+  validation {
+    condition     = var.gpu_batch_monthly_budget_usd >= 0
+    error_message = "gpu_batch_monthly_budget_usd must be non-negative."
+  }
+}
+
+variable "gpu_batch_budget_alert_emails" {
+  description = "Optional email addresses receiving 80% and 100% AWS Budgets spend notifications for GPU compute."
+  type        = list(string)
+  default     = []
+}
+
+variable "create_worker_nvidia_geoai_repo" {
+  description = "Create a dedicated worker-nvidia-geoai ECR repository for digest-pinned GPU pack images. Off by default."
+  type        = bool
+  default     = false
+}
+
+variable "worker_nvidia_geoai_repo_image_tag_mutability" {
+  description = "Image tag mutability for the worker-nvidia-geoai ECR repository (IMMUTABLE recommended)."
+  type        = string
+  default     = "IMMUTABLE"
+
+  validation {
+    condition     = contains(["MUTABLE", "IMMUTABLE"], var.worker_nvidia_geoai_repo_image_tag_mutability)
+    error_message = "worker_nvidia_geoai_repo_image_tag_mutability must be MUTABLE or IMMUTABLE."
+  }
+}
+
+variable "worker_nvidia_geoai_repo_max_image_count" {
+  description = "Number of most-recent images retained in the worker-nvidia-geoai ECR repository."
+  type        = number
+  default     = 10
+
+  validation {
+    condition     = var.worker_nvidia_geoai_repo_max_image_count >= 1
+    error_message = "worker_nvidia_geoai_repo_max_image_count must be at least 1."
+  }
+}
+
+variable "worker_nvidia_geoai_repo_force_delete" {
+  description = "Allow terraform destroy to delete the worker-nvidia-geoai ECR repository when non-empty. Leave false in durable environments."
+  type        = bool
+  default     = false
 }
 
 # --- Dedicated GP worker (GDAL) ECR repository --------------------------------

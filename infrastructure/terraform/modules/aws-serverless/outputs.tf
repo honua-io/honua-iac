@@ -551,3 +551,18 @@ output "serving_reserved_concurrency" {
     control_plane = local.control_plane_events_enabled ? local.serving_reserved_concurrency.control_plane : null
   }
 }
+
+output "gpu_batch_job_queue_arn" {
+  description = "ARN of the scale-to-zero Managed EC2 GPU Spot Batch job queue when gp_gpu_enabled = true; null otherwise."
+  value       = one(aws_batch_job_queue.gpu[*].arn)
+}
+
+output "gpu_batch_job_definition_arn" {
+  description = "ARN of the hardened worker-nvidia-geoai GPU Batch job definition when gp_gpu_enabled = true; null otherwise."
+  value       = one(aws_batch_job_definition.gpu[*].arn)
+}
+
+output "worker_nvidia_geoai_repository_url" {
+  description = "ECR repository URL for worker-nvidia-geoai when create_worker_nvidia_geoai_repo = true; null otherwise."
+  value       = one(aws_ecr_repository.worker_nvidia_geoai[*].repository_url)
+}
