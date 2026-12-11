@@ -229,11 +229,12 @@ run "stack_cognito_lifecycle_without_user_reads" {
     budget_alert_email      = "gate@example.invalid"
   }
   assert {
-    condition = alltrue([for policy in [aws_iam_role_policy.cloudformation.policy] : alltrue([
-      for action in ["CreateUserPool", "DeleteUserPool", "UpdateUserPool", "CreateUserPoolClient", "DeleteUserPoolClient", "UpdateUserPoolClient", "CreateUserPoolDomain", "DeleteUserPoolDomain", "UpdateUserPoolDomain", "CreateGroup", "DeleteGroup", "UpdateGroup", "AdminCreateUser", "AdminDeleteUser", "AdminAddUserToGroup", "AdminRemoveUserFromGroup", "DescribeUserPool", "DescribeUserPoolClient", "DescribeUserPoolDomain", "GetGroup", "GetUserPoolMfaConfig", "SetUserPoolMfaConfig", "TagResource", "UntagResource", "ListTagsForResource"] : anytrue([
-        for statement in jsondecode(policy).Statement : try(statement.Effect == "Allow" && anytrue([for pattern in statement.Action : can(regex("^${replace(pattern, "*", ".*")}$", "cognito-idp:${action}"))]), false)
+    condition = alltrue([
+      for action in ["CreateUserPool", "DeleteUserPool", "UpdateUserPool", "CreateUserPoolClient", "DeleteUserPoolClient", "UpdateUserPoolClient", "CreateUserPoolDomain", "DeleteUserPoolDomain", "UpdateUserPoolDomain", "CreateGroup", "DeleteGroup", "UpdateGroup", "AdminCreateUser", "AdminDeleteUser", "AdminGetUser", "AdminListGroupsForUser", "AdminAddUserToGroup", "AdminRemoveUserFromGroup", "DescribeUserPool", "DescribeUserPoolClient", "DescribeUserPoolDomain", "GetGroup", "GetUserPoolMfaConfig", "SetUserPoolMfaConfig", "TagResource", "UntagResource", "ListTagsForResource"] : anytrue([
+        for statement in concat(jsondecode(aws_iam_role_policy.cloudformation.policy).Statement, jsondecode(aws_iam_policy.cloudformation_restores.policy).Statement) :
+        try(statement.Effect == "Allow" && anytrue([for pattern in flatten([statement.Action]) : can(regex("^${replace(pattern, "*", ".*")}$", "cognito-idp:${action}"))]), false)
       ])
-    ])])
+    ])
     error_message = "CloudFormation must allow stack-owned Cognito pool, client, domain, group and user lifecycle."
   }
   assert {
@@ -246,11 +247,18 @@ run "stack_cognito_lifecycle_without_user_reads" {
   }
   assert {
     condition = alltrue([for policy in [aws_iam_policy.workload_boundary.policy, aws_iam_role_policy.cloudformation.policy] : alltrue([
-      for action in ["AdminGetUser", "ListUsers", "ListUsersInGroup", "AdminListGroupsForUser", "GetUser", "AdminInitiateAuth", "InitiateAuth"] : !anytrue([
+      for action in ["ListUsers", "ListUsersInGroup", "GetUser", "AdminInitiateAuth", "InitiateAuth"] : !anytrue([
         for statement in jsondecode(policy).Statement : try(statement.Effect == "Allow" && anytrue([for pattern in statement.Action : can(regex("^${replace(pattern, "*", ".*")}$", "cognito-idp:${action}"))]), false)
       ])
     ])])
-    error_message = "Cognito lifecycle must not allow user-data reads or authentication."
+    error_message = "Cognito lifecycle must not allow user listing or authentication."
+  }
+  assert {
+    condition = alltrue([for action in ["AdminGetUser", "AdminListGroupsForUser"] : !anytrue([
+      for statement in jsondecode(aws_iam_policy.workload_boundary.policy).Statement : try(statement.Effect == "Allow" && anytrue([for pattern in flatten([statement.Action]) : can(regex("^${replace(pattern, "*", ".*")}$", "cognito-idp:${action}"))]), false)
+      ]) && !anytrue([for deny in [local.boundary_ownership_deny, local.service_role_ownership_deny] : anytrue([for pattern in deny.NotAction : can(regex("^${replace(pattern, "*", ".*")}$", "cognito-idp:${action}"))])])
+    ])
+    error_message = "Only the CloudFormation role reads back a stack's Cognito user, and only in a gate-owned pool."
   }
   assert {
     condition = contains(local.shared_creation_actions, "cognito-idp:CreateUserPool") && alltrue([

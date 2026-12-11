@@ -24,7 +24,7 @@ locals {
     # workloads only read their own pool client; pool lifecycle is CloudFormation's (cognito_lifecycle_actions).
     "cognito-idp:DescribeUserPool*"
   ]
-  # Explicit lifecycle and configuration APIs for the service role only; never user-data reads or auth.
+  # Explicit lifecycle and configuration APIs for the service role only; never user listing or authentication.
   cognito_lifecycle_actions = [
     "cognito-idp:CreateUserPool", "cognito-idp:DeleteUserPool", "cognito-idp:UpdateUserPool",
     "cognito-idp:CreateUserPoolClient", "cognito-idp:DeleteUserPoolClient", "cognito-idp:UpdateUserPoolClient",
@@ -36,6 +36,11 @@ locals {
     "cognito-idp:GetGroup", "cognito-idp:GetUserPoolMfaConfig", "cognito-idp:SetUserPoolMfaConfig",
     "cognito-idp:TagResource", "cognito-idp:UntagResource", "cognito-idp:ListTagsForResource"
   ]
+  # The native user and membership handlers read back the one user they manage; the ownership deny keeps these reads
+  # to gate-owned pools.
+  cognito_handler_reads = {
+    Sid = "CognitoHandlerReads", Effect = "Allow", Action = ["cognito-idp:AdminGetUser", "cognito-idp:AdminListGroupsForUser"], Resource = "*"
+  }
   protected_controls = {
     Effect = "Deny", Action = "*"
     Resource = [
@@ -209,11 +214,11 @@ resource "aws_iam_policy" "cloudformation_workload_policies" {
     Sid = "OnlyWorkloadPolicyLifecycle", Effect = "Deny", Action = "iam:*tePolicy*", NotResource = local.workload_policies
   }] })
 }
-# The snapshot fence for restore drill stacks and the managed key pins; the fences policy has no room for them with a
-# test domain.
+# The snapshot fence for restore drill stacks, the managed key pins and the Cognito handler reads; the inline policy
+# and the fences policy have no room for them with a test domain.
 resource "aws_iam_policy" "cloudformation_restores" {
   name   = "HonuaGateCloudFormationRestores"
-  policy = jsonencode({ Version = "2012-10-17", Statement = concat(local.restored_snapshot_denies, var.shared_account ? local.managed_key_denies : []) })
+  policy = jsonencode({ Version = "2012-10-17", Statement = concat(local.restored_snapshot_denies, [local.cognito_handler_reads], var.shared_account ? local.managed_key_denies : []) })
 }
 resource "aws_iam_role_policy_attachment" "cloudformation_restores" {
   role       = aws_iam_role.cloudformation.name
