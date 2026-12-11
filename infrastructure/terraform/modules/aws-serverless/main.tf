@@ -389,7 +389,7 @@ locals {
       HONUA_ADMIN_PASSWORD                 = "aws:secretsmanager:${local.lambda_module_secret_ids.admin_password}"
       HONUA_OBSERVABILITY                  = "true"
       HONUA_SETTINGS_DOCUMENT              = "aws:secretsmanager:${local.lambda_module_secret_ids.runtime_settings}?versionId=${aws_secretsmanager_secret_version.runtime_settings[local.runtime_settings_hash].version_id}"
-    }, local.gp_batch_environment, local.amazon_location_environment, local.public_base_url_environment, { for key, value in var.additional_env : key => value if var.platform_release == null || !startswith(lower(replace(key, ":", "__")), "controlplane__platformrelease__") }, local.platform_release_environment.api, local.operations_policy_environment, local.studio_end_user_authorization_environment, local.db_pool_environment.lambda, local.lambda_secret_reference_environment, local.xray_environment, local.pro_license_environment, local.licensing_environment, local.request_secret_reference_environment, local.bedrock_ai_environment, local.transcript_signing_environment, local.managed_key_custody_environment, local.cors_environment, local.file_storage_environment, local.oidc_static_environment,
+    }, local.gp_batch_environment, local.gpu_batch_environment, local.amazon_location_environment, local.public_base_url_environment, { for key, value in var.additional_env : key => value if var.platform_release == null || !startswith(lower(replace(key, ":", "__")), "controlplane__platformrelease__") }, local.platform_release_environment.api, local.operations_policy_environment, local.studio_end_user_authorization_environment, local.db_pool_environment.lambda, local.lambda_secret_reference_environment, local.xray_environment, local.pro_license_environment, local.licensing_environment, local.request_secret_reference_environment, local.bedrock_ai_environment, local.transcript_signing_environment, local.managed_key_custody_environment, local.cors_environment, local.file_storage_environment, local.oidc_static_environment,
     var.oidc_static_jwt == null ? {} : {
       Oidc__TokenValidation__SymmetricSigningKey = "aws:secretsmanager:${local.lambda_operator_secret_ids[var.oidc_static_jwt.signing_key_secret_arn]}${var.oidc_static_jwt.signing_key_secret_version_id == "" ? "" : "?versionId=${var.oidc_static_jwt.signing_key_secret_version_id}"}"
   })
@@ -420,6 +420,7 @@ locals {
       for index, tier in ["s", "m", "l", "xl"] :
       "ControlPlane__ExecutionWorkloads__0__ParameterEntries__${index + 1}__Value" => "${aws_batch_job_definition.gp[tier].name}:000"
     } : {},
+    local.gpu_batch_environment_size_stand_ins,
   )
   lambda_environment_bytes = {
     for function, environment in {

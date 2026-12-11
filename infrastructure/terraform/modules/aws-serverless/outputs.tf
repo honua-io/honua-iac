@@ -540,7 +540,7 @@ output "rds_proxy_role_session_defaults_applied" {
 
 output "gp_batch_prior_definitions_retained" {
   description = "Whether prior Batch revisions remain ACTIVE for a governed rollback window. Prior retained revisions require explicit cleanup after all jobs and the rollback window finish."
-  value       = local.gp_batch_enabled && var.gp_batch_retain_prior_definitions
+  value       = (local.gp_batch_enabled || local.gpu_batch_enabled) && var.gp_batch_retain_prior_definitions
 }
 
 output "serving_reserved_concurrency" {
@@ -550,4 +550,24 @@ output "serving_reserved_concurrency" {
     api           = local.serving_reserved_concurrency.api
     control_plane = local.control_plane_events_enabled ? local.serving_reserved_concurrency.control_plane : null
   }
+}
+
+output "gpu_batch_compute_environment_arn" {
+  description = "ARN of the Managed EC2 GPU Spot Batch compute environment when gp_gpu_enabled = true; null otherwise."
+  value       = one(aws_batch_compute_environment.gpu[*].arn)
+}
+
+output "gpu_batch_job_queue_arn" {
+  description = "ARN of the scale-to-zero Managed EC2 GPU Spot Batch job queue when gp_gpu_enabled = true; null otherwise."
+  value       = one(aws_batch_job_queue.gpu[*].arn)
+}
+
+output "gpu_batch_job_definition_arn" {
+  description = "ARN of the hardened worker-nvidia-geoai GPU Batch job definition when gp_gpu_enabled = true; null otherwise."
+  value       = one(aws_batch_job_definition.gpu[*].arn)
+}
+
+output "worker_nvidia_geoai_repository_url" {
+  description = "ECR repository URL for worker-nvidia-geoai when create_worker_nvidia_geoai_repo = true; null otherwise."
+  value       = one(aws_ecr_repository.worker_nvidia_geoai[*].repository_url)
 }

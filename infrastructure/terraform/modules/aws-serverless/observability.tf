@@ -3,8 +3,9 @@
 # opt-in toggles (default off) so existing stacks are unaffected.
 
 locals {
-  dashboard_name        = "${local.name}-honua-serverless"
-  honua_metrics_enabled = var.enable_dashboard && var.honua_metrics_namespace != ""
+  dashboard_name             = "${local.name}-honua-serverless"
+  honua_metrics_enabled      = var.enable_dashboard && var.honua_metrics_namespace != ""
+  gpu_batch_metric_namespace = "Honua/${local.name}/GpuBatch"
 }
 
 # --- Least-privilege X-Ray permissions ------------------------------------
@@ -182,7 +183,96 @@ resource "aws_cloudwatch_dashboard" "serverless" {
             ]
           }
         },
+      ] : [],
+      local.gpu_batch_enabled ? [
+        {
+          type   = "metric"
+          x      = 0
+          y      = 20
+          width  = 12
+          height = 6
+          properties = {
+            title  = "GPU Batch — log activity & worker errors"
+            region = data.aws_region.current.name
+            view   = "timeSeries"
+            period = 300
+            metrics = [
+              ["AWS/Logs", "IncomingLogEvents", "LogGroupName", aws_cloudwatch_log_group.gpu_batch[0].name, { stat = "Sum", label = "log events" }],
+              [local.gpu_batch_metric_namespace, "GpuBatchJobErrors", { stat = "Sum", label = "worker errors / OOM", yAxis = "right" }],
+            ]
+          }
+        },
+      ] : [],
+      local.gpu_batch_enabled ? [
+        {
+          type   = "log"
+          x      = 12
+          y      = 20
+          width  = 12
+          height = 6
+          properties = {
+            title  = "GPU Batch — recent worker failures & Spot events"
+            region = data.aws_region.current.name
+            query  = "SOURCE '${aws_cloudwatch_log_group.gpu_batch[0].name}' | fields @timestamp, @logStream, @message | filter @message like /(?i)(ERROR|EXIT_HARNESS_ERROR|OutOfMemoryError|CUDA out of memory|Traceback|Host EC2)/ | sort @timestamp desc | limit 50"
+            view   = "table"
+          }
+        },
       ] : []
     )
   })
+}
+
+# --- GPU Batch CloudWatch metric filter & alarms (conditional on gp_gpu_enabled) ---
+
+resource "aws_cloudwatch_log_metric_filter" "gpu_batch_errors" {
+  count          = local.gpu_batch_enabled ? 1 : 0
+  name           = "${local.gpu_batch_name}-worker-errors"
+  log_group_name = aws_cloudwatch_log_group.gpu_batch[0].name
+  pattern        = "?\"EXIT_HARNESS_ERROR\" ?\"OutOfMemoryError\" ?\"CUDA out of memory\" ?\"Traceback\""
+
+  metric_transformation {
+    name          = "GpuBatchJobErrors"
+    namespace     = local.gpu_batch_metric_namespace
+    value         = "1"
+    default_value = "0"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "gpu_batch_job_errors" {
+  count               = local.gpu_batch_enabled ? 1 : 0
+  alarm_name          = "${local.gpu_batch_name}-worker-errors"
+  alarm_description   = "Managed GPU Batch worker logged harness errors, CUDA OOM, or unhandled Python tracebacks."
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  evaluation_periods  = 1
+  metric_name         = aws_cloudwatch_log_metric_filter.gpu_batch_errors[0].metric_transformation[0].name
+  namespace           = local.gpu_batch_metric_namespace
+  period              = 300
+  statistic           = "Sum"
+  threshold           = 1
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = var.gpu_batch_budget_sns_topic_arns
+  ok_actions          = var.gpu_batch_budget_sns_topic_arns
+  tags                = local.gpu_batch_tags
+}
+
+resource "aws_cloudwatch_metric_alarm" "gpu_batch_reconcile_errors" {
+  count               = local.gpu_batch_enabled && local.control_plane_events_enabled ? 1 : 0
+  alarm_name          = "${local.gpu_batch_name}-cp-reconcile-errors"
+  alarm_description   = "Control-plane reconcile Lambda errors while Managed GPU Batch is enabled (may stall GPU job state transitions)."
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  evaluation_periods  = 1
+  metric_name         = "Errors"
+  namespace           = "AWS/Lambda"
+  period              = 300
+  statistic           = "Sum"
+  threshold           = 1
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = var.gpu_batch_budget_sns_topic_arns
+  ok_actions          = var.gpu_batch_budget_sns_topic_arns
+
+  dimensions = {
+    FunctionName = aws_lambda_function.control_plane_reconcile[0].function_name
+  }
+
+  tags = local.gpu_batch_tags
 }

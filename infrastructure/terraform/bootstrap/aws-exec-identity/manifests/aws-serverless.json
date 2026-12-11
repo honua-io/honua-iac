@@ -49,6 +49,8 @@
     "ec2:CreateEgressOnlyInternetGateway",
     "ec2:CreateFlowLogs",
     "ec2:CreateInternetGateway",
+    "ec2:CreateLaunchTemplate",
+    "ec2:CreateLaunchTemplateVersion",
     "ec2:CreateNatGateway",
     "ec2:CreateNetworkAcl",
     "ec2:CreateNetworkAclEntry",
@@ -66,6 +68,7 @@
     "ec2:DeleteEgressOnlyInternetGateway",
     "ec2:DeleteFlowLogs",
     "ec2:DeleteInternetGateway",
+    "ec2:DeleteLaunchTemplate",
     "ec2:DeleteNatGateway",
     "ec2:DeleteNetworkAcl",
     "ec2:DeleteNetworkAclEntry",
@@ -86,6 +89,8 @@
     "ec2:DescribeEgressOnlyInternetGateways",
     "ec2:DescribeFlowLogs",
     "ec2:DescribeInternetGateways",
+    "ec2:DescribeLaunchTemplateVersions",
+    "ec2:DescribeLaunchTemplates",
     "ec2:DescribeNatGateways",
     "ec2:DescribeNetworkAcls",
     "ec2:DescribeNetworkInterfaces",
@@ -112,6 +117,7 @@
     "ec2:DisassociateVpcCidrBlock",
     "ec2:EnableVgwRoutePropagation",
     "ec2:GetIpamPoolAllocations",
+    "ec2:ModifyLaunchTemplate",
     "ec2:ModifySubnetAttribute",
     "ec2:ModifyVpcAttribute",
     "ec2:ModifyVpcBlockPublicAccessExclusion",
@@ -338,9 +344,18 @@
   ],
   "iam_statements": [
     {
-      "sid": "None",
-      "resource_kind": null,
-      "actions": []
+      "sid": "ManageWorkloadInstanceProfiles",
+      "resource_kind": "instance-profile",
+      "actions": [
+        "iam:AddRoleToInstanceProfile",
+        "iam:CreateInstanceProfile",
+        "iam:DeleteInstanceProfile",
+        "iam:GetInstanceProfile",
+        "iam:ListInstanceProfileTags",
+        "iam:RemoveRoleFromInstanceProfile",
+        "iam:TagInstanceProfile",
+        "iam:UntagInstanceProfile"
+      ]
     }
   ],
   "covers": [
@@ -378,12 +393,14 @@
     "aws_egress_only_internet_gateway",
     "aws_eip",
     "aws_flow_log",
+    "aws_iam_instance_profile",
     "aws_internet_gateway",
     "aws_lambda_alias",
     "aws_lambda_function",
     "aws_lambda_function_event_invoke_config",
     "aws_lambda_invocation",
     "aws_lambda_permission",
+    "aws_launch_template",
     "aws_location_place_index",
     "aws_nat_gateway",
     "aws_network_acl",

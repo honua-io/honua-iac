@@ -859,21 +859,15 @@ variable "customcode_github_egress_cidrs" {
 # job-def DEFAULTS (1 vCPU / 2048 MiB) the server overrides. There are
 # intentionally NO per-job vcpus/memory/timeout/retry/ephemeral/gpu variables.
 
-# --- GPU (substrate flag, out of scope) ---------------------------------------
-# GPU is NOT supported on the Fargate-Spot path (GPU requires an EC2 / managed-EC2
-# compute environment with a GPU instance type and an ECS-GPU AMI). Enabling it
-# is a separate, opt-in GPU compute environment, out of scope for this substrate.
-# This flag exists only to make that decision explicit; it provisions NOTHING
-# today (no EC2/GPU resources). Leave false on the default Fargate-Spot path.
+# --- GPU (Managed EC2 Spot compute environment, opt-in) -----------------------
+# GPU requires an EC2 compute environment with an ECS-GPU AMI rather than
+# Fargate-Spot. Enabling gp_gpu_enabled provisions the hardened Managed EC2 Spot
+# GPU substrate (gpu-batch-{iam,network,compute,governance}.tf); additional GPU
+# Batch inputs live in variables-gpu-batch.tf. Off by default.
 variable "gp_gpu_enabled" {
-  description = "Out-of-scope placeholder for a future opt-in GPU compute environment. GPU is NOT supported on Fargate-Spot and this flag provisions no EC2/GPU resources today; leave false."
+  description = "Enable the opt-in Managed EC2 GPU Spot Batch substrate for Honua GeoAI packs and GPU raster workloads. Off by default."
   type        = bool
   default     = false
-
-  validation {
-    condition     = var.gp_gpu_enabled == false
-    error_message = "gp_gpu_enabled is a placeholder only — GPU compute environments are out of scope and not yet implemented. Leave it false."
-  }
 }
 
 # --- Dedicated GP worker (GDAL) ECR repository --------------------------------

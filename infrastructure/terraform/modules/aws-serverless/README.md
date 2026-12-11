@@ -652,9 +652,44 @@ The server selects the tier per job by its disk floor and submits against that
 tier's job-definition ARN (from the `gp_job_definition_arns` map output) with the
 runtime overrides. No terraform re-apply per job.
 
-> **GPU** is out of scope on the Fargate-Spot path (it needs an EC2 / managed-EC2
-> compute environment with a GPU instance type). The `gp_gpu_enabled` flag is a
-> placeholder that provisions nothing today; leave it `false`.
+> **Managed GPU Batch (`gp_gpu_enabled`):** GPU execution is not supported on
+> Fargate Spot and is provisioned as a separate opt-in Managed EC2 Spot GPU
+> substrate in `gpu-batch-{iam,network,compute,governance}.tf` (`gp_gpu_enabled = true`, off by default). When
+> enabled, the module provisions a scale-to-zero Spot compute environment
+> (`SPOT_PRICE_CAPACITY_OPTIMIZED`, default `min_vcpus = 0`, optional warm pool
+> via `gpu_batch_warm_min_vcpus`, diversified across `g6`/`g5`/`g4dn` instance
+> types, configurable `ECS_AL2_NVIDIA` or `ECS_AL2023_NVIDIA` AMI), a hardened
+> credential-free job definition (`user = 1001:1001`, `privileged = false`,
+> `readonlyRootFilesystem = true`, host Docker daemon `no-new-privileges`, `ulimits`,
+> `/tmp` + `/work` `tmpfs`, zero `jobRoleArn`/`secrets`/`volumes`/`devices`,
+> `@sha256:` digest-pinned image), Launch Template IMDSv2 `hop_limit = 1` with
+> persistent `iptables`/`ip6tables` rules blocking uid `1001` and `DOCKER-USER`
+> access to `169.254.169.254`, `169.254.170.2`, `169.254.169.250`,
+> `127.0.0.1:51678`, `fd00:ec2::254`, and `[::1]:51678`, least-privilege IAM on
+> both the API Lambda and `control_plane_events` roles (scoped `SubmitJob`,
+> `honua:stack`-conditioned `CancelJob`/`TerminateJob`), Lambda wiring
+> (`Features__GpuPacks__Enabled`, `ControlPlane:ExecutionWorkloads`,
+> `ControlPlane:AwsBatch:StackName`, optional weights bucket/prefix/KMS via
+> `gpu_batch_weights_bucket_enabled`), CloudWatch widgets/alarms, and optional
+> AWS Budgets (`80%`/`100%` ACTUAL + `100%` FORECASTED via email and/or SNS).
+>
+> Operational notes for `gp_gpu_enabled = true`:
+> - **Cost allocation tag:** Activate the `honua:workload` cost-allocation tag
+>   once per AWS billing account (`aws ce update-cost-allocation-tags-status --cost-allocation-tags-status TagKey=honua:workload,Status=Active`)
+>   so the `user:honua:workload$gpu-batch` budget filter tracks GPU EC2 instances
+>   and gp3 EBS volumes.
+> - **Private subnet HTTPS egress:** When `gpu_batch_egress_https_cidrs` is
+>   empty, TCP/443 defaults to `0.0.0.0/0` so NAT-backed private subnets can
+>   register with ECS and pull ECR images; set
+>   `gpu_batch_egress_vpc_endpoints_only = true` (paired with
+>   `gpu_batch_egress_https_prefix_list_ids` for S3 ECR layers) only when the VPC
+>   provisions ECS, ECR, CloudWatch Logs, and S3 VPC endpoints.
+> - **Post-apply isolation canary:** Run `./scripts/verify-gpu-imds-canary.sh`
+>   after apply to verify `uid 1001` fails closed on IMDSv4/v6, ECS task/agent
+>   metadata, and optional RDS port `5432` while `nvidia-smi` succeeds.
+> - **Two-step disable:** Before flipping `gp_gpu_enabled` from `true` to
+>   `false`, drain or terminate active GPU jobs and wait for Spot instances to
+>   scale to `0` so AWS Batch does not block teardown.
 
 What it creates:
 
