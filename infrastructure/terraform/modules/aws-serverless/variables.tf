@@ -866,7 +866,8 @@ variable "customcode_github_egress_cidrs" {
 # gpu_batch_warm_min_vcpus) Managed EC2 Spot GPU substrate in gpu-batch.tf with
 # IMDSv2 hop=1 + persistent host iptables/ip6tables OUTPUT/DOCKER-USER blocks,
 # non-root uid 1001, read-only rootfs, dropped capabilities, zero task role,
-# bounded Spot retry, and optional AWS Budgets alerting. Off by default.
+# single-attempt Batch execution (control-plane Spot retries), and optional AWS
+# Budgets alerting. Off by default.
 variable "gp_gpu_enabled" {
   description = "Enable the opt-in Managed EC2 GPU Spot Batch substrate (gpu-batch.tf) for Honua GeoAI packs and GPU raster workloads. Off by default."
   type        = bool

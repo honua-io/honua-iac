@@ -24,7 +24,9 @@
 #   - Bounded cost backstops:
 #       * Compute environment max_vcpus cap (default 16).
 #       * Attempt timeout ceiling (default 1800s).
-#       * Bounded Spot retry baseline (attempts = 2, Host EC2* only).
+#       * Single-attempt Batch execution (retry_strategy attempts = 1); Spot
+#         reclaim retries are driven by ExecutionJobReconciler so every attempt
+#         receives a fresh single-use HONUA_JOB_REDEMPTION_CODE.
 #       * Optional AWS Budgets monthly spend alarm (80%/100% ACTUAL + 100%
 #         FORECASTED via email and/or SNS; requires activating the
 #         honua:workload cost-allocation tag once per AWS billing account).
@@ -567,7 +569,8 @@ resource "aws_batch_job_queue" "gpu" {
 # Hardened Managed GPU Job Definition (RuntimeProfile = "gpu-nvidia").
 # Digest-pinned image, uid 1001:1001, non-privileged, readonlyRootFilesystem,
 # capabilities drop ALL, ulimits, tmpfs scratch (/tmp, /work), zero
-# jobRoleArn/secrets/volumes/mountPoints/devices, Spot-only retry baseline.
+# jobRoleArn/secrets/volumes/mountPoints/devices, single-attempt Batch retry
+# (ExecutionJobReconciler drives Spot retries with fresh redemption codes).
 # Single-container EC2 Batch jobs omit networkMode (host networking) and rely
 # on the Launch Template IMDSv2 hop_limit=1 + persistent host iptables rules.
 # ---------------------------------------------------------------------------
@@ -648,18 +651,12 @@ resource "aws_batch_job_definition" "gpu" {
     }
   })
 
+  # Single-attempt Batch baseline (matching batch.tf / customcode-batch.tf).
+  # Spot reclaim retries are driven by ExecutionJobReconciler through
+  # PrepareSubmissionAsync so each retry mints a fresh single-use
+  # HONUA_JOB_REDEMPTION_CODE instead of replaying an already-spent code.
   retry_strategy {
-    attempts = 2
-
-    evaluate_on_exit {
-      on_status_reason = "Host EC2*"
-      action           = "RETRY"
-    }
-
-    evaluate_on_exit {
-      on_reason = "*"
-      action    = "EXIT"
-    }
+    attempts = 1
   }
 
   timeout {

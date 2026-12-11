@@ -272,6 +272,15 @@ run "gp_gpu_enabled_enforces_hardening_wiring_iam_and_observability" {
 
   assert {
     condition = (
+      aws_batch_job_definition.gpu[0].retry_strategy[0].attempts == 1 &&
+      length(aws_batch_job_definition.gpu[0].retry_strategy[0].evaluate_on_exit) == 0 &&
+      aws_batch_job_definition.gpu[0].timeout[0].attempt_duration_seconds == 1800
+    )
+    error_message = "GPU job definition must enforce single-attempt Batch execution (attempts = 1; control plane drives Spot retries with fresh redemption codes) and 1800s timeout ceiling."
+  }
+
+  assert {
+    condition = (
       anytrue([for c in data.aws_iam_policy_document.gpu_batch_service_assume[0].statement[0].condition : c.variable == "aws:SourceAccount"]) &&
       anytrue([for c in data.aws_iam_policy_document.gpu_batch_ec2_assume[0].statement[0].condition : c.variable == "aws:SourceAccount"]) &&
       anytrue([for c in data.aws_iam_policy_document.gpu_batch_execution_assume[0].statement[0].condition : c.variable == "aws:SourceAccount"])
