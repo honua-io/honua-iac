@@ -69,5 +69,12 @@ class WorkflowOidcRoleVariables(unittest.TestCase):
             self.assertEqual(0, ok.returncode, ok.stdout + ok.stderr)
 
 
+    def test_release_cell_inventory_policy_passes_custody_key_variables(self):
+        steps = load_workflow('release-cell-inventory-policy.yml')['jobs']['policy']['steps']
+        executor = next(step for step in steps if 'cloud_cell_inventory_policy.py' in step.get('run', ''))
+        for name in ('HONUA_AWS_KMS_KEY_RING_KEY_ARN', 'HONUA_AWS_KMS_CONNECTION_KEY_ARN',
+                     'HONUA_AWS_TRANSCRIPT_SIGNING_KEY_ARN'):
+            self.assertEqual('${{ vars.' + name + ' }}', executor['env'][name])
+
 if __name__ == '__main__':
     unittest.main()
