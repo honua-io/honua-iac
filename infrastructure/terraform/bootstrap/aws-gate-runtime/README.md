@@ -653,16 +653,24 @@ explicit pool, client, domain, group and administrator-user lifecycle APIs,
 membership changes, MFA configuration and resource tagging. The workload
 boundary allows only `DescribeUserPool*` (pool, client and domain description),
 because Launch Stack workloads only read their own pool client. Neither grants
-user-data reads or authentication APIs. The lane role still operates through
+user listing or authentication APIs. The lane role still operates through
 CloudFormation.
+
+The native `AWS::Cognito::UserPoolUser` handler checks with `AdminGetUser` that
+the user does not exist yet, and `AWS::Cognito::UserPoolUserToGroupAttachment`
+reads membership with `AdminListGroupsForUser`. The first gate stack with
+Cognito sign-in was denied the pre-existence check on 11 Dec, so the service
+role, and only it, may call those two (`CognitoHandlerReads` in
+`HonuaGateCloudFormationRestores`, since the inline policy is at its quota). The ownership deny keeps them to pools
+tagged for a `honua-gate-*` stack, and this root's own pool stays fully denied.
 
 In shared-account mode, pool allocation is the only Cognito write exempt from
 ownership checks. Child creation, updates, deletion and tag changes require the
 parent pool's `aws:cloudformation:stack-name` tag to match `honua-gate-*`.
 `DescribeUserPoolDomain` is an account-wide metadata exception because AWS
 provides no resource-level authorization for it. Other workload metadata requires
-the pool ownership tag. Native CloudFormation resources must stabilize without
-user-data reads; record exact live denials rather than broadening the policy.
+the pool ownership tag. Grant only the reads a native handler is denied live,
+and record each denial here.
 See the [Cognito authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_cognito-idp.html).
 
 Client-secret access is limited to the CloudFormation role and gate task
