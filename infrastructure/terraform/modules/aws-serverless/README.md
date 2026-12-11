@@ -654,13 +654,13 @@ runtime overrides. No terraform re-apply per job.
 
 > **Managed GPU Batch (`gp_gpu_enabled`):** GPU execution is not supported on
 > Fargate Spot and is provisioned as a separate opt-in Managed EC2 Spot GPU
-> substrate in `gpu-batch.tf` (`gp_gpu_enabled = true`, off by default). When
+> substrate in `gpu-batch-{iam,network,compute,governance}.tf` (`gp_gpu_enabled = true`, off by default). When
 > enabled, the module provisions a scale-to-zero Spot compute environment
 > (`SPOT_PRICE_CAPACITY_OPTIMIZED`, default `min_vcpus = 0`, optional warm pool
 > via `gpu_batch_warm_min_vcpus`, diversified across `g6`/`g5`/`g4dn` instance
 > types, configurable `ECS_AL2_NVIDIA` or `ECS_AL2023_NVIDIA` AMI), a hardened
 > credential-free job definition (`user = 1001:1001`, `privileged = false`,
-> `readonlyRootFilesystem = true`, `capabilities.drop = ["ALL"]`, `ulimits`,
+> `readonlyRootFilesystem = true`, host Docker daemon `no-new-privileges`, `ulimits`,
 > `/tmp` + `/work` `tmpfs`, zero `jobRoleArn`/`secrets`/`volumes`/`devices`,
 > `@sha256:` digest-pinned image), Launch Template IMDSv2 `hop_limit = 1` with
 > persistent `iptables`/`ip6tables` rules blocking uid `1001` and `DOCKER-USER`

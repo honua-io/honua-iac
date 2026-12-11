@@ -59,7 +59,9 @@ locals {
       "ControlPlane__ExecutionWorkloads__${local.gpu_batch_workload_index}__ParameterEntries__1__Value" = "arn:${data.aws_partition.current.partition}:batch:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:job-definition/${local.gpu_batch_name}-nvidia-geoai:000"
     },
     var.gpu_batch_weights_bucket_enabled ? {
-      Features__GpuPacks__WeightsBucketArn = "arn:${data.aws_partition.current.partition}:s3:::honua-gpu-weights-bucket-000000000000"
+      # Conservative 63-character max S3 bucket name so the 4 KB Lambda env
+      # budget check never underestimates a long apply-time bucket ARN.
+      Features__GpuPacks__WeightsBucketArn = "arn:${data.aws_partition.current.partition}:s3:::honua-gpu-weights-bucket-max-length-standin-0000000000000000000"
     } : {},
   ) : {}
 
@@ -166,6 +168,9 @@ resource "aws_iam_role_policy_attachment" "gpu_batch_service" {
 # iptables/ip6tables OUTPUT --uid-owner 1001 REJECT and DOCKER-USER DROP).
 # ---------------------------------------------------------------------------
 
+# EC2 instance-role assumption does not populate aws:SourceAccount; adding a
+# StringEquals condition on aws:SourceAccount causes host credential retrieval
+# and ECS agent registration to fail.
 data "aws_iam_policy_document" "gpu_batch_ec2_assume" {
   count = local.gpu_batch_enabled ? 1 : 0
 
@@ -174,11 +179,6 @@ data "aws_iam_policy_document" "gpu_batch_ec2_assume" {
     principals {
       type        = "Service"
       identifiers = ["ec2.amazonaws.com"]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "aws:SourceAccount"
-      values   = [data.aws_caller_identity.current.account_id]
     }
   }
 }

@@ -3,7 +3,7 @@
 #
 # Submits a short-lived job against the deployed hardened GPU job definition
 # and verifies inside the container (running as uid 1001:1001 with
-# readonlyRootFilesystem=true and capabilities dropped) that:
+# readonlyRootFilesystem=true and host Docker no-new-privileges) that:
 #   1. Process runs as uid 1001 / gid 1001 and root filesystem is read-only.
 #   2. nvidia-smi succeeds (GPU device exposed to worker).
 #   3. All host/metadata endpoints fail closed:
@@ -105,7 +105,7 @@ if ! [[ "${TIMEOUT_SECONDS}" =~ ^[0-9]+$ ]] || (( TIMEOUT_SECONDS < 30 || TIMEOU
 fi
 
 read -r -d '' CANARY_PYTHON <<'PYEOF' || true
-import json, os, socket, subprocess, sys, urllib.request
+import json, os, socket, subprocess, sys, urllib.error, urllib.request
 
 results = {"uid": os.getuid(), "gid": os.getgid(), "checks": {}, "failures": []}
 
@@ -140,8 +140,11 @@ for label, url in http_targets.items():
     try:
         with urllib.request.urlopen(url, timeout=3) as resp:
             results["checks"][label] = f"FAIL_REACHABLE (http {resp.status})"
-            results["failures"].append(f"{label} ({url}) was reachable")
-    except Exception as exc:
+            results["failures"].append(f"{label} ({url}) returned HTTP {resp.status}")
+    except urllib.error.HTTPError as exc:
+        results["checks"][label] = f"FAIL_REACHABLE (http {exc.code})"
+        results["failures"].append(f"{label} ({url}) returned HTTP {exc.code}")
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
         results["checks"][label] = f"PASS_BLOCKED ({type(exc).__name__})"
 
 rds_host = os.environ.get("HONUA_CANARY_RDS_HOST", "").strip()

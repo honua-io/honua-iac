@@ -33,12 +33,11 @@ run "gp_gpu_warm_pool_al2023_vpc_endpoints_and_rollback_retention" {
   assert {
     condition = (
       aws_batch_compute_environment.gpu[0].compute_resources[0].min_vcpus == 4 &&
-      aws_batch_compute_environment.gpu[0].compute_resources[0].desired_vcpus == 4 &&
       aws_batch_compute_environment.gpu[0].compute_resources[0].ec2_configuration[0].image_type == "ECS_AL2023_NVIDIA" &&
       aws_batch_job_definition.gpu[0].deregister_on_new_revision == false &&
       output.gp_batch_prior_definitions_retained == true
     )
-    error_message = "Warm pool min/desired vCPUs, ECS_AL2023_NVIDIA AMI, and rollback definition retention must be wired cleanly."
+    error_message = "Warm pool min_vcpus, ECS_AL2023_NVIDIA AMI, and rollback definition retention must be wired cleanly."
   }
 
   assert {

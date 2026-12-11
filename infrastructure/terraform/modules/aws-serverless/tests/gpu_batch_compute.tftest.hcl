@@ -93,9 +93,10 @@ run "gp_gpu_enabled_enforces_hardening_wiring_iam_and_observability" {
       strcontains(base64decode(aws_launch_template.gpu_batch[0].user_data), "ip6tables -C DOCKER-USER -d fd00:ec2::254/128 -j DROP") &&
       strcontains(base64decode(aws_launch_template.gpu_batch[0].user_data), "iptables-save") &&
       strcontains(base64decode(aws_launch_template.gpu_batch[0].user_data), "ip6tables-save") &&
-      strcontains(base64decode(aws_launch_template.gpu_batch[0].user_data), "honua-gpu-imds-block.service")
+      strcontains(base64decode(aws_launch_template.gpu_batch[0].user_data), "honua-gpu-imds-block.service") &&
+      strcontains(base64decode(aws_launch_template.gpu_batch[0].user_data), "no-new-privileges")
     )
-    error_message = "GPU Launch Template user_data must persistently block IPv4/IPv6 IMDS, ECS task metadata, link-local metadata, and ECS Agent loopback (51678) across both OUTPUT and DOCKER-USER."
+    error_message = "GPU Launch Template user_data must persistently block IPv4/IPv6 IMDS, ECS task metadata, link-local metadata, and ECS Agent loopback (51678) across OUTPUT/DOCKER-USER and enable Docker no-new-privileges."
   }
 
   assert {
@@ -135,7 +136,7 @@ run "gp_gpu_enabled_enforces_hardening_wiring_iam_and_observability" {
       jsondecode(aws_batch_job_definition.gpu[0].container_properties).user == "1001:1001" &&
       jsondecode(aws_batch_job_definition.gpu[0].container_properties).privileged == false &&
       jsondecode(aws_batch_job_definition.gpu[0].container_properties).readonlyRootFilesystem == true &&
-      jsondecode(aws_batch_job_definition.gpu[0].container_properties).linuxParameters.capabilities.drop == ["ALL"] &&
+      !contains(keys(jsondecode(aws_batch_job_definition.gpu[0].container_properties).linuxParameters), "capabilities") &&
       length(jsondecode(aws_batch_job_definition.gpu[0].container_properties).linuxParameters.tmpfs) == 2 &&
       length(jsondecode(aws_batch_job_definition.gpu[0].container_properties).ulimits) == 3 &&
       one([for r in jsondecode(aws_batch_job_definition.gpu[0].container_properties).resourceRequirements : r.value if r.type == "MEMORY"]) == "12288" &&
@@ -146,7 +147,7 @@ run "gp_gpu_enabled_enforces_hardening_wiring_iam_and_observability" {
       length(jsondecode(aws_batch_job_definition.gpu[0].container_properties).mountPoints) == 0 &&
       length(jsondecode(aws_batch_job_definition.gpu[0].container_properties).linuxParameters.devices) == 0
     )
-    error_message = "GPU job definition must enforce uid 1001:1001, non-privileged, readonlyRootFilesystem, capabilities drop ALL, tmpfs scratch, ulimits, 12288 MiB default memory, v5-compatible region, and zero jobRoleArn/secrets/volumes/mountPoints/devices."
+    error_message = "GPU job definition must enforce uid 1001:1001, non-privileged, readonlyRootFilesystem, supported Batch linuxParameters (no silently dropped capabilities field), tmpfs scratch, ulimits, 12288 MiB default memory, v5-compatible region, and zero jobRoleArn/secrets/volumes/mountPoints/devices."
   }
 
   assert {
@@ -161,10 +162,10 @@ run "gp_gpu_enabled_enforces_hardening_wiring_iam_and_observability" {
   assert {
     condition = (
       anytrue([for c in data.aws_iam_policy_document.gpu_batch_service_assume[0].statement[0].condition : c.variable == "aws:SourceAccount"]) &&
-      anytrue([for c in data.aws_iam_policy_document.gpu_batch_ec2_assume[0].statement[0].condition : c.variable == "aws:SourceAccount"]) &&
+      length(data.aws_iam_policy_document.gpu_batch_ec2_assume[0].statement[0].condition) == 0 &&
       anytrue([for c in data.aws_iam_policy_document.gpu_batch_execution_assume[0].statement[0].condition : c.variable == "aws:SourceAccount"])
     )
-    error_message = "All 3 GPU Batch assume-role policies must include an aws:SourceAccount condition."
+    error_message = "Batch service and execution assume-role policies must include aws:SourceAccount, while EC2 instance-role trust omits it because EC2 does not supply aws:SourceAccount."
   }
 
   assert {
@@ -219,6 +220,7 @@ run "gp_gpu_enabled_enforces_hardening_wiring_iam_and_observability" {
       aws_lambda_function.this.environment[0].variables["Features__GpuPacks__WeightsBucketArn"] == "arn:aws:s3:::honua-geonemo-weights" &&
       aws_lambda_function.this.environment[0].variables["Features__GpuPacks__WeightsPrefix"] == "models/" &&
       local.runtime_settings_document.ControlPlane.AwsBatch.StackName == local.name &&
+      length(local.gpu_batch_environment_size_stand_ins["Features__GpuPacks__WeightsBucketArn"]) >= 76 &&
       local.lambda_environment_bytes.api <= local.lambda_environment_limit_bytes
     )
     error_message = "Lambda environment and runtime settings must wire Features__GpuPacks__Enabled, GPU Batch queue/job-def ARNs, weights bucket/prefix, and ControlPlane:AwsBatch:StackName within the 4 KB limit."

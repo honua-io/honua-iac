@@ -85,6 +85,25 @@ UNIT
   systemctl enable honua-gpu-imds-block.service
 fi
 
+# Enforce no-new-privileges in Docker daemon config while preserving NVIDIA
+# runtime keys shipped by ECS_AL2_NVIDIA / ECS_AL2023_NVIDIA AMIs. AWS Batch's
+# LinuxParameters API does not support capabilities.drop; running non-root
+# uid 1001 with no-new-privileges keeps CapEff=0 and prevents setuid escalation.
+if command -v python3 >/dev/null 2>&1; then
+  install -d -m 0755 /etc/docker
+  python3 - <<'PYDOCKER'
+import json, pathlib
+path = pathlib.Path("/etc/docker/daemon.json")
+cfg = json.loads(path.read_text()) if path.exists() and path.read_text().strip() else {}
+if cfg.get("no-new-privileges") is not True:
+    cfg["no-new-privileges"] = True
+    path.write_text(json.dumps(cfg, indent=2) + "\n")
+PYDOCKER
+  if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet docker; then
+    systemctl restart docker
+  fi
+fi
+
 --==HONUA_GPU_BOUNDARY==--
 EOF
   )

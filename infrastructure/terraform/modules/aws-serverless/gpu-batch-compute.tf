@@ -21,7 +21,6 @@ resource "aws_batch_compute_environment" "gpu" {
     allocation_strategy = "SPOT_PRICE_CAPACITY_OPTIMIZED"
     min_vcpus           = var.gpu_batch_warm_min_vcpus
     max_vcpus           = var.gpu_batch_max_vcpus
-    desired_vcpus       = var.gpu_batch_warm_min_vcpus
     instance_type       = var.gpu_batch_instance_types
     instance_role       = aws_iam_instance_profile.gpu_batch_ecs_instance[0].arn
 
@@ -54,6 +53,10 @@ resource "aws_batch_compute_environment" "gpu" {
     }
 
     create_before_destroy = true
+
+    # AWS Batch autoscaling owns desired_vcpus and rejects decreases below the
+    # current running capacity; min_vcpus alone configures the warm floor.
+    ignore_changes = [compute_resources[0].desired_vcpus]
   }
 }
 
@@ -75,7 +78,8 @@ resource "aws_batch_job_queue" "gpu" {
 # ---------------------------------------------------------------------------
 # Hardened Managed GPU Job Definition (RuntimeProfile = "gpu-nvidia").
 # Digest-pinned image, uid 1001:1001, non-privileged, readonlyRootFilesystem,
-# capabilities drop ALL, ulimits, tmpfs scratch (/tmp, /work), zero
+# host Docker daemon no-new-privileges (AWS Batch LinuxParameters does not
+# support capabilities), ulimits, tmpfs scratch (/tmp, /work), zero
 # jobRoleArn/secrets/volumes/mountPoints/devices, single-attempt Batch retry
 # (ExecutionJobReconciler drives Spot retries with fresh redemption codes).
 # Single-container EC2 Batch jobs omit networkMode (host networking) and rely
@@ -118,9 +122,6 @@ resource "aws_batch_job_definition" "gpu" {
     linuxParameters = {
       sharedMemorySize = var.gpu_batch_shm_mib
       devices          = []
-      capabilities = {
-        drop = ["ALL"]
-      }
       tmpfs = [
         {
           containerPath = "/tmp"
