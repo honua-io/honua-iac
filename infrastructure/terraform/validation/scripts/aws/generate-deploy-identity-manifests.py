@@ -36,7 +36,7 @@ FEATURE_SERVICES = {
     "static-console": {"cloudfront"},
     "custom-domain": {"acm", "route53"},
     "waf": {"wafv2"},
-    "gp-batch": {"batch"},
+    "gp-batch": {"batch", "budgets"},
 }
 
 # Provider lifecycle and tag calls for these feature resources. See:
@@ -159,7 +159,7 @@ PATTERN_REPLACEMENTS = {
         "elasticloadbalancing:SetSecurityGroups", "elasticloadbalancing:SetSubnets",
     ],
 }
-GLOBAL_SERVICES = {"route53", "cloudfront"}
+GLOBAL_SERVICES = {"route53", "cloudfront", "budgets"}
 
 # Network operations are shared by the VPC and security group resources in all
 # three modules and their registry VPC module. See AWS provider resource docs
@@ -271,6 +271,7 @@ PREFIX_SERVICE = sorted(
         ("aws_eks_", "eks"),
         ("aws_lambda_", "lambda"),
         ("aws_batch_", "batch"),
+        ("aws_budgets_", "budgets"),
         ("aws_db_", "rds"),
         ("aws_rds_", "rds"),
         ("aws_cloudwatch_log_metric_filter", "logs"),
@@ -345,6 +346,21 @@ EXACT_ACTIONS = {
         "cloudfront:ListTagsForResource", "cloudfront:TagResource", "cloudfront:UntagResource",
     ],
     "aws_acm_certificate": ["acm:UpdateCertificateOptions"],
+    "aws_budgets_budget": [
+        "budgets:ListTagsForResource",
+        "budgets:ModifyBudget",
+        "budgets:TagResource",
+        "budgets:UntagResource",
+        "budgets:ViewBudget",
+    ],
+    "aws_launch_template": [
+        "ec2:CreateLaunchTemplate",
+        "ec2:CreateLaunchTemplateVersion",
+        "ec2:DeleteLaunchTemplate",
+        "ec2:DescribeLaunchTemplates",
+        "ec2:DescribeLaunchTemplateVersions",
+        "ec2:ModifyLaunchTemplate",
+    ],
     "aws_cloudwatch_log_group": [
         "logs:AssociateKmsKey", "logs:DisassociateKmsKey", "logs:ListTagsForResource",
         "logs:PutLogGroupDeletionProtection", "logs:TagResource", "logs:UntagResource",
@@ -628,10 +644,11 @@ FEATURE_SPECS = {
         "sids_by_template": {
             BOOTSTRAP / "aws-serverless" / "main.tf": ["GpBatchProvisioning"],
         },
-        "pass_role_services": ["batch.amazonaws.com", "ecs-tasks.amazonaws.com"],
-        "service_linked_roles": ["batch.amazonaws.com", "ecs.amazonaws.com"],
+        "pass_role_services": ["batch.amazonaws.com", "ec2.amazonaws.com", "ecs-tasks.amazonaws.com"],
+        "service_linked_roles": ["batch.amazonaws.com", "ecs.amazonaws.com", "spot.amazonaws.com"],
         "attachable_policies": [
             "service-role/AWSBatchServiceRole",
+            "service-role/AmazonEC2ContainerServiceforEC2Role",
             "service-role/AmazonECSTaskExecutionRolePolicy",
         ],
     },
