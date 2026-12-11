@@ -11,7 +11,7 @@
 # does not silently read a newer deployment target configuration.
 locals {
   runtime_settings_document = merge(local.db_proxy_settings_document, local.studio_ai_proxy_limits_document, {
-    ControlPlane = merge(local.lambda_deploy_canary_telemetry_connections, {
+    ControlPlane = merge(local.lambda_deploy_canary_telemetry_connections, local.gpu_batch_control_plane_settings, {
       DeployTargets = [{
         TargetId                    = local.lambda_target_id
         TargetKind                  = "AwsLambda"

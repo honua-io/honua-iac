@@ -12,6 +12,7 @@ scripts/run-k8s-terraform-integration.sh
 scripts/run-terraform-drift-detection.sh
 scripts/terraform-policy-gate.sh
 scripts/validate-operator-contract.sh
+scripts/verify-gpu-imds-canary.sh
 scripts/test-operator-contract.sh
 scripts/check-marketplace-paths.sh
 scripts/check-tfvars-examples.sh

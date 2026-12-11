@@ -101,6 +101,31 @@ module "honua" {
   gp_batch_data_bucket_arn          = var.gp_batch_data_bucket_arn
   gp_batch_data_bucket_enabled      = var.gp_batch_data_bucket_enabled
 
+  # Opt-in Managed EC2 GPU Spot Batch substrate (RuntimeProfile = "gpu-nvidia").
+  gp_gpu_enabled                         = var.gp_gpu_enabled
+  gpu_batch_image                        = var.gpu_batch_image
+  gpu_batch_instance_types               = var.gpu_batch_instance_types
+  gpu_batch_ami_type                     = var.gpu_batch_ami_type
+  gpu_batch_max_vcpus                    = var.gpu_batch_max_vcpus
+  gpu_batch_warm_min_vcpus               = var.gpu_batch_warm_min_vcpus
+  gpu_batch_default_vcpus                = var.gpu_batch_default_vcpus
+  gpu_batch_default_memory_mib           = var.gpu_batch_default_memory_mib
+  gpu_batch_shm_mib                      = var.gpu_batch_shm_mib
+  gpu_batch_root_volume_gib              = var.gpu_batch_root_volume_gib
+  gpu_batch_attempt_timeout_seconds      = var.gpu_batch_attempt_timeout_seconds
+  gpu_batch_egress_https_cidrs           = var.gpu_batch_egress_https_cidrs
+  gpu_batch_egress_vpc_endpoints_only    = var.gpu_batch_egress_vpc_endpoints_only
+  gpu_batch_egress_https_prefix_list_ids = var.gpu_batch_egress_https_prefix_list_ids
+  gpu_batch_log_group_kms_key_arn        = var.gpu_batch_log_group_kms_key_arn
+  gpu_batch_weights_bucket_enabled       = var.gpu_batch_weights_bucket_enabled
+  gpu_batch_weights_bucket_arn           = var.gpu_batch_weights_bucket_arn
+  gpu_batch_weights_prefix               = var.gpu_batch_weights_prefix
+  gpu_batch_weights_kms_key_arn          = var.gpu_batch_weights_kms_key_arn
+  gpu_batch_monthly_budget_usd           = var.gpu_batch_monthly_budget_usd
+  gpu_batch_budget_alert_emails          = var.gpu_batch_budget_alert_emails
+  gpu_batch_budget_sns_topic_arns        = var.gpu_batch_budget_sns_topic_arns
+  create_worker_nvidia_geoai_repo        = var.create_worker_nvidia_geoai_repo
+
   # Shared S3 file storage for the API Lambda and the GP Batch workers, so a
   # background import accepted by the Lambda can run on Batch.
   file_storage_provider           = var.file_storage_provider
@@ -381,6 +406,26 @@ output "migrate_guidance" {
 output "gp_batch_prior_definitions_retained" {
   description = "Whether this stack retains prior Batch revisions; explicit cleanup is required after the rollback window."
   value       = module.honua.gp_batch_prior_definitions_retained
+}
+
+output "gpu_batch_compute_environment_arn" {
+  description = "ARN of the Managed EC2 GPU Spot Batch compute environment when gp_gpu_enabled = true; null otherwise."
+  value       = module.honua.gpu_batch_compute_environment_arn
+}
+
+output "gpu_batch_job_queue_arn" {
+  description = "ARN of the Managed EC2 GPU Spot Batch job queue when gp_gpu_enabled = true; null otherwise."
+  value       = module.honua.gpu_batch_job_queue_arn
+}
+
+output "gpu_batch_job_definition_arn" {
+  description = "ARN of the hardened worker-nvidia-geoai GPU Batch job definition when gp_gpu_enabled = true; null otherwise."
+  value       = module.honua.gpu_batch_job_definition_arn
+}
+
+output "worker_nvidia_geoai_repository_url" {
+  description = "ECR repository URL for worker-nvidia-geoai when create_worker_nvidia_geoai_repo = true; null otherwise."
+  value       = module.honua.worker_nvidia_geoai_repository_url
 }
 
 locals {

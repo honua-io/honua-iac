@@ -364,9 +364,10 @@ session) to drop it to $0.
   **ephemeral storage picks the tier** (`gp-s`/`m`/`l`/`xl`) — the one knob
   `SubmitJob` cannot override. There is **no per-job terraform apply**, and this
   run-tagging change does not alter that fixed-tier-vs-per-job-pool design.
-- **GP GPU is out of scope.** GPU needs an EC2 Batch compute environment; the
-  cert path is Fargate-Spot. The module's `gp_gpu_enabled` flag is a placeholder
-  that provisions nothing — leave it `false`.
+- **GP GPU is out of scope for the Fargate-Spot cert cell.** GPU execution runs
+  on the module's opt-in Managed EC2 Spot GPU substrate (`gp_gpu_enabled` in
+  `modules/aws-serverless/gpu-batch.tf`), not Fargate Spot. Keep
+  `gp_gpu_enabled = false` on the `aws-cert` cell.
 - **State:** copy `backend.tf.example` to `backend.tf`
   (`honua/aws-cert/cert/terraform.tfstate`) after applying
   `bootstrap/aws-tfstate`, before the first real apply. Remote, encrypted,

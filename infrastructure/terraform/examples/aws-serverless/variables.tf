@@ -497,6 +497,144 @@ variable "gp_batch_data_bucket_enabled" {
   default     = false
 }
 
+variable "gp_gpu_enabled" {
+  description = "Enable the opt-in Managed EC2 GPU Spot Batch substrate for Honua GeoAI packs and GPU raster workloads. Off by default."
+  type        = bool
+  default     = false
+}
+
+variable "gpu_batch_image" {
+  description = "Digest-pinned (@sha256:...) ECR image URI for the worker-nvidia-geoai GPU pack worker. Required when gp_gpu_enabled = true."
+  type        = string
+  default     = ""
+}
+
+variable "gpu_batch_instance_types" {
+  description = "EC2 GPU instance types allowed in the Managed GPU Spot compute environment."
+  type        = list(string)
+  default     = ["g6.xlarge", "g5.xlarge", "g4dn.xlarge", "g6.2xlarge", "g5.2xlarge"]
+}
+
+variable "gpu_batch_ami_type" {
+  description = "AWS Batch EC2 GPU AMI type (ECS_AL2_NVIDIA or ECS_AL2023_NVIDIA)."
+  type        = string
+  default     = "ECS_AL2_NVIDIA"
+}
+
+variable "gpu_batch_max_vcpus" {
+  description = "Maximum aggregate vCPUs the Managed GPU Spot compute environment may scale up to."
+  type        = number
+  default     = 16
+}
+
+variable "gpu_batch_warm_min_vcpus" {
+  description = "Minimum vCPUs kept warm in the Managed GPU Spot compute environment (0 = scale-to-zero)."
+  type        = number
+  default     = 0
+}
+
+variable "gpu_batch_default_vcpus" {
+  description = "Default vCPU allocation on the Managed GPU job definition."
+  type        = number
+  default     = 4
+}
+
+variable "gpu_batch_default_memory_mib" {
+  description = "Default memory allocation (MiB) on the Managed GPU job definition."
+  type        = number
+  default     = 12288
+}
+
+variable "gpu_batch_shm_mib" {
+  description = "Shared memory size (/dev/shm, MiB) for PyTorch / DataLoader IPC."
+  type        = number
+  default     = 8192
+}
+
+variable "gpu_batch_root_volume_gib" {
+  description = "Encrypted gp3 root volume size (GiB) on Managed GPU Spot instances."
+  type        = number
+  default     = 100
+}
+
+variable "gpu_batch_attempt_timeout_seconds" {
+  description = "Hard AWS Batch attempt timeout ceiling (seconds) for Managed GPU jobs."
+  type        = number
+  default     = 1800
+}
+
+variable "gpu_batch_egress_https_cidrs" {
+  description = "Explicit destination CIDRs for TCP/443 egress from Managed GPU workers. Empty defaults to 0.0.0.0/0 for NAT-backed subnets unless gpu_batch_egress_vpc_endpoints_only is true."
+  type        = list(string)
+  default     = []
+}
+
+variable "gpu_batch_egress_vpc_endpoints_only" {
+  description = "Restrict default TCP/443 egress to the VPC CIDR only (requires ECS/ECR/CloudWatch/S3 VPC endpoints)."
+  type        = bool
+  default     = false
+}
+
+variable "gpu_batch_egress_https_prefix_list_ids" {
+  description = "Optional AWS managed prefix list IDs (for example S3 gateway endpoint pl-*) granted TCP/443 egress from Managed GPU workers."
+  type        = list(string)
+  default     = []
+}
+
+variable "gpu_batch_log_group_kms_key_arn" {
+  description = "Optional KMS key ARN encrypting the GPU Batch CloudWatch log group."
+  type        = string
+  default     = ""
+}
+
+variable "gpu_batch_weights_bucket_enabled" {
+  description = "Grant the API Lambda role scoped s3:GetObject access to gpu_batch_weights_bucket_arn under gpu_batch_weights_prefix."
+  type        = bool
+  default     = false
+}
+
+variable "gpu_batch_weights_bucket_arn" {
+  description = "S3 bucket ARN holding pinned model checkpoints read exclusively by the API Lambda weights broker."
+  type        = string
+  default     = ""
+}
+
+variable "gpu_batch_weights_prefix" {
+  description = "S3 key prefix under gpu_batch_weights_bucket_arn for pinned model weights (must end with '/')."
+  type        = string
+  default     = "models/"
+}
+
+variable "gpu_batch_weights_kms_key_arn" {
+  description = "Optional KMS key ARN encrypting objects under gpu_batch_weights_bucket_arn."
+  type        = string
+  default     = ""
+}
+
+variable "gpu_batch_monthly_budget_usd" {
+  description = "Monthly USD spend ceiling for the GPU compute AWS Budgets alarm (0 disables budget creation)."
+  type        = number
+  default     = 100
+}
+
+variable "gpu_batch_budget_alert_emails" {
+  description = "Optional email addresses receiving AWS Budgets spend notifications for GPU compute."
+  type        = list(string)
+  default     = []
+}
+
+variable "gpu_batch_budget_sns_topic_arns" {
+  description = "Optional SNS topic ARNs receiving GPU AWS Budgets and CloudWatch alarm notifications."
+  type        = list(string)
+  default     = []
+}
+
+variable "create_worker_nvidia_geoai_repo" {
+  description = "Create a dedicated worker-nvidia-geoai ECR repository for digest-pinned GPU pack images. Off by default."
+  type        = bool
+  default     = false
+}
+
 variable "enable_rds_proxy" {
   description = "Put Amazon RDS Proxy in front of the cell's PostgreSQL and route the Lambda functions and GP Batch jobs through it, so Lambda scale-out cannot exhaust the instance's connection slots. Migrations keep the direct endpoint. Off by default; see the module README's database connection budget."
   type        = bool

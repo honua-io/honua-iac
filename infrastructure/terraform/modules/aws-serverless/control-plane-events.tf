@@ -201,6 +201,16 @@ resource "aws_iam_role_policy" "control_plane_events" {
   })
 }
 
+# Grant the control-plane events role (reconcile/backstop/tick) least-privilege
+# GPU Batch permissions when gp_gpu_enabled = true so event-driven reconciliation,
+# Spot retry resubmission, and queue-deadline termination succeed on GPU jobs.
+resource "aws_iam_role_policy" "control_plane_events_gpu_batch" {
+  count  = local.control_plane_events_enabled && local.gpu_batch_enabled ? 1 : 0
+  name   = "${local.name}-cp-evt-gpu-batch"
+  role   = aws_iam_role.control_plane_events[0].id
+  policy = local.gpu_batch_iam_policy_json
+}
+
 # The event functions run the same server and resolve allowlisted request-
 # supplied secret references (Security:RequestSecretReferences, carried in
 # local.lambda_environment) with their own role, so they get the same grant as
@@ -308,6 +318,7 @@ resource "aws_lambda_function" "control_plane_reconcile" {
   depends_on = [
     aws_lambda_invocation.migration,
     aws_iam_role_policy.control_plane_events,
+    aws_iam_role_policy.control_plane_events_gpu_batch,
     aws_iam_role_policy.managed_key_custody_events,
     aws_vpc_endpoint.kms,
     terraform_data.managed_key_custody_validation,
@@ -383,6 +394,7 @@ resource "aws_lambda_function" "control_plane_backstop" {
   depends_on = [
     aws_lambda_invocation.migration,
     aws_iam_role_policy.control_plane_events,
+    aws_iam_role_policy.control_plane_events_gpu_batch,
     aws_iam_role_policy.managed_key_custody_events,
     aws_vpc_endpoint.kms,
     terraform_data.managed_key_custody_validation,
@@ -472,6 +484,7 @@ resource "aws_lambda_function" "control_plane_tick" {
   depends_on = [
     aws_lambda_invocation.migration,
     aws_iam_role_policy.control_plane_events,
+    aws_iam_role_policy.control_plane_events_gpu_batch,
     aws_iam_role_policy.managed_key_custody_events,
     aws_vpc_endpoint.kms,
     terraform_data.managed_key_custody_validation,
