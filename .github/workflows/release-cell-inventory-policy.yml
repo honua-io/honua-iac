@@ -114,6 +114,9 @@ jobs:
       - name: Review and optionally apply the sole imported inline policy
         env:
           MODE: ${{ inputs.mode }}
+          HONUA_AWS_KMS_KEY_RING_KEY_ARN: ${{ vars.HONUA_AWS_KMS_KEY_RING_KEY_ARN }}
+          HONUA_AWS_KMS_CONNECTION_KEY_ARN: ${{ vars.HONUA_AWS_KMS_CONNECTION_KEY_ARN }}
+          HONUA_AWS_TRANSCRIPT_SIGNING_KEY_ARN: ${{ vars.HONUA_AWS_TRANSCRIPT_SIGNING_KEY_ARN }}
         run: python3 tools/cloud_cell_inventory_policy.py "$MODE"
       - name: Retain metadata only; no policy documents, state, plans or private logs
         if: always()
