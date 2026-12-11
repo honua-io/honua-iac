@@ -219,21 +219,23 @@ locals {
     # finishes deleting a VPC origin, the absent origin has no tags, so DenyNonGateChanges would return AccessDenied
     # instead of EntityNotFound when AWS::CloudFront::VpcOrigin polls teardown completion.
     NotAction = concat(local.metadata_read_actions, ["s3:*", "ssm:*", "cognito-idp:TagResource", "cloudfront:GetVpcOrigin", "logs:*LogDelivery", "backup-storage:MountCapsule", "iam:*tePolicy*", local.snapshot_restore_action], local.shared_creation_actions, local.untaggable_creates, local.creation_tag_actions, local.named_teardown_actions, local.temporary_subnet_cleanup_actions)
-    # An HTTPS listener makes ACM grant ELB use of the AWS-managed aws/acm key as the caller, and a function with
-    # environment variables makes Lambda encrypt them with aws/lambda as the caller; neither key can carry
-    # HonuaGate=true. kms:ViaService only ever carries AWS service endpoints (acm.<region>.amazonaws.com).
-    Condition = merge(local.ownership_condition, { StringNotLike = { "kms:ViaService" = ["acm.*", "lambda.*"] } })
+    # An HTTPS listener makes ACM grant ELB use of the AWS-managed aws/acm key as the caller, a function with
+    # environment variables makes Lambda encrypt them with aws/lambda, and a secret without KmsKeyId makes Secrets
+    # Manager encrypt it with aws/secretsmanager; none of these keys can carry HonuaGate=true. kms:ViaService only
+    # ever carries AWS service endpoints (acm.<region>.amazonaws.com).
+    Condition = merge(local.ownership_condition, { StringNotLike = { "kms:ViaService" = concat(["acm.*"], [for service in local.managed_key_services : "${service}.*"]) } })
   }
-  # Lambda, unlike ACM, lets a template choose the key (KmsKeyArn), so the lambda.* exemption above is pinned
-  # here: through Lambda the service role may use only the account's AWS-managed aws/lambda key, named by ARN
+  # Lambda and Secrets Manager, unlike ACM, let a template choose the key (KmsKeyArn, KmsKeyId), so their exemptions
+  # above are pinned here: through each, the service role may use only that service's AWS-managed key, named by ARN
   # because the request always carries the resource, or a key tagged HonuaGate=true.
-  lambda_key_deny = {
-    Sid = "LambdaManagedOrGateKeys", Effect = "Deny", Action = "kms:*", NotResource = one(data.aws_kms_alias.lambda[*].target_key_arn)
+  managed_key_services = { LambdaManagedOrGateKeys = "lambda", SecretsManagerManagedOrGateKeys = "secretsmanager" }
+  managed_key_denies = [for sid, service in local.managed_key_services : {
+    Sid = sid, Effect = "Deny", Action = "kms:*", NotResource = one([for alias in data.aws_kms_alias.managed : alias.target_key_arn if alias.name == "alias/aws/${service}"])
     Condition = {
-      StringLike              = { "kms:ViaService" = "lambda.*" }
+      StringLike              = { "kms:ViaService" = "${service}.*" }
       StringNotEqualsIfExists = { "aws:ResourceTag/HonuaGate" = "true" }
     }
-  }
+  }]
   # CloudFront access logs (standard logging v2). Delivery resources are outside the ownership deny (delivery_arns), so
   # these denies fence them. Creates must carry the stack's HonuaGate=true request tag, a destination may only point at
   # a gate vended-log group, and every call that names a source or destination must name a Launch Stack one
@@ -480,9 +482,9 @@ resource "aws_budgets_budget" "shared" {
   }
 }
 
-# The account's AWS-managed Lambda key (see lambda_key_deny), read at plan time. KMS creates the key on this read if
-# Lambda has not yet.
-data "aws_kms_alias" "lambda" {
-  count = var.shared_account ? 1 : 0
-  name  = "alias/aws/lambda"
+# The account's AWS-managed Lambda and Secrets Manager keys (see managed_key_denies), read at plan time. KMS creates
+# a key on this read if its service has not yet.
+data "aws_kms_alias" "managed" {
+  for_each = var.shared_account ? toset(values(local.managed_key_services)) : toset([])
+  name     = "alias/aws/${each.key}"
 }
