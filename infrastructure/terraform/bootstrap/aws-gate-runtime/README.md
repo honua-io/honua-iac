@@ -449,6 +449,16 @@ and create grants on, an untagged customer-managed key. Reading the alias
 creates the AWS-managed key if Lambda has not yet, so a new shared account
 needs no extra step. Workload roles keep the full fence.
 
+Secrets Manager does the same for a secret created without `KmsKeyId`: it
+encrypts the generated value with the AWS-managed `aws/secretsmanager` key,
+authorized as the caller. The Launch Stack's Cognito client secret is one, so
+the first gate stack with Cognito sign-in failed to create with "Access to KMS
+is not allowed" (11 Dec). The exemption therefore also matches
+`secretsmanager.*`, and `SecretsManagerManagedOrGateKeys` in
+`HonuaGateCloudFormationRestores` pins it as `LambdaManagedOrGateKeys` pins
+Lambda: through Secrets Manager the role may use only the account's
+`aws/secretsmanager` key or a key tagged `HonuaGate=true`.
+
 AWS does not expose this resource tag for every action. In particular, Route 53
 record changes, other untaggable CloudFront resources (origin access identities,
 key groups, public keys, KeyValueStores, real-time log configurations),

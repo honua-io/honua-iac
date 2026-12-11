@@ -204,15 +204,16 @@ run "reject_more_than_two_cleanup_gateways" {
   expect_failures = [var.temporary_cleanup_gateway_ids]
 }
 
-run "acm_and_lambda_may_use_their_managed_keys_for_the_service_role_only" {
+run "acm_lambda_and_secrets_manager_may_use_their_managed_keys_for_the_service_role_only" {
   command = plan
   assert {
     condition = {
       for key, value in local.service_role_ownership_deny.Condition : key => value if key != "StringNotLike"
-      } == local.ownership_condition && local.service_role_ownership_deny.Condition.StringNotLike == { "kms:ViaService" = ["acm.*", "lambda.*"] } && alltrue([
+      } == local.ownership_condition && local.service_role_ownership_deny.Condition.StringNotLike == { "kms:ViaService" = ["acm.*", "lambda.*", "secretsmanager.*"] } && alltrue([
         for scenario in [
           { name = "acm_grant_on_managed_key", denied = false, context = { "kms:ViaService" = "acm.us-east-1.amazonaws.com" } },
           { name = "lambda_call_skips_ownership_deny_pinned_separately", denied = false, context = { "kms:ViaService" = "lambda.us-east-1.amazonaws.com" } },
+          { name = "secrets_manager_call_skips_ownership_deny_pinned_separately", denied = false, context = { "kms:ViaService" = "secretsmanager.us-east-1.amazonaws.com" } },
           { name = "direct_grant_on_managed_key", denied = true, context = {} },
           { name = "other_service_on_managed_key", denied = true, context = { "kms:ViaService" = "ec2.us-east-1.amazonaws.com" } },
           { name = "owned_key", denied = false, context = { "aws:ResourceTag/HonuaGate" = "true" } }
@@ -225,15 +226,19 @@ run "acm_and_lambda_may_use_their_managed_keys_for_the_service_role_only" {
             ])
         ])
     ]) && local.boundary_ownership_deny.Condition.StringNotLike == { "kms:ViaService" = "secretsmanager.*" }
-    error_message = "Only KMS calls ACM or Lambda make for the service role may skip the ownership tag on a key; workload roles keep the Secrets Manager exemption alone."
+    error_message = "Only KMS calls ACM, Lambda or Secrets Manager make for the service role may skip the ownership tag on a key; workload roles keep the Secrets Manager exemption alone."
   }
 }
 
-run "lambda_kms_calls_are_pinned_to_aws_lambda_or_gate_keys" {
+run "lambda_and_secrets_manager_kms_calls_are_pinned_to_their_managed_or_gate_keys" {
   command = plan
   override_data {
-    target = data.aws_kms_alias.lambda[0]
+    target = data.aws_kms_alias.managed["lambda"]
     values = { target_key_arn = "arn:aws:kms:us-east-1:000000000002:key/aws-lambda-managed" }
+  }
+  override_data {
+    target = data.aws_kms_alias.managed["secretsmanager"]
+    values = { target_key_arn = "arn:aws:kms:us-east-1:000000000002:key/aws-secretsmanager-managed" }
   }
   assert {
     # Evaluates the attached statement itself: Deny when the resource is outside NotResource and every condition holds.
@@ -243,8 +248,12 @@ run "lambda_kms_calls_are_pinned_to_aws_lambda_or_gate_keys" {
         { name = "gate_key_via_lambda", denied = false, key = "key/gate", context = { "kms:ViaService" = "lambda.us-east-1.amazonaws.com", "aws:ResourceTag/HonuaGate" = "true" } },
         { name = "untagged_customer_key_via_lambda", denied = true, key = "key/payroll", context = { "kms:ViaService" = "lambda.us-east-1.amazonaws.com" } },
         { name = "acm_on_untagged_key", denied = false, key = "key/aws-acm-managed", context = { "kms:ViaService" = "acm.us-east-1.amazonaws.com" } },
+        { name = "aws_secretsmanager_key", denied = false, key = "key/aws-secretsmanager-managed", context = { "kms:ViaService" = "secretsmanager.us-east-1.amazonaws.com" } },
+        { name = "gate_key_via_secrets_manager", denied = false, key = "key/gate", context = { "kms:ViaService" = "secretsmanager.us-east-1.amazonaws.com", "aws:ResourceTag/HonuaGate" = "true" } },
+        { name = "untagged_customer_key_via_secrets_manager", denied = true, key = "key/payroll", context = { "kms:ViaService" = "secretsmanager.us-east-1.amazonaws.com" } },
+        { name = "lambda_key_via_secrets_manager", denied = true, key = "key/aws-lambda-managed", context = { "kms:ViaService" = "secretsmanager.us-east-1.amazonaws.com" } },
         ] : scenario.denied == anytrue([for statement in jsondecode(aws_iam_policy.cloudformation_restores.policy).Statement : try(
-          statement.Sid == "LambdaManagedOrGateKeys" && statement.Effect == "Deny" && statement.Action == "kms:*" &&
+          endswith(statement.Sid, "ManagedOrGateKeys") && statement.Effect == "Deny" && statement.Action == "kms:*" &&
           !contains(flatten([statement.NotResource]), "arn:aws:kms:us-east-1:000000000002:${scenario.key}") && alltrue([
             for operator, entries in statement.Condition : alltrue([
               for key, value in entries :
@@ -253,7 +262,7 @@ run "lambda_kms_calls_are_pinned_to_aws_lambda_or_gate_keys" {
             ])
       ]), false)])
     ]) && length(jsonencode(jsondecode(aws_iam_policy.cloudformation_restores.policy))) <= 6144
-    error_message = "Through Lambda the service role may use only the aws/lambda key or a HonuaGate=true key, and the restores policy must fit 6144 characters."
+    error_message = "Through Lambda or Secrets Manager the service role may use only that service's AWS-managed key or a HonuaGate=true key, and the restores policy must fit 6144 characters."
   }
 }
 
