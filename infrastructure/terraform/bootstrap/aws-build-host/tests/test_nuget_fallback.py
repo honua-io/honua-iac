@@ -24,7 +24,6 @@ if [[ "$1" == clone ]]; then [[ "${CLONE_FAILS:-0}" != 1 ]] && mkdir -p "${@: -1
     # Ownership and mode changes need root; record them instead.
     "chown": "echo \"chown $*\" >> \"$MODE_CALLS\"",
     "chmod": "echo \"chmod $*\" >> \"$MODE_CALLS\"",
-    "pkill": "exit 1",
     # A generation is root-owned when the fake chown recorded it (it is renamed afterwards).
     "stat": """
 grep -q "chown -R -P root:root .*/${3##*/}$" "$MODE_CALLS" && echo 0 || echo 1000
@@ -188,7 +187,87 @@ class NugetFallbackTests(unittest.TestCase):
         self.assert_nothing_published()
 
 
+# Common container image ids keep their number on the host under rootful Docker.
+CONTAINER_IMAGE_IDS = {0, 70, 101, 999, 1000, 1001, 1654, 10001, 65532, 65533, 65534}
+ACCOUNT_FAKES = {
+    "id": """
+[[ -n "${EXISTING_ID:-}" ]] || exit 1
+echo "$EXISTING_ID"
+""",
+    "getent": "[[ -n \"${EXISTING_ID:-}\" ]]",
+    **{name: f'echo "{name} $*" >> "$ACCOUNT_CALLS"'
+       for name in ("systemctl", "userdel", "groupdel", "groupadd", "useradd")},
+}
+
+
+class NugetFallbackAccountTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.calls = self.temp / "account-calls"
+        self.calls.touch()
+        self.staging = self.temp / "fallback" / "staging"
+        (self.staging / ".work.old").mkdir(parents=True)
+        bin_dir = self.temp / "bin"
+        bin_dir.mkdir()
+        for name, body in ACCOUNT_FAKES.items():
+            (bin_dir / name).write_text("#!/bin/bash\n" + body)
+            (bin_dir / name).chmod(0o755)
+        self.path = f"{bin_dir}:/usr/bin:/bin"
+        block = re.search(r"^(fill_user=.*?)^install -d -o root", TEXT, re.S | re.M).group(1)
+        self.script = self.temp / "account.sh"
+        self.script.write_text("set -euo pipefail\n" + block.replace(
+            "fallback_root=/var/lib/honua-nuget-fallback", f"fallback_root={self.temp / 'fallback'}"))
+
+    def ensure_account(self, existing_id):
+        result = subprocess.run(["/bin/bash", str(self.script)], capture_output=True, text=True,
+                                env={"PATH": self.path, "ACCOUNT_CALLS": str(self.calls),
+                                     "EXISTING_ID": existing_id}, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return self.calls.read_text().splitlines()
+
+    def fill_id(self):
+        return int(re.search(r"^fill_id=(\d+)$", TEXT, re.M).group(1))
+
+    def test_fill_account_id_is_pinned_clear_of_container_and_subordinate_ids(self):
+        fill_id = self.fill_id()
+        self.assertNotIn(fill_id, CONTAINER_IMAGE_IDS)
+        self.assertGreaterEqual(fill_id, 65536)
+        self.assertLess(fill_id, 100000)
+        self.assertIn('useradd --system --uid "$fill_id" --gid "$fill_id"', TEXT)
+        self.assertIn('groupadd --system --gid "$fill_id"', TEXT)
+        self.assertEqual(len(re.findall(r"^\s*useradd ", TEXT, re.M)), 1)
+
+    def test_fresh_host_creates_the_account_with_the_pinned_id(self):
+        calls = self.ensure_account("")
+        fill_id = self.fill_id()
+        self.assertIn(f"groupadd --system --gid {fill_id} honua-nuget-fill", calls)
+        self.assertTrue(any(call.startswith(f"useradd --system --uid {fill_id} --gid {fill_id} ")
+                            for call in calls), calls)
+        self.assertFalse(any(call.startswith(("userdel", "groupdel")) for call in calls), calls)
+
+    def test_colliding_account_is_recreated_without_signalling_its_old_id(self):
+        calls = self.ensure_account("999")
+        self.assertIn("userdel --force honua-nuget-fill", calls)
+        self.assertIn("groupdel honua-nuget-fill", calls)
+        self.assertTrue(any(call.startswith(f"useradd --system --uid {self.fill_id()} ")
+                            for call in calls), calls)
+        self.assertFalse(self.staging.exists())
+
+    def test_pinned_account_is_left_alone(self):
+        self.assertEqual(self.ensure_account(str(self.fill_id())), [])
+        self.assertTrue(self.staging.exists())
+
+
 class NugetFallbackWiringTests(unittest.TestCase):
+    def test_nothing_signals_processes_by_user_or_uid(self):
+        # Rootful containers share numeric ids with host accounts; only the unit's cgroup may be killed.
+        for script in (TEXT, heredoc("PUBLISH")):
+            self.assertNotRegex(script, r"\b(pkill|killall|kill|pgrep)\b")
+        service = re.search(r"<<SERVICE\n(.*?)\nSERVICE\n", TEXT, re.S).group(1).splitlines()
+        self.assertIn("KillMode=control-group", service)
+
     def test_fill_account_is_confined_and_root_publishes(self):
         service = re.search(r"<<SERVICE\n(.*?)\nSERVICE\n", TEXT, re.S).group(1).splitlines()
         for line in ("User=honua-nuget-fill", "IPAddressDeny=169.254.0.0/16 fd00:ec2::254/128",

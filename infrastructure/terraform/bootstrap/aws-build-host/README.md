@@ -439,6 +439,18 @@ root-owned generation).
   fewer than 100 packages, or fewer than 90% of the current generation's count,
   keeps the current generation. A missing or stale package costs the job a
   normal download, never a different package.
+- Account id: the account and its group are pinned to UID/GID 70100. Under
+  rootful Docker a container process keeps its numeric id on the host, and
+  images commonly run as 0-999 (the postgres/PostGIS server is 999), 1000-1001,
+  1654, 10001 or 65532-65534. An unpinned `useradd --system` id landed on 999,
+  and the publish step's former `pkill -u` then killed every container Postgres
+  every two hours. 70100 lies above the 16-bit ids images use and below the
+  100000+ subordinate ids `useradd` gives rootless runner accounts. A bootstrap
+  rerun deletes an account with any other id (without signalling its processes),
+  recreates it with the pinned id and removes the throwaway `staging/` tree.
+- Process cleanup: the unit uses `KillMode=control-group`, so systemd kills the
+  fill's whole cgroup before `ExecStopPost`. Nothing signals processes by user
+  or UID.
 - The fill waits while free disk is below the runners' `min_free_disk_gib`
   plus 20 GiB. `current` and the previous generation are kept. A job that pins
   a generation can lose it only if trunk's package inputs change twice while
@@ -450,7 +462,8 @@ must treat a missing path as "no fallback". Pending honua-server change:
 `setup-dotnet-ci` will use the folder only for jobs that opt in and only when it
 resolves to a read-only generation, and will then skip the Actions cache
 archive. Until then nothing reads it. After apply and a bootstrap rerun, check
-`systemctl status honua-nuget-fallback-fill` and `readlink /var/lib/honua-nuget-fallback/current`.
+`systemctl status honua-nuget-fallback-fill`, `readlink /var/lib/honua-nuget-fallback/current`
+and that `id honua-nuget-fill` reports 70100.
 
 ### Spot drain and CPU budget
 
