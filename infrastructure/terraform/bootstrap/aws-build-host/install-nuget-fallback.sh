@@ -1,9 +1,20 @@
 # Appended after install-gate-runner.sh: the runners' read-only NuGet fallback folder.
 # See "Shared NuGet fallback folder" in the README for the trust model.
 fill_user=honua-nuget-fill
+# Container images run as 0-999, 1000-1001, 1654, 10001 or 65532-65534; rootful containers keep those
+# ids on the host. 70100 lies above the 16-bit ids images use and below useradd's subordinate ids.
+fill_id=70100
 fallback_root=/var/lib/honua-nuget-fallback
-id -u "$fill_user" > /dev/null 2>&1 ||
-  useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$fill_user"
+if [[ "$(id -u "$fill_user" 2> /dev/null)" != "$fill_id" || "$(id -g "$fill_user" 2> /dev/null)" != "$fill_id" ]]; then
+  systemctl stop honua-nuget-fallback-fill.timer honua-nuget-fallback-fill.service 2> /dev/null || true
+  # Processes with the old numeric id may belong to containers; --force deletes without touching them.
+  ! id -u "$fill_user" > /dev/null 2>&1 || userdel --force "$fill_user"
+  ! getent group "$fill_user" > /dev/null || groupdel "$fill_user"
+  rm -rf "${fallback_root}/staging"
+  groupadd --system --gid "$fill_id" "$fill_user"
+  useradd --system --uid "$fill_id" --gid "$fill_id" --no-create-home --home-dir /nonexistent \
+    --shell /usr/sbin/nologin "$fill_user"
+fi
 install -d -o root -g root -m 0755 "$fallback_root"
 install -d -o "$fill_user" -g "$fill_user" -m 0700 "${fallback_root}/staging"
 fill_min_free_gib=$(( $(jq -r .min_free_disk_gib /etc/honua-gate-runner.json) + 20 ))
@@ -65,11 +76,11 @@ mv -f "$fill_file" /usr/local/sbin/honua-nuget-fallback-fill
 publish_file="$(mktemp /usr/local/sbin/.honua-nuget-fallback-publish.XXXXXX)"
 cat > "$publish_file" <<'PUBLISH'
 #!/bin/bash
-# Root, after the fill unit's processes are gone: move the staged tree out of the fill
-# account's reach, check it, publish it root-owned and read-only, keep one previous.
+# Root, after systemd has killed the fill unit's control group: move the staged tree out of
+# the fill account's reach, check it, publish it root-owned and read-only, keep one previous.
+# Never signal by UID here: rootful containers can run processes with the same numeric id.
 set -euo pipefail
 [[ "${SERVICE_RESULT:-success}" == success ]] || exit 0
-pkill -KILL -u honua-nuget-fill || true
 root="${HONUA_NUGET_FALLBACK_ROOT:-/var/lib/honua-nuget-fallback}"
 staging="${root}/staging"
 incoming="${root}/.incoming"
@@ -113,6 +124,7 @@ User=honua-nuget-fill
 Environment=HONUA_FILL_MIN_FREE_GIB=${fill_min_free_gib}
 ExecStart=/usr/local/sbin/honua-nuget-fallback-fill
 ExecStopPost=+/usr/local/sbin/honua-nuget-fallback-publish
+KillMode=control-group
 TimeoutStartSec=1h
 Nice=10
 IOSchedulingClass=idle
