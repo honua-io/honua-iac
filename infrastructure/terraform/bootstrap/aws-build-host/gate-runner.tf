@@ -27,16 +27,18 @@ locals {
     }]
   )
   gate_runner_host_config = {
-    region              = var.region
-    org                 = split("/", var.gate_runner_repository)[0]
-    runners             = local.build_host_runners
-    overflow_repository = var.gate_runner_repository
-    runner_count        = length(local.build_host_runners)
-    min_free_disk_gib   = var.runner_min_free_disk_gib
-    runner_version      = "2.338.2"
-    runner_sha256       = "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
-    app_parameter       = "/${local.name}/gate-runner/github-app"
-    heartbeat_parameter = "/${local.name}/gate-runner/heartbeat"
+    region                   = var.region
+    org                      = split("/", var.gate_runner_repository)[0]
+    runners                  = local.build_host_runners
+    overflow_repository      = var.gate_runner_repository
+    runner_count             = length(local.build_host_runners)
+    min_free_disk_gib        = var.runner_min_free_disk_gib
+    artifact_max_gib         = var.managed_artifact_store_max_gib
+    artifact_retention_hours = var.managed_artifact_store_retention_hours
+    runner_version           = "2.338.2"
+    runner_sha256            = "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
+    app_parameter            = "/${local.name}/gate-runner/github-app"
+    heartbeat_parameter      = "/${local.name}/gate-runner/heartbeat"
   }
   # Rerunning this on a provisioned host converges it without a replacement (see the README).
   gate_runner_bootstrap = join("\n", [
@@ -52,6 +54,7 @@ locals {
     local.bootstrap_scripts["install-build-tools.sh"],
     local.gate_runner_bootstrap,
     local.bootstrap_scripts["install-nuget-fallback.sh"],
+    local.bootstrap_scripts["install-managed-artifact-store.sh"],
     local.bootstrap_scripts["install-quiet-window.sh"]
   ])
   github_oidc_host = "token.actions.githubusercontent.com"

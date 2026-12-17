@@ -162,6 +162,26 @@ variable "runner_min_free_disk_gib" {
   }
 }
 
+variable "managed_artifact_store_max_gib" {
+  description = "Hard disk ceiling in GiB for the shared host-local managed test artifact store under /var/lib/honua-managed-artifacts."
+  type        = number
+  default     = 20
+  validation {
+    condition     = var.managed_artifact_store_max_gib >= 5 && var.managed_artifact_store_max_gib <= 100 && floor(var.managed_artifact_store_max_gib) == var.managed_artifact_store_max_gib
+    error_message = "managed_artifact_store_max_gib must be an integer between 5 and 100."
+  }
+}
+
+variable "managed_artifact_store_retention_hours" {
+  description = "Maximum age in hours for manifests and unreferenced blobs in the shared host-local managed test artifact store."
+  type        = number
+  default     = 6
+  validation {
+    condition     = var.managed_artifact_store_retention_hours >= 1 && var.managed_artifact_store_retention_hours <= 48 && floor(var.managed_artifact_store_retention_hours) == var.managed_artifact_store_retention_hours
+    error_message = "managed_artifact_store_retention_hours must be an integer between 1 and 48."
+  }
+}
+
 variable "light_runner_heartbeat_parameter" {
   description = "Heartbeat parameter of the light runner pool in this region; full CI runs read it to decide how many test shards the pool can take."
   type        = string

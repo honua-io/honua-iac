@@ -30,7 +30,7 @@ printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] 
 # Runner-enabled hosts need Node 24 for the managed artifact action's npm dependencies.
 curl -fsSL --retry 5 --retry-all-errors https://deb.nodesource.com/setup_24.x | bash -
 apt_retry update
-apt_retry install -y gh nodejs zip zstd xz-utils locales tzdata powershell uidmap slirp4netns dbus-user-session docker-ce-rootless-extras python3-pip python3-yaml
+apt_retry install -y acl gh nodejs zip zstd xz-utils locales tzdata powershell uidmap slirp4netns dbus-user-session docker-ce-rootless-extras python3-pip python3-yaml
 
 # Ubuntu 24.04 confines unprivileged user namespaces; rootless Docker needs this exception.
 cat > /etc/apparmor.d/usr.bin.rootlesskit <<'APPARMOR'
@@ -434,6 +434,8 @@ export PATH="${HOME}/.venv/bin:${HOME}/.dotnet:${HOME}/.local/bin:${PATH}"
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC DOTNET_CLI_TELEMETRY_OPTOUT=1
 # Shared and read-only (install-nuget-fallback.sh); job setup resolves its current generation.
 export HONUA_NUGET_FALLBACK=/var/lib/honua-nuget-fallback/current
+# Shared host-local managed test artifact store (install-managed-artifact-store.sh); absent on light hosts.
+[[ ! -d /var/lib/honua-managed-artifacts ]] || export HONUA_MANAGED_ARTIFACT_LOCAL_STORE=/var/lib/honua-managed-artifacts
 ENVIRONMENT
 chmod 0644 /etc/honua-gate-runner-env
 
