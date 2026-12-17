@@ -465,6 +465,30 @@ archive. Until then nothing reads it. After apply and a bootstrap rerun, check
 `systemctl status honua-nuget-fallback-fill`, `readlink /var/lib/honua-nuget-fallback/current`
 and that `id honua-nuget-fill` reports 70100.
 
+### Host-local managed test artifact store
+
+When `gate_runner_enabled = true`, `install-managed-artifact-store.sh` provisions
+`/var/lib/honua-managed-artifacts` (`blobs/` and `runs/`) owned by
+`root:honua-managed-artifacts` (pinned GID `70101`, mode `2770` with default
+group ACLs) and adds every `gate-runner-*` account to that group. When the
+directory exists, `/etc/honua-gate-runner-env` exports
+`HONUA_MANAGED_ARTIFACT_LOCAL_STORE=/var/lib/honua-managed-artifacts` so PR Gate
+producers and build-host heavy shards can hand off SHA-256-verified managed test
+archives without redundant GitHub Actions uploads. Light hosts do not run this
+installer and leave the variable unset.
+
+Retention and disk usage are bounded by `honua-managed-artifact-prune.timer`
+(every 15 minutes):
+
+- Age retention (`managed_artifact_store_retention_hours`, default `6`): expires
+  manifests and unreferenced blobs older than the retention window, plus stale
+  `.tmp.*` staging files older than 30 minutes, and removes empty run directories.
+- Hard disk ceiling (`managed_artifact_store_max_gib`, default `20`): evicts
+  oldest unreferenced blobs first, then oldest referenced blobs together with
+  their referencing manifests if total blob bytes still exceed the ceiling.
+- Isolation: the prune unit runs under `ProtectSystem=strict`, `NoNewPrivileges`,
+  `KillMode=control-group`, and refuses symlinked store paths.
+
 ### Spot drain and CPU budget
 
 On the two-minute spot warning, the notice service creates a root-owned volatile
