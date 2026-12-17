@@ -435,9 +435,7 @@ export LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC DOTNET_CLI_TELEMETRY_OPTOUT=1
 # Shared and read-only (install-nuget-fallback.sh); job setup resolves its current generation.
 export HONUA_NUGET_FALLBACK=/var/lib/honua-nuget-fallback/current
 # Shared host-local managed test artifact store (install-managed-artifact-store.sh); absent on light hosts.
-if [[ -d /var/lib/honua-managed-artifacts ]]; then
-  export HONUA_MANAGED_ARTIFACT_LOCAL_STORE=/var/lib/honua-managed-artifacts
-fi
+[[ ! -d /var/lib/honua-managed-artifacts ]] || export HONUA_MANAGED_ARTIFACT_LOCAL_STORE=/var/lib/honua-managed-artifacts
 ENVIRONMENT
 chmod 0644 /etc/honua-gate-runner-env
 

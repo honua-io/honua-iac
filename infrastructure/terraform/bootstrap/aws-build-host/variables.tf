@@ -167,8 +167,8 @@ variable "managed_artifact_store_max_gib" {
   type        = number
   default     = 20
   validation {
-    condition     = var.managed_artifact_store_max_gib >= 5 && var.managed_artifact_store_max_gib <= 100
-    error_message = "managed_artifact_store_max_gib must be between 5 and 100."
+    condition     = var.managed_artifact_store_max_gib >= 5 && var.managed_artifact_store_max_gib <= 100 && floor(var.managed_artifact_store_max_gib) == var.managed_artifact_store_max_gib
+    error_message = "managed_artifact_store_max_gib must be an integer between 5 and 100."
   }
 }
 
@@ -177,8 +177,8 @@ variable "managed_artifact_store_retention_hours" {
   type        = number
   default     = 6
   validation {
-    condition     = var.managed_artifact_store_retention_hours >= 1 && var.managed_artifact_store_retention_hours <= 48
-    error_message = "managed_artifact_store_retention_hours must be between 1 and 48."
+    condition     = var.managed_artifact_store_retention_hours >= 1 && var.managed_artifact_store_retention_hours <= 48 && floor(var.managed_artifact_store_retention_hours) == var.managed_artifact_store_retention_hours
+    error_message = "managed_artifact_store_retention_hours must be an integer between 1 and 48."
   }
 }
 

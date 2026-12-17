@@ -58,8 +58,8 @@ class ManagedArtifactStoreTests(unittest.TestCase):
         os.utime(blob, (mtime, mtime))
         return blob
 
-    def write_manifest(self, run_id, attempt, name, sha, age_seconds=0):
-        manifest = self.root / "runs" / str(run_id) / str(attempt) / f"{name}.manifest.json"
+    def write_manifest(self, relative_path, sha, age_seconds=0):
+        manifest = self.root / "runs" / f"{relative_path}.manifest.json"
         manifest.parent.mkdir(parents=True, exist_ok=True)
         manifest.write_text(json.dumps({"archive_sha256": sha}))
         mtime = time.time() - age_seconds
@@ -71,11 +71,11 @@ class ManagedArtifactStoreTests(unittest.TestCase):
         sha_old_unreferenced = "b" * 64
         sha_old_referenced = "c" * 64
         live_blob = self.write_blob(sha_live, 100, age_seconds=60)
-        live_manifest = self.write_manifest(101, 1, "managed-tests-1-core", sha_live, age_seconds=60)
+        live_manifest = self.write_manifest("101/1/managed-tests-1-core", sha_live, age_seconds=60)
         old_unref_blob = self.write_blob(sha_old_unreferenced, 100, age_seconds=7200)
         old_ref_blob = self.write_blob(sha_old_referenced, 100, age_seconds=7200)
-        fresh_manifest = self.write_manifest(102, 1, "managed-tests-1-server", sha_old_referenced, age_seconds=30)
-        expired_manifest = self.write_manifest(99, 1, "managed-tests-1-old", sha_old_unreferenced, age_seconds=7200)
+        fresh_manifest = self.write_manifest("102/1/managed-tests-1-server", sha_old_referenced, age_seconds=30)
+        expired_manifest = self.write_manifest("99/1/managed-tests-1-old", sha_old_unreferenced, age_seconds=7200)
         stale_tmp = self.root / "blobs" / f"{sha_live}.tar.gz.tmp.123.deadbeef"
         stale_tmp.write_bytes(b"partial")
         os.utime(stale_tmp, (time.time() - 3600, time.time() - 3600))
@@ -102,9 +102,9 @@ class ManagedArtifactStoreTests(unittest.TestCase):
         b1 = self.write_blob(sha_unref_old, 100, age_seconds=400)
         b2 = self.write_blob(sha_unref_new, 100, age_seconds=100)
         b3 = self.write_blob(sha_ref_old, 100, age_seconds=300)
-        m3 = self.write_manifest(201, 1, "managed-tests-1-a", sha_ref_old, age_seconds=300)
+        m3 = self.write_manifest("201/1/managed-tests-1-a", sha_ref_old, age_seconds=300)
         b4 = self.write_blob(sha_ref_new, 100, age_seconds=50)
-        m4 = self.write_manifest(202, 1, "managed-tests-1-b", sha_ref_new, age_seconds=50)
+        m4 = self.write_manifest("202/1/managed-tests-1-b", sha_ref_new, age_seconds=50)
 
         # Quota of 150 bytes must drop both unreferenced blobs AND the oldest referenced blob + its manifest.
         result = self.run_prune(MAX_BYTES=150, MAX_AGE=86400)
@@ -131,7 +131,7 @@ class ManagedArtifactStoreTests(unittest.TestCase):
         runner = (MODULE / "install-gate-runner.sh").read_text()
         environment = re.search(r"<<'ENVIRONMENT'\n(.*?)\nENVIRONMENT\n", runner, re.S).group(1)
         self.assertIn("export HONUA_MANAGED_ARTIFACT_LOCAL_STORE=/var/lib/honua-managed-artifacts", environment)
-        self.assertIn("if [[ -d /var/lib/honua-managed-artifacts ]]; then", environment)
+        self.assertIn("[[ ! -d /var/lib/honua-managed-artifacts ]]", environment)
         self.assertIn('local.bootstrap_scripts["install-managed-artifact-store.sh"]', (MODULE / "gate-runner.tf").read_text())
         self.assertRegex((MODULE / "main.tf").read_text(), r'bootstrap_scripts = \{ for name in \[[^\]]*"install-managed-artifact-store\.sh"')
         self.assertIn("--gid 70101", TEXT)
