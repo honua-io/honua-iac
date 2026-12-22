@@ -72,17 +72,18 @@ active jobs drain. Terraform does not start a rolling refresh during builds.
 ## Browser tests
 
 `install-build-tools.sh` runs `playwright install --with-deps chromium` for the `ubuntu`
-account, pinned to the Playwright version most repositories lock (1.66.0), and adds a
+account, pinned to the Playwright version honua-server's main suites lock (1.66.0), and adds a
 `chromium` command to `/usr/local/bin`.
 
 - Playwright tests on 1.66.0 find their browser with no setup. A repository on another
-  version needs its own build once per host: `npx playwright install chromium`, without
+  version (honua-console and most others) needs its own build once per host: `npx playwright install chromium`, without
   `--with-deps`, because the system libraries are already there.
 - Other Node tests can start `chromium` from `PATH`, or pass `/usr/local/bin/chromium` as
   the executable path. The command adds `--no-sandbox`, as Playwright does by default:
   Ubuntu 24.04 blocks the user namespaces that Chromium's sandbox needs.
 - The runner accounts cannot read `/home/ubuntu`, so CI jobs keep installing their own.
-- If the download fails three times, provisioning continues without the browser.
+- If the install fails three times, provisioning continues without the browser and possibly
+  without its libraries. Then run `npx playwright install --with-deps chromium` once.
 
 ## Private packages on a fresh host
 
@@ -542,8 +543,9 @@ product failures and second interruptions remain failures.
 The default twelve heavy ceilings total 96 vCPUs (12 × 800%); the two gate ceilings
 add 12 vCPUs (2 × 600%). With all fourteen runners at their caps, a 192-vCPU host
 keeps 84 vCPUs for lane builds and a 128-vCPU host keeps 20. Lane builds may ask for
-20 slots × 8 cores = 160, so the two together can oversubscribe every offered size
-(268 of 192 vCPUs): they rely on jobs rarely using their full allowance. Memory caps
+20 slots × 8 cores = 160, or 192 with the four burst slots that open while the host is
+less than half loaded. The two together can oversubscribe every offered size (268 to 300
+of 192 vCPUs): they rely on jobs rarely using their full allowance. Memory caps
 total 224 GiB (14 × 16), which fits the smallest offered memory (256 GiB) with 32 GiB
 over and a 48xlarge (384 GiB or more) with 160 GiB over. The largest pool the variables
 allow (4 gate and 12 heavy) needs 256 GiB at its caps and uses all sixteen port ranges.
