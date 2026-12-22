@@ -42,8 +42,8 @@ run "spot_host_that_stops_itself" {
     error_message = "Only capacity-optimized Spot capacity is allowed."
   }
   assert {
-    condition     = toset([for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type]) == toset(["c6i.16xlarge", "c7i.16xlarge", "c6a.16xlarge", "c7a.16xlarge", "c5a.16xlarge", "m6i.16xlarge", "m7i.16xlarge", "m6a.16xlarge", "m7a.16xlarge", "m5.16xlarge", "m5a.16xlarge", "r6i.16xlarge", "r6a.16xlarge"])
-    error_message = "All sixteen 32-or-more-vCPU replacement types must be offered."
+    condition     = toset([for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type]) == toset(["c6i.24xlarge", "c7i.24xlarge", "m6i.24xlarge", "m7i.24xlarge", "c6a.24xlarge", "m6a.24xlarge", "c7a.24xlarge", "m7a.24xlarge", "r6i.24xlarge", "r7i.24xlarge", "c5.24xlarge", "m5.24xlarge", "c5a.24xlarge", "m5a.24xlarge", "c6in.24xlarge", "r6a.24xlarge"])
+    error_message = "All sixteen 96-vCPU replacement types must be offered."
   }
   assert {
     condition     = length(aws_subnet.build) == 3 && toset([for subnet in aws_subnet.build : subnet.availability_zone]) == toset(data.aws_availability_zones.build.names) && toset(aws_autoscaling_group.build.vpc_zone_identifier) == toset([for subnet in aws_subnet.build : subnet.id])
@@ -243,4 +243,19 @@ run "gate_runner_trust_follows_configured_repository" {
     condition     = toset(jsondecode(aws_iam_role.gate_runner_wake[0].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"]) == toset(["repo:example/another-server:pull_request", "repo:example/another-server:ref:refs/heads/trunk"])
     error_message = "Trust must contain only the configured repository's PR and exact trunk identities."
   }
+}
+
+run "root_volume_allows_up_to_2000_gib" {
+  command = plan
+  variables { root_volume_gib = 2000 }
+  assert {
+    condition     = one(one(aws_launch_template.build.block_device_mappings).ebs).volume_size == 2000
+    error_message = "The root volume must accept up to 2000 GiB."
+  }
+}
+
+run "root_volume_rejects_above_2000_gib" {
+  command = plan
+  variables { root_volume_gib = 2001 }
+  expect_failures = [var.root_volume_gib]
 }
