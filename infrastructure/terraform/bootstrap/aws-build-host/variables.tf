@@ -133,7 +133,7 @@ variable "heavy_runner_count" {
 }
 
 variable "heavy_runner_cpu_quota_percent" {
-  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Eight runners at the default are ceilings, not reservations on the 96-vCPU host."
+  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Eight runners at the default are ceilings, not reservations on the 128- to 192-vCPU host."
   type        = number
   default     = 800
   validation {
