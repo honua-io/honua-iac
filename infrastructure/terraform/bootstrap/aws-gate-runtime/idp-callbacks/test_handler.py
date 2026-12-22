@@ -97,6 +97,22 @@ class CallbackSyncTests(unittest.TestCase):
                          STATIC + [url('d111')])
         self.assertIn('UPDATE_ROLLBACK_FAILED', handler.LIVE)
 
+    def test_a_wrapped_install_is_registered_by_its_nested_stacks_distribution(self):
+        wrapper = stack('honua-gate-1', url('d111'))
+        cf, idp = clients([wrapper], client())
+        resources = {
+            'honua-gate-1': {'ResourceType': 'AWS::CloudFormation::Stack', 'PhysicalResourceId': 'nested'},
+            'nested': {'ResourceType': 'AWS::CloudFront::Distribution', 'PhysicalResourceId': 'dist-honua-gate-1'}}
+        cf[0].paginators['list_stack_resources'].paginate.side_effect = lambda StackName: [
+            {'StackResourceSummaries': [resources[StackName]]}]
+        handler.sync(cf, REF, STATIC)
+        self.assertIn(url('d111'), idp.update_user_pool_client.call_args.kwargs['CallbackURLs'])
+
+        wrapper['Own'] = 'downed.cloudfront.net'
+        idp.update_user_pool_client.reset_mock()
+        handler.sync(cf, REF, STATIC)
+        idp.update_user_pool_client.assert_not_called()
+
     def test_stale_default_redirect_is_dropped(self):
         cf, idp = clients([], client(DefaultRedirectURI=url('gone'),
                                      CallbackURLs=STATIC + [url('gone')]))
