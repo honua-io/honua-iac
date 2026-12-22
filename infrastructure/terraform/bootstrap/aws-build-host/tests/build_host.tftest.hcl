@@ -70,8 +70,8 @@ run "spot_host_that_stops_itself" {
     error_message = "Replacement hosts need the native build/runtime dependencies."
   }
   assert {
-    condition     = strcontains(base64decode(aws_launch_template.build.user_data), "apt_retry install -y libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2")
-    error_message = "Replacement hosts need the Chromium system libraries that browser tests load."
+    condition     = length(regexall("(?s)apt_retry install -y nodejs.*playwright@[0-9.]+ install --with-deps chromium.*> /usr/local/bin/chromium", base64decode(aws_launch_template.build.user_data))) == 1
+    error_message = "Replacement hosts need Chromium, its system libraries and a chromium command for browser tests."
   }
   assert {
     condition     = one(aws_budgets_budget.build_host.cost_filter).name == "Service" && contains(one(aws_budgets_budget.build_host.cost_filter).values, "Amazon Elastic Compute Cloud - Compute") && length(aws_budgets_budget.build_host.notification) == 2
@@ -187,22 +187,19 @@ run "maximum_runner_pool_fits_user_data" {
   variables {
     gate_runner_enabled = true
     gate_runner_count   = 4
-    heavy_runner_count  = 8
+    heavy_runner_count  = 12
   }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 12 && local.user_data_bytes <= 16384
+    condition     = local.gate_runner_host_config.runner_count == 16 && local.user_data_bytes <= 16384
     error_message = "The maximum supported runner pool must fit EC2's 16 KiB user-data limit."
   }
 }
 
 run "heavy_runners_follow_the_gate_runners" {
   command = apply
-  variables {
-    gate_runner_enabled = true
-    heavy_runner_count  = 8
-  }
+  variables { gate_runner_enabled = true }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 10 && [for runner in local.build_host_runners : runner.pool] == concat(["gate", "gate"], [for _ in range(8) : "heavy"])
+    condition     = local.gate_runner_host_config.runner_count == 14 && [for runner in local.build_host_runners : runner.pool] == concat(["gate", "gate"], [for _ in range(12) : "heavy"])
     error_message = "Runner N is element N-1: the PR Gate runners first, then the heavy runners."
   }
   assert {
@@ -215,12 +212,18 @@ run "heavy_runners_follow_the_gate_runners" {
   }
 }
 
+run "heavy_runner_count_stays_within_the_port_ranges" {
+  command = plan
+  variables { heavy_runner_count = 13 }
+  expect_failures = [var.heavy_runner_count]
+}
+
 run "heavy_light_overflow_preserves_reserved_capacity" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = length([for runner in local.build_host_runners : runner if runner.pool == "heavy" && !runner.light_overflow]) == 2 && length([for runner in local.build_host_runners : runner if runner.light_overflow]) == 6 && local.gate_runner_host_config.overflow_repository == var.gate_runner_repository
-    error_message = "Two heavy-only runners must remain; the other six may offer light capacity after checking the repository queue."
+    condition     = length([for runner in local.build_host_runners : runner if runner.pool == "heavy" && !runner.light_overflow]) == 6 && [for runner in slice(local.build_host_runners, 2, 4) : runner.light_overflow] == [false, false] && length([for runner in local.build_host_runners : runner if runner.light_overflow]) == 6 && local.gate_runner_host_config.overflow_repository == var.gate_runner_repository
+    error_message = "The first two heavy runners must stay heavy-only, and only six may offer light capacity after checking the repository queue."
   }
 }
 

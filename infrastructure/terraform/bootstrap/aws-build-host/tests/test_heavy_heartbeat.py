@@ -51,6 +51,7 @@ class HeavyHeartbeatTests(unittest.TestCase):
     def test_pool_observation_is_independent_and_fails_closed(self):
         runners = [{'pool': 'gate', 'labels': ['honua-build']}] * 2 + [
             {'pool': 'heavy', 'labels': ['honua-heavy']}] * 2
+        every_runner = ' '.join(str(index) for index in range(1, 19))
         cases = [
             ({'workers': '1 2'}, 0, 2),
             ({'workers': '3 4'}, 2, 0),
@@ -63,7 +64,12 @@ class HeavyHeartbeatTests(unittest.TestCase):
             ({'runners': runners + [{'labels': []}]}, 2, 0),
             ({'runners': runners[:2]}, 2, 0),
             ({'runners': runners[:2] + [{'pool': 'heavy', 'labels': ['honua-build']}]}, 2, 0),
-            ({'runners': runners[:2] + runners[2:] * 5}, 2, 0),
+            ({'runners': runners[:2] + runners[2:] * 6, 'listeners': every_runner,
+              'workers': '3 4 5 6 7'}, 2, 7),
+            ({'runners': runners[:2] + runners[2:] * 6, 'listeners': every_runner}, 2, 8),
+            ({'runners': runners[:2] * 2 + runners[2:] * 6, 'listeners': every_runner}, 4, 8),
+            ({'runners': runners[:2] + runners[2:3] * 13, 'listeners': every_runner}, 2, 0),
+            ({'runners': runners[:2] * 3 + runners[2:] * 6, 'listeners': every_runner}, 6, 0),
             ({'runners': runners + [{'pool': 'heavy', 'labels': None}]}, 2, 0),
             ({'runners': runners + [{'pool': 'heavy', 'labels': 'honua-heavy'}]}, 2, 0),
         ]

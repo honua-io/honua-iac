@@ -125,15 +125,15 @@ variable "gate_runner_memory_max_gib" {
 variable "heavy_runner_count" {
   description = "Ephemeral runners for honua-server heavy test shards (label honua-heavy, runner group honua-heavy), added only when gate_runner_enabled is true. Requires the runner group described in the README."
   type        = number
-  default     = 8
+  default     = 12
   validation {
-    condition     = var.heavy_runner_count >= 0 && var.heavy_runner_count <= 8
-    error_message = "heavy_runner_count must be between 0 and 8."
+    condition     = var.heavy_runner_count >= 0 && var.heavy_runner_count <= 12
+    error_message = "heavy_runner_count must be between 0 and 12: with four gate runners that fills the sixteen runner port ranges."
   }
 }
 
 variable "heavy_runner_cpu_quota_percent" {
-  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Eight runners at the default are ceilings, not reservations on the 128- to 192-vCPU host."
+  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Twelve runners at the default are ceilings, not reservations on the 128- to 192-vCPU host."
   type        = number
   default     = 800
   validation {

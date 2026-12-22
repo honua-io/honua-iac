@@ -4,8 +4,8 @@ One Ubuntu 24.04 build host for agent lanes whose local disk cannot sustain
 .NET server builds. A Spot-only Auto Scaling group has minimum zero, maximum one,
 and initial desired capacity one. It offers nine 192-vCPU (`*.48xlarge`) and four 128-vCPU (`*.32xlarge`) c, m and r instance types
 across one public subnet per available regional availability zone, all amd64 with at
-least 192 GiB RAM, on a gp3 root volume (`root_volume_gib`, 100–2000 GiB) at 12,000 IOPS and 1,000 MiB/s. The `price-capacity-optimized` strategy selects a pool by price
-and available capacity; there is no On-Demand fallback or capacity rebalance surge.
+least 256 GiB RAM, on a gp3 root volume (`root_volume_gib`, 100–2000 GiB) at 12,000 IOPS and 1,000 MiB/s. The `capacity-optimized` strategy selects the pool with the
+most available capacity; there is no On-Demand fallback or capacity rebalance surge.
 
 Choose `region` by current Spot prices before deployment and set it explicitly.
 The region default is an example, not the expected deployment. The backend region
@@ -68,6 +68,41 @@ Coordinate downtime and shim discovery changes with the host owner before apply.
 Launch-template changes take effect on the next replacement; to roll out user
 data deliberately, scale to zero, wait for termination, then scale to one after
 active jobs drain. Terraform does not start a rolling refresh during builds.
+
+## Browser tests
+
+`install-build-tools.sh` runs `playwright install --with-deps chromium` for the `ubuntu`
+account, pinned to the Playwright version most repositories lock (1.66.0), and adds a
+`chromium` command to `/usr/local/bin`.
+
+- Playwright tests on 1.66.0 find their browser with no setup. A repository on another
+  version needs its own build once per host: `npx playwright install chromium`, without
+  `--with-deps`, because the system libraries are already there.
+- Other Node tests can start `chromium` from `PATH`, or pass `/usr/local/bin/chromium` as
+  the executable path. The command adds `--no-sandbox`, as Playwright does by default:
+  Ubuntu 24.04 blocks the user namespaces that Chromium's sandbox needs.
+- The runner accounts cannot read `/home/ubuntu`, so CI jobs keep installing their own.
+- If the download fails three times, provisioning continues without the browser.
+
+## Private packages on a fresh host
+
+The host holds no package-feed credential. `remote-run` copies every `honua.*` package
+from the operator's local NuGet cache to `/home/ubuntu/.nuget/packages` before each
+command, and the host downloads the rest from nuget.org. A version that only the private
+feed can serve and that the operator's cache lacks therefore fails with a 401.
+
+Checked 22 Dec 2026 against honua-server trunk: one package is affected,
+`Honua.Sdk.Admin` 1.7.0. It is on nuget.org with the same files, but honua-server's
+`NuGet.config` sends `Honua.Sdk.*` to the private feed and lists only `Field`,
+`GeoServices`, `Abstractions` and `Geometry` as exceptions. The host cannot correct this:
+a user-level source mapping does not override the repository's (tested, still a 401), and
+the runners' fallback folder below excludes Honua packages and is not used by lane builds.
+
+- Permanent fix, in honua-server: add `<package pattern="Honua.Sdk.Admin" />` to the
+  `nuget.org` mapping. With it a restore on the host succeeds without a credential (tested).
+- Until then, when trunk pins a new version, the operator restores honua-server once on
+  the machine that runs `remote-run`, signed in to the private feed. The next
+  `remote-run` copies the package to the host, including a new one.
 
 ## PR Gate runners (off by default)
 
@@ -237,26 +272,28 @@ changes runner configuration, resource limits and services.
 
 ## Heavy test-shard runners
 
-With `gate_runner_enabled`, `heavy_runner_count` (default 8, at most 8) adds runners for honua-server's server
+With `gate_runner_enabled`, `heavy_runner_count` (default 12, at most 12) adds runners for honua-server's server
 test shards with the same machinery and isolation as the PR Gate runners. They are
 labelled `self-hosted, linux, x64, honua-heavy`, join the organization runner group
 `honua-heavy` (create it like `honua-server-gate` above, limited to honua-server),
 and are numbered after the gate runners (`gate-runner-3` onwards with two gate
 runners). Each runner slice is capped at `heavy_runner_cpu_quota_percent` (default
-800) and `heavy_runner_memory_max_gib` (default 16, a hosted runner's memory); eight
+800) and `heavy_runner_memory_max_gib` (default 16, a hosted runner's memory); twelve
 runners at the defaults are ceilings, not reservations, on the 128- to 192-vCPU host. The heartbeat's existing `idle` field counts only gate runners, so heavy jobs
 never change the two-producer admission threshold. Its additive
 `heavy: {"version": 1, "idle": N}` field independently counts configured heavy
 runners with the `honua-heavy` label, an active runner service, a Listener and no
-Worker. Invalid pool definitions, more than eight heavy runners or more than ten
-total runners publish zero heavy availability. Consumers must validate the outer
+Worker. Invalid pool definitions, more than twelve heavy runners or more than sixteen
+total runners publish zero heavy availability. The published count stops at eight
+even when more are idle, because consumers reject a larger number as invalid proof. Consumers must validate the outer
 current instance and timestamp (at most 90 seconds old, never in the future),
 version 1 and an integer idle count from 1 through 8 before routing heavy work.
 Missing or rejected proof selects GitHub-hosted compute. This is availability
 observation, not slot reservation; concurrent runs can still queue.
 The first two heavy runners stay heavy-only (or all runners when fewer than
-three are configured). Before each one-job registration, the remaining heavy
-runners inspect queued jobs in queued, in-progress, waiting, pending and requested
+three are configured), and so do the ninth onwards: every inspection reads each
+active workflow run from one API allowance shared by all runners, so only six
+runners make it. Before each one-job registration, those six inspect queued jobs in queued, in-progress, waiting, pending and requested
 workflows in `gate_runner_repository`. When none requests `honua-heavy`, their
 registration also advertises `honua-light`. This keeps the existing runner group,
 CPU/memory limits, cleanup and heartbeat semantics. No additional instances or
@@ -308,7 +345,8 @@ only missing accounts and rewrites every runner's limits, so rerunning the appli
 launch template's runner bootstrap converges the running host without touching
 running jobs. Runner-enabled user data uses cloud-init’s native gzip decoding for Docker,
 build tools, and runner setup together to stay below EC2's 16 KiB limit; full-line `# `
-comments are also dropped from the embedded scripts (the files keep them). Extract only the runner section
+comments are also dropped from the embedded scripts (the files keep them), and
+`install-gate-runner.sh` is embedded without indentation, so do not add indentation-sensitive text such as Python to it. Extract only the runner section
 for a live convergence; the idle timer still installs before network bootstrap:
 
 ```bash
@@ -501,10 +539,14 @@ a running job. The honua-server full-CI shutdown observer requests one retry of
 those failed jobs after the attempt completes. Successful jobs are retained;
 product failures and second interruptions remain failures.
 
-The default eight heavy ceilings total 64 vCPUs (8 × 800%); the two gate ceilings
-add 12 vCPUs (2 × 600%). These independent ceilings permit 76 vCPUs of demand on
-the host (128 vCPUs at the smallest offered size), leaving 52 vCPUs or more before OS overhead when all ten runners hit
-their caps (still shared with lane builds, not dedicated reservations).
+The default twelve heavy ceilings total 96 vCPUs (12 × 800%); the two gate ceilings
+add 12 vCPUs (2 × 600%). With all fourteen runners at their caps, a 192-vCPU host
+keeps 84 vCPUs for lane builds and a 128-vCPU host keeps 20. Lane builds may ask for
+20 slots × 8 cores = 160, so the two together can oversubscribe every offered size
+(268 of 192 vCPUs): they rely on jobs rarely using their full allowance. Memory caps
+total 224 GiB (14 × 16), which fits the smallest offered memory (256 GiB) with 32 GiB
+over and a 48xlarge (384 GiB or more) with 160 GiB over. The largest pool the variables
+allow (4 gate and 12 heavy) needs 256 GiB at its caps and uses all sixteen port ranges.
 Do not infer a reserved CPU budget from an idle heartbeat. Changing the ceilings
 requires Terraform configuration and the documented bootstrap rollout; this
 change does not apply infrastructure or silently change active job limits.
