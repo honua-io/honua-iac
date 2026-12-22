@@ -75,6 +75,13 @@ locals {
         Resource = "arn:aws:rds:us-east-1:${var.member_account_id}:db:honua-gate-*"
       },
       {
+        # A failover is confirmed by its RDS event. The event list is metadata and is read by instance name.
+        Sid      = "GateDatabaseEvents"
+        Effect   = "Allow"
+        Action   = "rds:DescribeEvents"
+        Resource = "*"
+      },
+      {
         Sid      = "GateWatchdogState"
         Effect   = "Allow"
         Action   = ["ssm:GetParameter"]
