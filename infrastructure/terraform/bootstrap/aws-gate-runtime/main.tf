@@ -231,7 +231,7 @@ resource "aws_iam_role_policy_attachment" "cloudformation_workload_policies" {
 resource "aws_iam_role_policy" "cloudformation" {
   name       = "gate-launch-stack"
   role       = aws_iam_role.cloudformation.id
-  depends_on = [aws_iam_role_policy_attachment.cloudformation_fences, aws_iam_role_policy_attachment.cloudformation_restores]
+  depends_on = [aws_iam_role_policy_attachment.cloudformation_fences, aws_iam_role_policy_attachment.cloudformation_restores, aws_iam_role_policy_attachment.cloudformation_chaos]
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat([local.protected_controls, { Effect = "Allow", Action = concat(local.workload_services, local.cognito_lifecycle_actions, local.handler_read_actions, ["backup-storage:MountCapsule", local.config_rule_actions]), Resource = "*" }, {

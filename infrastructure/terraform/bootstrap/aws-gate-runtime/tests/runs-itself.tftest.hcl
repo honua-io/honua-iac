@@ -48,22 +48,27 @@ run "runs_itself_trust_and_session_are_workflow_pinned" {
         Action    = "sts:AssumeRoleWithWebIdentity"
         Condition = {
           StringEquals = {
-            "token.actions.githubusercontent.com:aud"              = "sts.amazonaws.com"
-            "token.actions.githubusercontent.com:sub"              = "repo:honua-io/honua-release:environment:gate"
-            "token.actions.githubusercontent.com:job_workflow_ref" = "honua-io/honua-release/.github/workflows/produce-runs-itself-proof.yml@refs/heads/trunk"
+            "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+            "token.actions.githubusercontent.com:sub" = "repo:honua-io/honua-release:environment:gate"
+            "token.actions.githubusercontent.com:job_workflow_ref" = [
+              "honua-io/honua-release/.github/workflows/produce-runs-itself-proof.yml@refs/heads/trunk",
+              "honua-io/honua-release/.github/workflows/live-failure-suite.yml@refs/heads/trunk"
+            ]
           }
         }
       }]
     }
-    error_message = "Trust policy must enforce exact aud, sub, and job_workflow_ref for produce-runs-itself-proof.yml@refs/heads/trunk."
+    error_message = "Trust policy must enforce exact aud, sub, and job_workflow_ref for produce-runs-itself-proof.yml and live-failure-suite.yml on refs/heads/trunk."
   }
   assert {
     condition = alltrue([for workflow_ref in [
       "honua-io/honua-release/.github/workflows/produce-runs-itself-proof.yml@refs/heads/feature",
       "honua-io/honua-release/.github/workflows/produce-runs-itself-proof.yml@refs/pull/1/merge",
+      "honua-io/honua-release/.github/workflows/live-failure-suite.yml@refs/heads/feature",
+      "honua-io/honua-release/.github/workflows/live-failure-suite.yml@refs/pull/1/merge",
       "honua-io/honua-release/.github/workflows/produce-launch-stack-proof.yml@refs/heads/trunk",
       "honua-io/another-repo/.github/workflows/produce-runs-itself-proof.yml@refs/heads/trunk"
-    ] : jsondecode(aws_iam_role.runs_itself.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:job_workflow_ref"] != workflow_ref])
+    ] : !contains(jsondecode(aws_iam_role.runs_itself.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:job_workflow_ref"], workflow_ref)])
     error_message = "Other workflows, non-trunk refs, and foreign repositories must not match job_workflow_ref."
   }
   assert {
@@ -101,6 +106,9 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
         "cloudformation:CreateStackRefactor",
         "ecs:DescribeTaskDefinition",
         "ecs:ExecuteCommand",
+        "fis:CreateExperimentTemplate",
+        "fis:UpdateExperimentTemplate",
+        "fis:DeleteExperimentTemplate",
         "secretsmanager:GetSecretValue",
         "secretsmanager:BatchGetSecretValue"
         ] : anytrue([
@@ -110,7 +118,72 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
           )
       ])
     ])
-    error_message = "Forbidden stack, task-definition, exec, and secret operations must be explicitly denied."
+    error_message = "Forbidden stack, task-definition, exec, FIS template write, and secret operations must be explicitly denied."
+  }
+  assert {
+    condition = anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "GateDriftReads" &&
+        statement.Effect == "Allow" &&
+        toset(statement.Action) == toset(["cloudformation:DetectStackDrift", "cloudformation:DescribeStackResourceDrifts"]) &&
+        statement.Resource == local.stack_arn,
+        false
+      )
+      ]) && anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "GateDriftStatus" &&
+        statement.Effect == "Allow" &&
+        statement.Action == "cloudformation:DescribeStackDriftDetectionStatus" &&
+        statement.Resource == "*",
+        false
+      )
+    ])
+    error_message = "Drift reads must scope DetectStackDrift and DescribeStackResourceDrifts to honua-gate-* stacks."
+  }
+  assert {
+    condition = anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "GateFisTemplates" &&
+        statement.Effect == "Allow" &&
+        statement.Action == "fis:ListExperimentTemplates" &&
+        statement.Resource == "*",
+        false
+      )
+      ]) && anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "GateFisTemplateAccess" &&
+        statement.Effect == "Allow" &&
+        toset(statement.Action) == toset(["fis:GetExperimentTemplate", "fis:StartExperiment"]) &&
+        statement.Resource == "arn:aws:fis:us-east-1:000000000002:experiment-template/*" &&
+        statement.Condition.StringEquals["aws:ResourceTag/HonuaGate"] == "true" &&
+        statement.Condition.StringEquals["aws:ResourceTag/honua:chaos-target"] == "true" &&
+        statement.Condition.StringLike["aws:ResourceTag/honua:stack-name"] == "honua-gate-*",
+        false
+      )
+      ]) && anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "GateFisExperimentStart" &&
+        statement.Effect == "Allow" &&
+        toset(statement.Action) == toset(["fis:StartExperiment", "fis:TagResource"]) &&
+        statement.Resource == "arn:aws:fis:us-east-1:000000000002:experiment/*" &&
+        statement.Condition.StringEquals["aws:RequestTag/HonuaGate"] == "true" &&
+        statement.Condition.StringEquals["aws:RequestTag/honua:chaos-target"] == "true" &&
+        statement.Condition.StringLike["aws:RequestTag/honua:stack-name"] == "honua-gate-*",
+        false
+      )
+      ]) && anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "GateFisExperimentControl" &&
+        statement.Effect == "Allow" &&
+        toset(statement.Action) == toset(["fis:GetExperiment", "fis:StopExperiment"]) &&
+        statement.Resource == "arn:aws:fis:us-east-1:000000000002:experiment/*" &&
+        statement.Condition.StringEquals["aws:ResourceTag/HonuaGate"] == "true" &&
+        statement.Condition.StringEquals["aws:ResourceTag/honua:chaos-target"] == "true" &&
+        statement.Condition.StringLike["aws:ResourceTag/honua:stack-name"] == "honua-gate-*",
+        false
+      )
+    ])
+    error_message = "FIS actions on HonuaGateRunsItself must require HonuaGate, honua:chaos-target, and honua:stack-name gate tags."
   }
   assert {
     condition = anytrue([
@@ -205,6 +278,40 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
       )
     ])
     error_message = "Read-only DescribeAlarms must allow alarm:* so CompositeAlarm reads (OpsAlarmSiteDown) succeed."
+  }
+  assert {
+    condition = anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "GateMetrics" &&
+        statement.Effect == "Allow" &&
+        toset(statement.Action) == toset(["cloudwatch:GetMetricStatistics", "cloudwatch:GetMetricData"]) &&
+        statement.Resource == "*",
+        false
+      )
+      ]) && anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "GateBakeLogs" &&
+        statement.Effect == "Allow" &&
+        toset(statement.Action) == toset(["logs:FilterLogEvents"]) &&
+        toset(flatten([statement.Resource])) == toset(["arn:aws:logs:us-east-1:000000000002:log-group:/honua/honua-gate-*"]),
+        false
+      )
+      ]) && anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
+        statement.Sid == "GateBudgetRead" &&
+        statement.Effect == "Allow" &&
+        toset(statement.Action) == toset(["budgets:ViewBudget"]) &&
+        statement.Resource == "*",
+        false
+      )
+      ]) && !anytrue([
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement :
+      statement.Effect == "Allow" && anytrue([
+        for action in flatten([try(statement.Action, [])]) :
+        can(regex("^(budgets:(Modify|Delete)|rds:RebootDBInstance|ec2:.*NetworkAcl|elasticloadbalancing:(CreateTargetGroup|ModifyListener)|codedeploy:)", action))
+      ])
+    ])
+    error_message = "Runs-Itself must grant read-only bake-time metrics/logs and budget visibility without budget writes, direct RDS reboot, NACL, canary, or blue-green permissions."
   }
   assert {
     condition = anytrue([

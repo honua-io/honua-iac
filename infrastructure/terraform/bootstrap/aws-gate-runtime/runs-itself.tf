@@ -114,8 +114,90 @@ locals {
       {
         Sid      = "GateMetrics"
         Effect   = "Allow"
-        Action   = "cloudwatch:GetMetricStatistics"
+        Action   = ["cloudwatch:GetMetricStatistics", "cloudwatch:GetMetricData"]
         Resource = "*"
+      },
+      {
+        Sid      = "GateBakeLogs"
+        Effect   = "Allow"
+        Action   = ["logs:FilterLogEvents"]
+        Resource = ["arn:aws:logs:us-east-1:${var.member_account_id}:log-group:/honua/honua-gate-*"]
+      },
+      {
+        # DescribeBudgets supports no resource-level IAM scope; read-only visibility only.
+        Sid      = "GateBudgetRead"
+        Effect   = "Allow"
+        Action   = ["budgets:ViewBudget"]
+        Resource = "*"
+      },
+      {
+        Sid    = "GateDriftReads"
+        Effect = "Allow"
+        Action = [
+          "cloudformation:DetectStackDrift",
+          "cloudformation:DescribeStackResourceDrifts"
+        ]
+        Resource = local.stack_arn
+      },
+      {
+        # DescribeStackDriftDetectionStatus takes only StackDriftDetectionId and has no stack resource scope.
+        Sid      = "GateDriftStatus"
+        Effect   = "Allow"
+        Action   = "cloudformation:DescribeStackDriftDetectionStatus"
+        Resource = "*"
+      },
+      {
+        # ListExperimentTemplates has no resource or tag scope in AWS FIS.
+        Sid      = "GateFisTemplates"
+        Effect   = "Allow"
+        Action   = "fis:ListExperimentTemplates"
+        Resource = "*"
+      },
+      {
+        Sid      = "GateFisTemplateAccess"
+        Effect   = "Allow"
+        Action   = ["fis:GetExperimentTemplate", "fis:StartExperiment"]
+        Resource = "arn:aws:fis:us-east-1:${var.member_account_id}:experiment-template/*"
+        Condition = {
+          StringEquals = {
+            "aws:ResourceTag/HonuaGate"          = "true"
+            "aws:ResourceTag/honua:chaos-target" = "true"
+          }
+          StringLike = {
+            "aws:ResourceTag/honua:stack-name" = "honua-gate-*"
+          }
+        }
+      },
+      {
+        # AWS FIS does not copy template tags to started experiments; the runner supplies them on StartExperiment.
+        Sid      = "GateFisExperimentStart"
+        Effect   = "Allow"
+        Action   = ["fis:StartExperiment", "fis:TagResource"]
+        Resource = "arn:aws:fis:us-east-1:${var.member_account_id}:experiment/*"
+        Condition = {
+          StringEquals = {
+            "aws:RequestTag/HonuaGate"          = "true"
+            "aws:RequestTag/honua:chaos-target" = "true"
+          }
+          StringLike = {
+            "aws:RequestTag/honua:stack-name" = "honua-gate-*"
+          }
+        }
+      },
+      {
+        Sid      = "GateFisExperimentControl"
+        Effect   = "Allow"
+        Action   = ["fis:GetExperiment", "fis:StopExperiment"]
+        Resource = "arn:aws:fis:us-east-1:${var.member_account_id}:experiment/*"
+        Condition = {
+          StringEquals = {
+            "aws:ResourceTag/HonuaGate"          = "true"
+            "aws:ResourceTag/honua:chaos-target" = "true"
+          }
+          StringLike = {
+            "aws:ResourceTag/honua:stack-name" = "honua-gate-*"
+          }
+        }
       },
       {
         Sid    = "DenyForbiddenOperations"
@@ -127,6 +209,9 @@ locals {
           "cloudformation:CreateStackRefactor",
           "ecs:DescribeTaskDefinition",
           "ecs:ExecuteCommand",
+          "fis:CreateExperimentTemplate",
+          "fis:UpdateExperimentTemplate",
+          "fis:DeleteExperimentTemplate",
           "secretsmanager:GetSecretValue",
           "secretsmanager:BatchGetSecretValue"
         ]
@@ -155,9 +240,12 @@ resource "aws_iam_role" "runs_itself" {
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = {
         StringEquals = {
-          "token.actions.githubusercontent.com:aud"              = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub"              = "repo:honua-io/honua-release:environment:gate"
-          "token.actions.githubusercontent.com:job_workflow_ref" = "honua-io/honua-release/.github/workflows/produce-runs-itself-proof.yml@refs/heads/trunk"
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+          "token.actions.githubusercontent.com:sub" = "repo:honua-io/honua-release:environment:gate"
+          "token.actions.githubusercontent.com:job_workflow_ref" = [
+            "honua-io/honua-release/.github/workflows/produce-runs-itself-proof.yml@refs/heads/trunk",
+            "honua-io/honua-release/.github/workflows/live-failure-suite.yml@refs/heads/trunk"
+          ]
         }
       }
     }]
