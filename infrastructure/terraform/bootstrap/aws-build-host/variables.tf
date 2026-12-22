@@ -9,8 +9,8 @@ variable "root_volume_gib" {
   type        = number
   default     = 500
   validation {
-    condition     = var.root_volume_gib >= 100 && var.root_volume_gib <= 1000
-    error_message = "root_volume_gib must be between 100 and 1000."
+    condition     = var.root_volume_gib >= 100 && var.root_volume_gib <= 2000
+    error_message = "root_volume_gib must be between 100 and 2000."
   }
 }
 
@@ -133,7 +133,7 @@ variable "heavy_runner_count" {
 }
 
 variable "heavy_runner_cpu_quota_percent" {
-  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Eight runners at the default are ceilings, not reservations: measured use on the 64-vCPU host stays well below them."
+  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Eight runners at the default are ceilings, not reservations on the 128- to 192-vCPU host."
   type        = number
   default     = 800
   validation {

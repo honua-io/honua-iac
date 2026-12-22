@@ -163,7 +163,7 @@ resource "aws_autoscaling_group" "build" {
         version            = aws_launch_template.build.latest_version
       }
       dynamic "override" {
-        for_each = toset(["c6i.16xlarge", "c7i.16xlarge", "c6a.16xlarge", "c7a.16xlarge", "c5a.16xlarge", "m6i.16xlarge", "m7i.16xlarge", "m6a.16xlarge", "m7a.16xlarge", "m5.16xlarge", "m5a.16xlarge", "r6i.16xlarge", "r6a.16xlarge"])
+        for_each = toset(["c7i.48xlarge", "m7i.48xlarge", "r7i.48xlarge", "c6a.48xlarge", "m6a.48xlarge", "r6a.48xlarge", "c7a.48xlarge", "m7a.48xlarge", "r7a.48xlarge", "c6i.32xlarge", "m6i.32xlarge", "r6i.32xlarge", "c6in.32xlarge"])
         content { instance_type = override.value }
       }
     }
