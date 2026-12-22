@@ -900,33 +900,43 @@ and tagging, and reading and deleting messages from the producer's own
 `honua-gate-*` notification subscription queue) and SSM watchdog parameter read
 is fenced to `honua-gate-*` resources in `us-east-1`, with `iam:PassRole`
 limited to `HonuaGateCloudFormation` for `cloudformation.amazonaws.com`.
-Read-only drift checks allow `cloudformation:DetectStackDrift` and
-`cloudformation:DescribeStackResourceDrifts` on `honua-gate-*` stacks and
-`cloudformation:DescribeStackDriftDetectionStatus` on `*` (the API takes only a
-detection ID). Rolling-deploy bake-time and synthetic-probe checks allow
-`cloudwatch:GetMetricStatistics` and `cloudwatch:GetMetricData` on `*` and
-`logs:FilterLogEvents` on `log-group:/honua/honua-gate-*` (no ECS canary,
-second target-group, or blue-green permissions). Read-only
-`budgets:ViewBudget` on `*` allows preflight inspection of the
-CloudFormation-managed `$150 USD/month` `${TargetStackName}-chaos-monthly`
-budget; ephemeral stack creation and deletion remain exclusively on
-`HonuaGateLane` and `HonuaGateCloudFormation` (explicitly denied here), and
-the separate Terraform-managed `honua-gate-shared-monthly` budget (`$300 USD/month`)
-continues to track all `HonuaGate=true` spend across the shared gate account.
+Rolling-deploy bake-time and synthetic-probe checks allow
+`cloudwatch:GetMetricStatistics` and `cloudwatch:GetMetricData` on `*` (no ECS
+canary, second target-group, or blue-green permissions). Stack creation and
+deletion remain exclusively on `HonuaGateLane` and `HonuaGateCloudFormation`
+(explicitly denied here).
+
 FIS experiment-template reads and `fis:StartExperiment` require
-`HonuaGate=true`, `honua:chaos-target=true`, and `honua:stack-name=honua-gate-*`
-resource tags; because FIS does not copy template tags onto started
-experiments, `fis:StartExperiment` and `fis:TagResource` on `experiment/*`
-require those same request tags (`fis:TagResource` has no `CreateAction`
-condition key in FIS). `fis:GetExperiment` and `fis:StopExperiment` require
-those same resource tags. `fis:ListExperimentTemplates` uses `*` because it
-supports no resource or tag scope. FIS template creation, update, and deletion,
-stack creation, deletion, import, and refactor, ECS task-definition and exec
-reads, Secrets Manager reads, protected bootstrap controls, and (in
-shared-account mode) non-`us-east-1` regions are explicitly denied. Port-level
-network partition is dropped from the first build, so no `ec2:*NetworkAcl*` or
-sidecar permissions are granted. The role neither publishes notices nor uses
-stack KMS keys: gate rows prove the product's own notices.
+`HonuaGate=true`, `honua:chaos-target=true`, `honua:stack-name=honua-gate-*`
+and the CloudFormation-owned `aws:cloudformation:stack-name=honua-gate-*`
+resource tags. Nobody can write an `aws:` tag, so a template that someone else
+owns cannot be made startable by tagging it. FIS does not copy template tags
+onto started experiments, so `fis:StartExperiment` and `fis:TagResource` on
+`experiment/*` require the three gate tags in the request, and
+`fis:GetExperiment`, `fis:ListExperimentResolvedTargets` and
+`fis:StopExperiment` require them on the experiment. FIS has no `CreateAction`
+condition key and CloudFormation does not create experiments, so IAM cannot
+tell tagging at start from tagging an existing experiment: this role could tag
+someone else's experiment and then read or stop it. It could never start one.
+`fis:ListExperimentTemplates` uses `*` because it supports no resource or tag
+scope.
+
+The first `fis:StartExperiment` in an account makes FIS create its
+service-linked role as the caller, so the role may create exactly
+`AWSServiceRoleForFIS`. The role need not exist beforehand.
+
+The credential-rotation case stores the new application database password as
+this role: `secretsmanager:PutSecretValue` on
+`secret:ApplicationDatabaseCredentials-*` with the CloudFormation-owned
+`honua-gate-*` stack-name tag, and `kms:GenerateDataKey`/`kms:Decrypt` on
+`HonuaGate=true` keys only through Secrets Manager. Reading any secret stays
+explicitly denied, so the role can replace that password and never read it back.
+
+FIS template creation, update, and deletion, stack creation, deletion, import,
+and refactor, ECS task-definition and exec reads, Secrets Manager reads,
+protected bootstrap controls, and (in shared-account mode) non-`us-east-1`
+regions are explicitly denied. No `ec2:*NetworkAcl*` or sidecar permissions are
+granted. The role never publishes notices: gate rows prove the product's own.
 
 ### Fault-injection companion stack policies
 
@@ -936,27 +946,39 @@ dedicated permissions boundary for CloudFormation-managed
 unchanged for product stacks. It allows `tag:GetResources`, `ecs:ListTasks`
 conditioned on `honua-gate-*-Cluster-*`, `ecs:DescribeTasks` and
 `ecs:StopTask` on tasks in those clusters (stops require `HonuaGate=true`,
-`honua:chaos-target=true`, and `honua:stack-name=honua-gate-*`; ECS task tag
-propagation in `deploy.yaml` is a live-run prerequisite so task-tag checks fail
-closed until enabled), `rds:DescribeDBInstances` and `rds:RebootDBInstance` on
-`honua-gate-*` DB instances (reboots require the same three tags plus
-`honua:stack-variant=high-availability`, reinforced by `DenyNonHaDatabaseReboot`
-so non-HA stacks fail closed), `cloudwatch:DescribeAlarms` on
-`alarm:honua-gate-*` for FIS stop conditions, CloudWatch Logs delivery for FIS
-experiment logs, and the shared-account region deny and protected bootstrap
-denies.
+`honua:chaos-target=true`, and `honua:stack-name=honua-gate-*`, which the ECS
+service propagates to its tasks), `rds:RebootDBInstance` on `honua-gate-*` DB
+instances (the same three tags plus `honua:stack-variant=high-availability`,
+reinforced by `DenyNonHaDatabaseReboot` so non-HA stacks fail closed),
+`rds:DescribeDBInstances` on `*` (metadata only: AWS does not document that FIS
+names an instance when it filters database targets, and AWS's own
+`AWSFaultInjectionSimulatorRDSAccess` policy grants it on `*`),
+`cloudwatch:DescribeAlarms` on `alarm:honua-gate-*` for FIS stop conditions,
+CloudWatch Logs delivery for FIS experiment logs, and the shared-account region
+deny and protected bootstrap denies.
 
-`HonuaGateCloudFormationChaos` is attached to `HonuaGateCloudFormation` to
-manage `AWS::FIS::ExperimentTemplate` lifecycle (exempt from
-`DenyNonGateChanges` by `fis:*` in the inline policy) without expanding the
-inline policy past quota. Three independent deny statements require
-`HonuaGate=true`, `honua:chaos-target=true`, and `honua:stack-name=honua-gate-*`
-on either the resource or request for every template mutation and tag change;
-`DenyFisUntagRequiredKeys` blocks removing any of those three tag keys via
-`fis:UntagResource`; non-template FIS calls (`StartExperiment`,
-`StopExperiment`, `GetExperiment`, `ListExperiments`, and target-account
-configuration mutations) are explicitly denied. It also allows
-`iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
+`HonuaGateCloudFormationChaos` is attached to `HonuaGateCloudFormation` for two
+resource types that `DenyNonGateChanges` exempts (`fis:*`, `cloudformation:*`)
+because neither carries tags when its create is authorized.
+
+- `AWS::FIS::ExperimentTemplate`. FIS authorizes a template write against the
+  template and against each action in it, so writes are allowed on exactly
+  `action/aws:ecs:stop-task` and `action/aws:rds:reboot-db-instances`. Three
+  independent denies on templates require the three gate tags on the resource or
+  the request; they do not reach the AWS-owned actions, which carry no tags.
+  `DenyFisTagTakeover` also requires the CloudFormation-owned stack-name tag on
+  the template or in the tagging request, so gate tags cannot be put on a template
+  this role does not own. `DenyFisUntagRequiredKeys` blocks removing the gate
+  tags, and non-template FIS calls are denied. Offline tests cannot prove that
+  CloudFormation sends its stack-name tag in the FIS create request; if it does
+  not, creating the companion stack fails with `AccessDenied` on
+  `fis:TagResource` and nothing is created.
+- Nested stacks. The live failure test stack wraps the Launch Stack, which
+  CloudFormation creates, updates, describes and deletes as this role. The names
+  are fenced to `stack/honua-gate-*` and creation requires the `HonuaGate=true`
+  request tag.
+
+It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
 `HonuaGateFisBoundary`), and `iam:PassRole` to `fis.amazonaws.com` for
 `honua-gate-*-fis-role` only.
 

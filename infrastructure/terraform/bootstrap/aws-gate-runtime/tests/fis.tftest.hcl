@@ -142,4 +142,66 @@ run "fis_boundary_and_cloudformation_chaos_are_least_privilege" {
     ])
     error_message = "HonuaGateCloudFormationChaos must limit FIS role creation and passing to honua-gate-*-fis-role with HonuaGateFisBoundary."
   }
+  assert {
+    condition = one([
+      for statement in jsondecode(aws_iam_policy.cloudformation_chaos.policy).Statement : statement if try(statement.Sid, "") == "UseGateFisActions"
+      ]) == {
+      Sid    = "UseGateFisActions", Effect = "Allow"
+      Action = ["fis:CreateExperimentTemplate", "fis:UpdateExperimentTemplate"]
+      Resource = [
+        "arn:aws:fis:us-east-1:000000000002:action/aws:ecs:stop-task",
+        "arn:aws:fis:us-east-1:000000000002:action/aws:rds:reboot-db-instances"
+      ]
+      } && alltrue([
+        for statement in jsondecode(aws_iam_policy.cloudformation_chaos.policy).Statement :
+        statement.Resource == "arn:aws:fis:us-east-1:000000000002:experiment-template/*"
+        if startswith(try(statement.Sid, ""), "DenyFisWithout")
+    ])
+    error_message = "Template writes must be allowed on exactly the two fault actions, and the tag denies must not reach AWS-owned action ARNs, which carry no tags."
+  }
+  assert {
+    condition = alltrue([
+      for statement in jsondecode(aws_iam_policy.cloudformation_chaos.policy).Statement : anytrue([
+        try(statement.Condition.StringLike["aws:RequestTag/aws:cloudformation:stack-name"], "") == "honua-gate-*",
+        try(statement.Condition.StringLike["aws:ResourceTag/aws:cloudformation:stack-name"], "") == "honua-gate-*"
+      ])
+      if statement.Effect == "Allow" && contains(flatten([statement.Action]), "fis:TagResource")
+      ]) && one([
+      for statement in jsondecode(aws_iam_policy.cloudformation_chaos.policy).Statement : statement if try(statement.Sid, "") == "DenyFisTagTakeover"
+      ]).Condition == {
+      StringNotLikeIfExists = {
+        "aws:ResourceTag/aws:cloudformation:stack-name" = "honua-gate-*"
+        "aws:RequestTag/aws:cloudformation:stack-name"  = "honua-gate-*"
+      }
+      } && one([
+        for statement in jsondecode(aws_iam_policy.cloudformation_chaos.policy).Statement : statement if try(statement.Sid, "") == "ManageTaggedFisTemplates"
+    ]).Condition.StringLike["aws:ResourceTag/aws:cloudformation:stack-name"] == "honua-gate-*"
+    error_message = "Tagging a FIS template must need the CloudFormation-owned stack-name tag, so gate tags cannot be put on a template another stack or person owns."
+  }
+  assert {
+    condition = alltrue([
+      for statement in jsondecode(aws_iam_policy.cloudformation_chaos.policy).Statement : statement.Resource == local.stack_arn
+      if statement.Effect == "Allow" && anytrue([for action in flatten([statement.Action]) : startswith(action, "cloudformation:")])
+      ]) && alltrue([
+      for action in ["cloudformation:CreateStack", "cloudformation:UpdateStack", "cloudformation:DeleteStack", "cloudformation:DescribeStacks"] : anytrue([
+        for statement in jsondecode(aws_iam_policy.cloudformation_chaos.policy).Statement :
+        statement.Effect == "Allow" && contains(flatten([statement.Action]), action)
+      ])
+      ]) && anytrue([
+      for statement in jsondecode(aws_iam_policy.cloudformation_chaos.policy).Statement :
+      statement.Effect == "Deny" && try(statement.Condition.StringNotEqualsIfExists["aws:RequestTag/HonuaGate"], "") == "true" &&
+      statement.Action == "cloudformation:CreateStack"
+      ]) && contains(local.service_role_ownership_deny.NotAction, "cloudformation:*") && !contains(local.boundary_ownership_deny.NotAction, "cloudformation:*") && alltrue([
+      for statement in jsondecode(aws_iam_role_policy.cloudformation.policy).Statement :
+      statement.Effect != "Allow" || !anytrue([for action in flatten([try(statement.Action, [])]) : startswith(action, "cloudformation:")])
+    ])
+    error_message = "HonuaGateCloudFormation must manage nested stacks named and tagged as gate stacks only, and workloads must not."
+  }
+  assert {
+    condition = [
+      for statement in jsondecode(aws_iam_policy.fis_boundary.policy).Statement : statement
+      if statement.Effect == "Allow" && anytrue([for action in flatten([statement.Action]) : startswith(action, "rds:")]) && statement.Resource == "*"
+    ][*].Action == [["rds:DescribeDBInstances"]]
+    error_message = "Only the read of database metadata may be unscoped in the FIS boundary."
+  }
 }

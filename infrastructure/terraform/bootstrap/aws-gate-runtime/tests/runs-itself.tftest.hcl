@@ -123,26 +123,6 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
   assert {
     condition = anytrue([
       for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
-        statement.Sid == "GateDriftReads" &&
-        statement.Effect == "Allow" &&
-        toset(statement.Action) == toset(["cloudformation:DetectStackDrift", "cloudformation:DescribeStackResourceDrifts"]) &&
-        statement.Resource == local.stack_arn,
-        false
-      )
-      ]) && anytrue([
-      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
-        statement.Sid == "GateDriftStatus" &&
-        statement.Effect == "Allow" &&
-        statement.Action == "cloudformation:DescribeStackDriftDetectionStatus" &&
-        statement.Resource == "*",
-        false
-      )
-    ])
-    error_message = "Drift reads must scope DetectStackDrift and DescribeStackResourceDrifts to honua-gate-* stacks."
-  }
-  assert {
-    condition = anytrue([
-      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
         statement.Sid == "GateFisTemplates" &&
         statement.Effect == "Allow" &&
         statement.Action == "fis:ListExperimentTemplates" &&
@@ -157,7 +137,8 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
         statement.Resource == "arn:aws:fis:us-east-1:000000000002:experiment-template/*" &&
         statement.Condition.StringEquals["aws:ResourceTag/HonuaGate"] == "true" &&
         statement.Condition.StringEquals["aws:ResourceTag/honua:chaos-target"] == "true" &&
-        statement.Condition.StringLike["aws:ResourceTag/honua:stack-name"] == "honua-gate-*",
+        statement.Condition.StringLike["aws:ResourceTag/honua:stack-name"] == "honua-gate-*" &&
+        statement.Condition.StringLike["aws:ResourceTag/aws:cloudformation:stack-name"] == "honua-gate-*",
         false
       )
       ]) && anytrue([
@@ -175,7 +156,7 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
       for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
         statement.Sid == "GateFisExperimentControl" &&
         statement.Effect == "Allow" &&
-        toset(statement.Action) == toset(["fis:GetExperiment", "fis:StopExperiment"]) &&
+        toset(statement.Action) == toset(["fis:GetExperiment", "fis:ListExperimentResolvedTargets", "fis:StopExperiment"]) &&
         statement.Resource == "arn:aws:fis:us-east-1:000000000002:experiment/*" &&
         statement.Condition.StringEquals["aws:ResourceTag/HonuaGate"] == "true" &&
         statement.Condition.StringEquals["aws:ResourceTag/honua:chaos-target"] == "true" &&
@@ -183,7 +164,7 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
         false
       )
     ])
-    error_message = "FIS actions on HonuaGateRunsItself must require HonuaGate, honua:chaos-target, and honua:stack-name gate tags."
+    error_message = "FIS actions on HonuaGateRunsItself must require the gate tags, and templates must also carry the CloudFormation-owned stack-name tag."
   }
   assert {
     condition = anytrue([
@@ -288,30 +269,14 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
         statement.Resource == "*",
         false
       )
-      ]) && anytrue([
-      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
-        statement.Sid == "GateBakeLogs" &&
-        statement.Effect == "Allow" &&
-        toset(statement.Action) == toset(["logs:FilterLogEvents"]) &&
-        toset(flatten([statement.Resource])) == toset(["arn:aws:logs:us-east-1:000000000002:log-group:/honua/honua-gate-*"]),
-        false
-      )
-      ]) && anytrue([
-      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
-        statement.Sid == "GateBudgetRead" &&
-        statement.Effect == "Allow" &&
-        toset(statement.Action) == toset(["budgets:ViewBudget"]) &&
-        statement.Resource == "*",
-        false
-      )
       ]) && !anytrue([
       for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement :
       statement.Effect == "Allow" && anytrue([
         for action in flatten([try(statement.Action, [])]) :
-        can(regex("^(budgets:(Modify|Delete)|rds:RebootDBInstance|ec2:.*NetworkAcl|elasticloadbalancing:(CreateTargetGroup|ModifyListener)|codedeploy:)", action))
+        can(regex("^(budgets:|logs:|cloudformation:.*Drift|rds:RebootDBInstance|ec2:.*NetworkAcl|elasticloadbalancing:(CreateTargetGroup|ModifyListener)|codedeploy:)", action))
       ])
     ])
-    error_message = "Runs-Itself must grant read-only bake-time metrics/logs and budget visibility without budget writes, direct RDS reboot, NACL, canary, or blue-green permissions."
+    error_message = "Runs-Itself must grant read-only bake-time metrics without budget, log or drift access, direct RDS reboot, NACL, canary, or blue-green permissions."
   }
   assert {
     condition = anytrue([
@@ -343,9 +308,36 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
       )
       ]) && !anytrue([
       for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement :
-      statement.Effect == "Allow" && length(setintersection(toset(flatten([try(statement.Action, [])])), toset(["sns:Publish", "sqs:SendMessage", "kms:Decrypt", "kms:GenerateDataKey*"]))) > 0
+      statement.Effect == "Allow" && length(setintersection(toset(flatten([try(statement.Action, [])])), toset(["sns:Publish", "sqs:SendMessage"]))) > 0
     ])
-    error_message = "Runs-Itself drains only its tap queue and never publishes notices or uses stack keys."
+    error_message = "Runs-Itself drains only its tap queue and never publishes notices."
+  }
+  assert {
+    condition = [
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : statement
+      if statement.Effect == "Allow" && anytrue([for action in flatten([statement.Action]) : can(regex("^(secretsmanager|kms|iam):", action))])
+      ] == [
+      {
+        Sid       = "PassGateCfnRole", Effect = "Allow", Action = "iam:PassRole", Resource = local.service_role_arn
+        Condition = { StringEquals = { "iam:PassedToService" = "cloudformation.amazonaws.com" } }
+      },
+      {
+        Sid       = "CreateFisServiceLinkedRole", Effect = "Allow", Action = "iam:CreateServiceLinkedRole"
+        Resource  = "arn:aws:iam::000000000002:role/aws-service-role/fis.amazonaws.com/AWSServiceRoleForFIS"
+        Condition = { StringEquals = { "iam:AWSServiceName" = "fis.amazonaws.com" } }
+      },
+      {
+        Sid       = "StoreGateDatabasePassword", Effect = "Allow", Action = "secretsmanager:PutSecretValue"
+        Resource  = "arn:aws:secretsmanager:us-east-1:000000000002:secret:ApplicationDatabaseCredentials-*"
+        Condition = { StringLike = { "aws:ResourceTag/aws:cloudformation:stack-name" = "honua-gate-*" } }
+      },
+      {
+        Sid       = "EncryptGateDatabasePassword", Effect = "Allow", Action = ["kms:GenerateDataKey", "kms:Decrypt"]
+        Resource  = "arn:aws:kms:us-east-1:000000000002:key/*"
+        Condition = { StringEquals = { "aws:ResourceTag/HonuaGate" = "true", "kms:ViaService" = "secretsmanager.us-east-1.amazonaws.com" } }
+      }
+    ]
+    error_message = "Secret, key and IAM grants must be exactly: pass the CloudFormation role, create the FIS service-linked role, and write (never read) a gate stack's application database password."
   }
   assert {
     condition = (

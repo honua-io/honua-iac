@@ -218,7 +218,9 @@ locals {
     # cloudfront:GetVpcOrigin returns only origin name, ALB ARN and ports (no secrets/content). Once CloudFront
     # finishes deleting a VPC origin, the absent origin has no tags, so DenyNonGateChanges would return AccessDenied
     # instead of EntityNotFound when AWS::CloudFront::VpcOrigin polls teardown completion.
-    NotAction = concat(local.metadata_read_actions, ["s3:*", "ssm:*", "cognito-idp:TagResource", "cloudfront:GetVpcOrigin", "logs:*LogDelivery", "backup-storage:MountCapsule", "iam:*tePolicy*", "fis:*", local.snapshot_restore_action], local.shared_creation_actions, local.untaggable_creates, local.creation_tag_actions, local.named_teardown_actions, local.temporary_subnet_cleanup_actions)
+    # FIS templates and nested stacks have no tags when their create is authorized; HonuaGateCloudFormationChaos
+    # (fis.tf) fences both instead.
+    NotAction = concat(local.metadata_read_actions, ["s3:*", "ssm:*", "cognito-idp:TagResource", "cloudfront:GetVpcOrigin", "logs:*LogDelivery", "backup-storage:MountCapsule", "iam:*tePolicy*", "fis:*", "cloudformation:*", local.snapshot_restore_action], local.shared_creation_actions, local.untaggable_creates, local.creation_tag_actions, local.named_teardown_actions, local.temporary_subnet_cleanup_actions)
     # An HTTPS listener makes ACM grant ELB use of the AWS-managed aws/acm key as the caller, a function with
     # environment variables makes Lambda encrypt them with aws/lambda, and a secret without KmsKeyId makes Secrets
     # Manager encrypt it with aws/secretsmanager; none of these keys can carry HonuaGate=true. kms:ViaService only

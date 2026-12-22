@@ -2,6 +2,29 @@ locals {
   fis_roles         = "arn:aws:iam::${var.member_account_id}:role/honua-gate-*-fis-role"
   fis_template_arns = "arn:aws:fis:us-east-1:${var.member_account_id}:experiment-template/*"
   fis_cluster_arn   = "arn:aws:ecs:us-east-1:${var.member_account_id}:cluster/honua-gate-*-Cluster-*"
+  # The only fault actions a gate experiment template may contain.
+  fis_action_arns = [
+    "arn:aws:fis:us-east-1:${var.member_account_id}:action/aws:ecs:stop-task",
+    "arn:aws:fis:us-east-1:${var.member_account_id}:action/aws:rds:reboot-db-instances"
+  ]
+  # CloudFormation stamps aws:cloudformation:stack-name on every template it creates, and nobody can write an
+  # aws: tag. The three gate tags alone prove nothing: a principal allowed to tag could add them to any template.
+  fis_owned_template_conditions = {
+    StringEquals = local.fis_target_conditions.StringEquals
+    StringLike = merge(local.fis_target_conditions.StringLike, {
+      "aws:ResourceTag/aws:cloudformation:stack-name" = "honua-gate-*"
+    })
+  }
+  fis_created_template_conditions = {
+    StringEquals = {
+      "aws:RequestTag/HonuaGate"          = "true"
+      "aws:RequestTag/honua:chaos-target" = "true"
+    }
+    StringLike = {
+      "aws:RequestTag/honua:stack-name"              = "honua-gate-*"
+      "aws:RequestTag/aws:cloudformation:stack-name" = "honua-gate-*"
+    }
+  }
   fis_target_conditions = {
     StringEquals = {
       "aws:ResourceTag/HonuaGate"          = "true"
@@ -67,10 +90,12 @@ locals {
         })
       },
       {
-        Sid      = "DescribeGateDatabase"
+        # FIS filters rds:db targets on DescribeDBInstances output. AWS does not document that it names an instance
+        # in that call, and a call without one is authorized against every instance. Metadata only.
+        Sid      = "DescribeDatabases"
         Effect   = "Allow"
         Action   = ["rds:DescribeDBInstances"]
-        Resource = "arn:aws:rds:us-east-1:${var.member_account_id}:db:honua-gate-*"
+        Resource = "*"
       },
       {
         Sid       = "RebootTaggedGateDatabase"
@@ -132,33 +157,56 @@ resource "aws_iam_policy" "cloudformation_chaos" {
         Action   = ["fis:CreateExperimentTemplate"]
         Resource = local.fis_template_arns
         Condition = {
-          StringEquals = {
-            "aws:RequestTag/HonuaGate"          = "true"
-            "aws:RequestTag/honua:chaos-target" = "true"
-          }
-          StringLike = {
-            "aws:RequestTag/honua:stack-name" = "honua-gate-*"
-          }
+          StringEquals = local.fis_created_template_conditions.StringEquals
+          StringLike   = { "aws:RequestTag/honua:stack-name" = "honua-gate-*" }
         }
+      },
+      {
+        # FIS authorizes a template write against the template and against every action it contains. Actions are
+        # AWS-owned and carry no tags.
+        Sid      = "UseGateFisActions"
+        Effect   = "Allow"
+        Action   = ["fis:CreateExperimentTemplate", "fis:UpdateExperimentTemplate"]
+        Resource = local.fis_action_arns
       },
       {
         Sid       = "ManageTaggedFisTemplates"
         Effect    = "Allow"
         Action    = ["fis:GetExperimentTemplate", "fis:UpdateExperimentTemplate", "fis:DeleteExperimentTemplate", "fis:ListTagsForResource", "fis:UntagResource"]
         Resource  = local.fis_template_arns
-        Condition = local.fis_target_conditions
+        Condition = local.fis_owned_template_conditions
       },
       {
-        Sid      = "TagFisTemplates"
-        Effect   = "Allow"
+        Sid       = "TagCreatedFisTemplates"
+        Effect    = "Allow"
+        Action    = ["fis:TagResource"]
+        Resource  = local.fis_template_arns
+        Condition = local.fis_created_template_conditions
+      },
+      {
+        Sid       = "TagOwnedFisTemplates"
+        Effect    = "Allow"
+        Action    = ["fis:TagResource"]
+        Resource  = local.fis_template_arns
+        Condition = local.fis_owned_template_conditions
+      },
+      {
+        Sid      = "DenyFisTagTakeover"
+        Effect   = "Deny"
         Action   = ["fis:TagResource"]
         Resource = local.fis_template_arns
+        Condition = {
+          StringNotLikeIfExists = {
+            "aws:ResourceTag/aws:cloudformation:stack-name" = "honua-gate-*"
+            "aws:RequestTag/aws:cloudformation:stack-name"  = "honua-gate-*"
+          }
+        }
       },
       {
         Sid      = "DenyFisWithoutGateTag"
         Effect   = "Deny"
         Action   = local.fis_template_write_actions
-        Resource = "*"
+        Resource = local.fis_template_arns
         Condition = {
           StringNotEqualsIfExists = {
             "aws:ResourceTag/HonuaGate" = "true"
@@ -170,7 +218,7 @@ resource "aws_iam_policy" "cloudformation_chaos" {
         Sid      = "DenyFisWithoutChaosTag"
         Effect   = "Deny"
         Action   = local.fis_template_write_actions
-        Resource = "*"
+        Resource = local.fis_template_arns
         Condition = {
           StringNotEqualsIfExists = {
             "aws:ResourceTag/honua:chaos-target" = "true"
@@ -182,7 +230,7 @@ resource "aws_iam_policy" "cloudformation_chaos" {
         Sid      = "DenyFisWithoutStackTag"
         Effect   = "Deny"
         Action   = local.fis_template_write_actions
-        Resource = "*"
+        Resource = local.fis_template_arns
         Condition = {
           StringNotLikeIfExists = {
             "aws:ResourceTag/honua:stack-name" = "honua-gate-*"
@@ -228,6 +276,35 @@ resource "aws_iam_policy" "cloudformation_chaos" {
         Action    = "iam:PassRole"
         Resource  = local.fis_roles
         Condition = { StringEquals = { "iam:PassedToService" = "fis.amazonaws.com" } }
+      },
+      {
+        # The test stack wraps the Launch Stack as a nested stack, which CloudFormation creates, updates and
+        # deletes as this role. Nested stack names start with the parent's name.
+        Sid    = "ManageNestedGateStacks"
+        Effect = "Allow"
+        Action = [
+          "cloudformation:CreateStack",
+          "cloudformation:UpdateStack",
+          "cloudformation:DeleteStack",
+          "cloudformation:DescribeStacks",
+          "cloudformation:DescribeStackEvents",
+          "cloudformation:ListStackResources"
+        ]
+        Resource = local.stack_arn
+      },
+      {
+        Sid       = "TagNestedGateStacks"
+        Effect    = "Allow"
+        Action    = "cloudformation:TagResource"
+        Resource  = local.stack_arn
+        Condition = { StringEquals = { "cloudformation:CreateAction" = ["CreateStack", "UpdateStack"] } }
+      },
+      {
+        Sid       = "NestedStacksCarryGateTag"
+        Effect    = "Deny"
+        Action    = "cloudformation:CreateStack"
+        Resource  = "*"
+        Condition = { StringNotEqualsIfExists = { "aws:RequestTag/HonuaGate" = "true" } }
       }
     ]
   })
