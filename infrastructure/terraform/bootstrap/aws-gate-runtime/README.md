@@ -119,6 +119,11 @@ create from overwrite, so those calls are limited to `honua-gate-*` names
 `events:*` on `honua-gate-nightly-reaper` and `budgets:*` on
 `honua-gate-shared-monthly` are denied even though those names match the prefix.
 
+CloudFormation: the stack's lookup function reads its own stack's status and
+resource list during an update, so the boundary allows
+`cloudformation:DescribeStacks` and `cloudformation:ListStackResources`, behind
+the stack-tag deny. Workload roles get no other CloudFormation call.
+
 AWS Config: the stack's recorder function finds the account's recorder or
 creates, starts and (when its create rolls back) removes its own, so the
 boundary allows `config:*Recorder*` and `config:*DeliveryChannel*` and exempts
@@ -163,8 +168,8 @@ Still not grantable:
   the events name fence denies; it must be named under the stack's
   `honua-gate-*` name before a gate install can run the watchdog.
 - `AWS::Bedrock::*` and `AWS::BedrockAgentCore::*`. They exist only on the
-  agents child template, which defaults to Off. This role
-  also has no `cloudformation:CreateStack`, so it cannot create that nested stack.
+  agents child template, which defaults to Off. This role can create that nested
+  stack under a `honua-gate-*` name, but not the Bedrock resources in it.
 - Security Hub and EventBridge Scheduler. The template has neither resource type.
   Schedules in the parent template are `AWS::Events::Rule`.
 
@@ -178,8 +183,8 @@ APIs, because stabilizing a stack needs account-wide metadata. The workload
 boundary does not repeat that metadata list: it is the statement that overflowed
 the managed-policy quota. Workload reads and writes therefore require the gate
 stack tag, and allocation APIs remain the only untagged workload exemption besides
-named gate buckets. IAM PassRole remains restricted to gate role names and the
-allowed receiving services. Actions outside the workload allow list are implicit
+named gate buckets. IAM PassRole remains restricted to gate role names, plus the
+service role itself for nested stacks, and the allowed receiving services. Actions outside the workload allow list are implicit
 denies; the boundary does not repeat that allow list inside a second deny.
 IAM and KMS reject tags with the `aws:` prefix, so CloudFormation never puts the
 stack-name tag on a gate stack's roles and keys. The ownership deny therefore also
@@ -974,9 +979,15 @@ because neither carries tags when its create is authorized.
   not, creating the companion stack fails with `AccessDenied` on
   `fis:TagResource` and nothing is created.
 - Nested stacks. The live failure test stack wraps the Launch Stack, which
-  CloudFormation creates, updates, describes and deletes as this role. The names
+  CloudFormation creates, updates, reads and deletes as this role. The names
   are fenced to `stack/honua-gate-*` and creation requires the `HonuaGate=true`
-  request tag.
+  request tag. The actions are those in AWS's published handler schema for
+  `AWS::CloudFormation::Stack` without `ListStacks`, plus stack tagging and
+  event and resource listing. CloudFormation
+  gives a nested stack its parent's service role, so the role may pass itself, to
+  `cloudformation.amazonaws.com` only. The schema names no rollback action:
+  whether a nested rollback also calls `cloudformation:ContinueUpdateRollback` or
+  `CancelUpdateStack` as this role is unproven, and neither is granted.
 
 It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
 `HonuaGateFisBoundary`), and `iam:PassRole` to `fis.amazonaws.com` for

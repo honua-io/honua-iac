@@ -24,6 +24,9 @@ locals {
     # workloads only read their own pool client; pool lifecycle is CloudFormation's (cognito_lifecycle_actions).
     "cognito-idp:DescribeUserPool*"
   ]
+  # The Launch Stack lookup function reads its own stack: the status before an upgrade snapshot, the resources when an
+  # update adds the upgrade check or a DNS name already has a record. The ownership deny refuses stacks without a gate tag.
+  workload_stack_reads = ["cloudformation:DescribeStacks", "cloudformation:ListStackResources"]
   # Explicit lifecycle and configuration APIs for the service role only; never user listing or authentication.
   cognito_lifecycle_actions = [
     "cognito-idp:CreateUserPool", "cognito-idp:DeleteUserPool", "cognito-idp:UpdateUserPool",
@@ -169,7 +172,7 @@ resource "aws_iam_policy" "workload_boundary" {
   name = "HonuaGateWorkloadBoundary"
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = concat([local.protected_controls, { Effect = "Allow", Action = concat(local.workload_services, local.workload_config_actions), Resource = "*" }, {
+    Statement = concat([local.protected_controls, { Effect = "Allow", Action = concat(local.workload_services, local.workload_config_actions, local.workload_stack_reads), Resource = "*" }, {
       # Gate test Connection roles share this statement to keep the boundary in quota:
       # ssm actions never match a role ARN and sts:AssumeRole never matches a parameter.
       # The task role's own policy also requires the installation tag on the role.

@@ -278,7 +278,7 @@ resource "aws_iam_policy" "cloudformation_chaos" {
         Condition = { StringEquals = { "iam:PassedToService" = "fis.amazonaws.com" } }
       },
       {
-        # The test stack wraps the Launch Stack as a nested stack, which CloudFormation creates, updates and
+        # The test stack wraps the Launch Stack as a nested stack, which CloudFormation creates, updates, reads and
         # deletes as this role. Nested stack names start with the parent's name.
         Sid    = "ManageNestedGateStacks"
         Effect = "Allow"
@@ -288,9 +288,21 @@ resource "aws_iam_policy" "cloudformation_chaos" {
           "cloudformation:DeleteStack",
           "cloudformation:DescribeStacks",
           "cloudformation:DescribeStackEvents",
-          "cloudformation:ListStackResources"
+          "cloudformation:ListStackResources",
+          "cloudformation:GetStackPolicy",
+          "cloudformation:SetStackPolicy",
+          "cloudformation:GetTemplate",
+          "cloudformation:UpdateTerminationProtection"
         ]
         Resource = local.stack_arn
+      },
+      {
+        # CloudFormation hands a nested stack the parent's service role, which needs leave to pass itself.
+        Sid       = "PassOwnRoleToNestedStacks"
+        Effect    = "Allow"
+        Action    = "iam:PassRole"
+        Resource  = local.service_role_arn
+        Condition = { StringEquals = { "iam:PassedToService" = "cloudformation.amazonaws.com" } }
       },
       {
         Sid       = "TagNestedGateStacks"
