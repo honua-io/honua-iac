@@ -183,8 +183,8 @@ APIs, because stabilizing a stack needs account-wide metadata. The workload
 boundary does not repeat that metadata list: it is the statement that overflowed
 the managed-policy quota. Workload reads and writes therefore require the gate
 stack tag, and allocation APIs remain the only untagged workload exemption besides
-named gate buckets. IAM PassRole remains restricted to gate role names and the
-allowed receiving services. Actions outside the workload allow list are implicit
+named gate buckets. IAM PassRole remains restricted to gate role names, plus the
+service role itself for nested stacks, and the allowed receiving services. Actions outside the workload allow list are implicit
 denies; the boundary does not repeat that allow list inside a second deny.
 IAM and KMS reject tags with the `aws:` prefix, so CloudFormation never puts the
 stack-name tag on a gate stack's roles and keys. The ownership deny therefore also
@@ -982,7 +982,8 @@ because neither carries tags when its create is authorized.
   CloudFormation creates, updates, reads and deletes as this role. The names
   are fenced to `stack/honua-gate-*` and creation requires the `HonuaGate=true`
   request tag. The actions are those in AWS's published handler schema for
-  `AWS::CloudFormation::Stack`, plus event and resource listing. CloudFormation
+  `AWS::CloudFormation::Stack` without `ListStacks`, plus stack tagging and
+  event and resource listing. CloudFormation
   gives a nested stack its parent's service role, so the role may pass itself, to
   `cloudformation.amazonaws.com` only. The schema names no rollback action:
   whether a nested rollback also calls `cloudformation:ContinueUpdateRollback` or
