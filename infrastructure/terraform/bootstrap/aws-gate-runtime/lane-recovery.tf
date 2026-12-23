@@ -30,7 +30,7 @@ locals {
     },
     {
       # The tag exists only on a stack that exists, so a change set cannot create a stack around the CreateStack
-      # denies. One that imports named resources is refused.
+      # denies. One that names resources to import is refused.
       Sid      = "CreateDrillChangeSets", Effect = "Allow", Action = "cloudformation:CreateChangeSet"
       Resource = local.stack_arn
       Condition = {

@@ -71,7 +71,7 @@ run "only_cloudformation_creation_tags_spare_an_untagged_resource" {
       ])]) && !try(statement.Sid == "CreateDrillChangeSets" && statement.Condition.Null["cloudformation:ImportResourceTypes"] == "true", false) &&
       !try(statement.Sid == "RunDrillChangeSets" && toset(statement.Condition.StringLike["cloudformation:ChangeSetName"]) == toset(local.drill_change_set_names), false), false
     )])
-    error_message = "The lane must not create change sets that import, or run any but the drill's: an import would let CloudFormation tag a resource the stack did not create."
+    error_message = "The lane must not create change sets that name resources to import, or run any but the drill's: an import would let CloudFormation tag a resource the stack did not create."
   }
   assert {
     condition     = aws_iam_role_policy_attachment.cloudformation_fences.role == aws_iam_role.cloudformation.name

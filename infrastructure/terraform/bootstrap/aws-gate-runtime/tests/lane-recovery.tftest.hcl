@@ -81,47 +81,116 @@ run "lane_recovery_calls_reach_only_gate_names" {
     ])
     error_message = "The lane may touch only gate trails, trail buckets, change sets and drill databases, and both its policy and its boundary must allow each call it needs."
   }
-  assert {
-    # An allow whose condition key AWS leaves out, or a tag condition on a delete that may be repeated, breaks a teardown.
-    condition = alltrue([for sid in ["DeleteRetainedTrail", "DeleteRetainedTrailBucket", "EmptyRetainedTrailBucket", "ReadGateDatabases", "ManageDrillSnapshot", "DeleteDrillDatabase"] :
-      length([for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement : statement if try(statement.Sid, "") == sid && !can(statement.Condition)]) == 1
-    ])
-    error_message = "Reads and deletes that a repeated teardown makes must not depend on the tags of a resource that may be gone."
-  }
-  assert {
-    condition = anytrue([for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement : try(
-      statement.Effect == "Deny" && statement.Action == "cloudtrail:DeleteTrail" && statement.Resource == "*" &&
-      statement.Condition.Null["aws:ResourceTag/aws:cloudformation:stack-name"] == "false" &&
-      statement.Condition.StringNotLike["aws:ResourceTag/aws:cloudformation:stack-name"] == "honua-gate-*", false)
-    ])
-    error_message = "The lane must not delete a protection trail that another stack owns."
-  }
 }
 
-run "lane_recovery_grants_keep_their_conditions" {
+run "lane_recovery_statements_are_exact" {
   command = plan
+  # Other tests leave these statements to this one, so the expected values are literals: any added action, wider
+  # resource or lost condition fails here.
   assert {
-    condition = alltrue([for sid, condition in {
-      CreateDrillChangeSets = {
-        StringEquals = { "aws:ResourceTag/HonuaGate" = "true", "cloudformation:RoleArn" = "arn:aws:iam::000000000002:role/HonuaGateCloudFormation" }
-        StringLike   = { "cloudformation:ChangeSetName" = ["upgrade-????????", "rollback-????????"] }
-        Null         = { "cloudformation:ImportResourceTypes" = "true" }
+    condition = alltrue([for sid, expected in {
+      DeleteRetainedTrail = {
+        Effect    = "Allow"
+        Action    = ["cloudtrail:DeleteTrail"]
+        Resource  = ["arn:aws:cloudtrail:us-east-1:000000000002:trail/honua-protection-*"]
+        Condition = {}
       }
-      RunDrillChangeSets   = { StringLike = { "cloudformation:ChangeSetName" = ["upgrade-????????", "rollback-????????"] } }
-      SnapshotGateDatabase = { StringEquals = { "aws:ResourceTag/HonuaGate" = "true" } }
-      RestoreDrillSnapshot = { StringEquals = { "aws:ResourceTag/HonuaGate" = "true" } }
-      RestoreDrillDatabase = { Bool = { "rds:PubliclyAccessible" = "false" } }
+      TrailTeardownFence = {
+        Effect    = "Deny"
+        Action    = ["cloudtrail:DeleteTrail"]
+        Resource  = ["*"]
+        Condition = { "Null" = { "aws:ResourceTag/aws:cloudformation:stack-name" = "false" }, "StringNotLike" = { "aws:ResourceTag/aws:cloudformation:stack-name" = "honua-gate-*" } }
+      }
+      DeleteRetainedTrailBucket = {
+        Effect    = "Allow"
+        Action    = ["s3:ListBucketVersions", "s3:DeleteBucket"]
+        Resource  = ["arn:aws:s3:::honua-gate-*-protectiontrailbucket-*"]
+        Condition = {}
+      }
+      EmptyRetainedTrailBucket = {
+        Effect    = "Allow"
+        Action    = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
+        Resource  = ["arn:aws:s3:::honua-gate-*-protectiontrailbucket-*/*"]
+        Condition = {}
+      }
+      CreateDrillChangeSets = {
+        Effect    = "Allow"
+        Action    = ["cloudformation:CreateChangeSet"]
+        Resource  = ["arn:aws:cloudformation:us-east-1:000000000002:stack/honua-gate-*/*"]
+        Condition = { "StringEquals" = { "aws:ResourceTag/HonuaGate" = "true", "cloudformation:RoleArn" = "arn:aws:iam::000000000002:role/HonuaGateCloudFormation" }, "StringLike" = { "cloudformation:ChangeSetName" = ["upgrade-????????", "rollback-????????"] }, "Null" = { "cloudformation:ImportResourceTypes" = "true" } }
+      }
+      RunDrillChangeSets = {
+        Effect    = "Allow"
+        Action    = ["cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet"]
+        Resource  = ["arn:aws:cloudformation:us-east-1:000000000002:stack/honua-gate-*/*"]
+        Condition = { "StringLike" = { "cloudformation:ChangeSetName" = ["upgrade-????????", "rollback-????????"] } }
+      }
+      ReadGateDatabases = {
+        Effect    = "Allow"
+        Action    = ["rds:DescribeDBInstances"]
+        Resource  = ["arn:aws:rds:us-east-1:000000000002:db:honua-gate-*"]
+        Condition = {}
+      }
+      SnapshotGateDatabase = {
+        Effect    = "Allow"
+        Action    = ["rds:CreateDBSnapshot"]
+        Resource  = ["arn:aws:rds:us-east-1:000000000002:db:honua-gate-*"]
+        Condition = { "StringEquals" = { "aws:ResourceTag/HonuaGate" = "true" } }
+      }
+      ManageDrillSnapshot = {
+        Effect    = "Allow"
+        Action    = ["rds:CreateDBSnapshot", "rds:DeleteDBSnapshot"]
+        Resource  = ["arn:aws:rds:us-east-1:000000000002:snapshot:honua-gate-*-snap-????????"]
+        Condition = {}
+      }
+      RestoreDrillSnapshot = {
+        Effect    = "Allow"
+        Action    = ["rds:RestoreDBInstanceFromDBSnapshot"]
+        Resource  = ["arn:aws:rds:us-east-1:000000000002:snapshot:honua-gate-*-snap-????????"]
+        Condition = { "StringEquals" = { "aws:ResourceTag/HonuaGate" = "true" } }
+      }
+      RestoreDrillDatabase = {
+        Effect    = "Allow"
+        Action    = ["rds:RestoreDBInstanceFromDBSnapshot"]
+        Resource  = ["arn:aws:rds:us-east-1:000000000002:db:honua-gate-*-rst-????????", "arn:aws:rds:us-east-1:000000000002:subgrp:honua-gate-*", "arn:aws:rds:us-east-1:000000000002:og:default:postgres-*", "arn:aws:rds:us-east-1:000000000002:pg:default.postgres*"]
+        Condition = { "Bool" = { "rds:PubliclyAccessible" = "false" } }
+      }
+      DeleteDrillDatabase = {
+        Effect    = "Allow"
+        Action    = ["rds:DeleteDBInstance"]
+        Resource  = ["arn:aws:rds:us-east-1:000000000002:db:honua-gate-*-rst-????????"]
+        Condition = {}
+      }
       DescribeGateKeysForRds = {
-        StringEquals = { "aws:ResourceTag/HonuaGate" = "true", "kms:ViaService" = "rds.us-east-1.amazonaws.com" }
+        Effect    = "Allow"
+        Action    = ["kms:DescribeKey"]
+        Resource  = ["arn:aws:kms:us-east-1:000000000002:key/*"]
+        Condition = { "StringEquals" = { "aws:ResourceTag/HonuaGate" = "true", "kms:ViaService" = "rds.us-east-1.amazonaws.com" } }
       }
       GrantGateKeysToRds = {
-        StringEquals = { "aws:ResourceTag/HonuaGate" = "true", "kms:ViaService" = "rds.us-east-1.amazonaws.com" }
-        Bool         = { "kms:GrantIsForAWSResource" = "true" }
+        Effect    = "Allow"
+        Action    = ["kms:CreateGrant"]
+        Resource  = ["arn:aws:kms:us-east-1:000000000002:key/*"]
+        Condition = { "StringEquals" = { "aws:ResourceTag/HonuaGate" = "true", "kms:ViaService" = "rds.us-east-1.amazonaws.com" }, "Bool" = { "kms:GrantIsForAWSResource" = "true" } }
       }
-      } : length([for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement : statement if try(
-        statement.Sid == sid && statement.Effect == "Allow" && jsonencode(statement.Condition) == jsonencode(condition), false)
-    ]) == 1])
-    error_message = "Change sets update existing gate stacks through the gate service role and import nothing; snapshots, restores and key grants stay with gate-tagged data."
+      } : [for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement : jsonencode({ Effect = statement.Effect, Action = sort(flatten([statement.Action])), Resource = sort(flatten([statement.Resource])), Condition = try(statement.Condition, {}) }) if try(statement.Sid, "") == sid] == [jsonencode({ Effect = expected.Effect, Action = sort(expected.Action), Resource = sort(expected.Resource), Condition = expected.Condition })]
+    ])
+    error_message = "A recovery statement of the lane policy differs from its reviewed grant."
+  }
+  assert {
+    condition     = length(local.lane_recovery_statements) == 14
+    error_message = "A new recovery statement needs its own expected value above."
+  }
+  assert {
+    condition = [for statement in jsondecode(aws_iam_policy.lane_boundary.policy).Statement : jsonencode({ Effect = statement.Effect, Action = sort(flatten([statement.Action])), Resource = sort(flatten([statement.Resource])), Condition = try(statement.Condition, {}) }) if !contains([
+      for own in jsondecode(aws_iam_role_policy.lane.policy).Statement : jsonencode(own)
+      ], jsonencode(statement))] == [jsonencode({
+      Effect    = "Allow"
+      Action    = sort(["cloudtrail:DeleteTrail", "s3:ListBucketVersions", "s3:DeleteBucket", "s3:DeleteObject", "s3:DeleteObjectVersion", "cloudformation:*ChangeSet", "rds:DescribeDBSnapshots", "rds:DescribeDBInstances", "rds:CreateDBSnapshot", "rds:DeleteDBSnapshot", "rds:RestoreDBInstanceFromDBSnapshot", "rds:DeleteDBInstance", "kms:DescribeKey", "kms:CreateGrant"])
+      Resource  = sort(["arn:aws:cloudtrail:us-east-1:000000000002:trail/honua-protection-*", "arn:aws:s3:::honua-gate-*-protectiontrailbucket-*", "arn:aws:cloudformation:us-east-1:000000000002:stack/honua-gate-*/*", "arn:aws:rds:us-east-1:000000000002:*:honua-gate-*", "arn:aws:rds:us-east-1:000000000002:?g:default*", "arn:aws:kms:us-east-1:000000000002:key/*"])
+      Condition = {}
+    })]
+    error_message = "The one boundary statement the lane policy does not repeat must be exactly the reviewed ceiling."
   }
   assert {
     # The calls above ignore conditions, so a second, unconditional allow for the same action would pass them.
@@ -132,20 +201,6 @@ run "lane_recovery_grants_keep_their_conditions" {
         can(statement.NotAction) || anytrue([for pattern in flatten([try(statement.Action, [])]) : can(regex("^${replace(pattern, "*", ".*")}$", action))])
     )]) == count])
     error_message = "Each conditioned lane action must be allowed only by its conditioned statements."
-  }
-}
-
-run "lane_restores_stay_in_a_gate_network" {
-  command = plan
-  assert {
-    condition = anytrue([for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement : try(
-      statement.Sid == "RestoreDrillDatabase" && toset(statement.Resource) == toset([
-        "arn:aws:rds:us-east-1:000000000002:db:honua-gate-*-rst-????????",
-        "arn:aws:rds:us-east-1:000000000002:subgrp:honua-gate-*",
-        "arn:aws:rds:us-east-1:000000000002:og:default:postgres-*",
-        "arn:aws:rds:us-east-1:000000000002:pg:default.postgres*"
-    ]), false)])
-    error_message = "A restore may create only a drill database, in a gate subnet group, with default PostgreSQL groups."
   }
 }
 

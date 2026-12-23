@@ -421,8 +421,9 @@ carry no name to fence, so `NamedCreationTags` allows `acm:AddTagsToCertificate`
 on an unowned certificate when the request carries the stack's required
 `HonuaGate=true` tag. The fence is attached to the CloudFormation service role
 only, and a native certificate resource always requests a new certificate. The
-lane's change sets cannot import resources (`CreateDrillChangeSets`) and the reaper
-makes none, so neither can import and tag a foreign certificate. The Runs-Itself
+lane's change sets cannot name resources to import (`CreateDrillChangeSets`), automatic
+import needs a custom name, which a certificate does not have, and the reaper makes
+no change sets, so neither can import and tag a foreign certificate. The Runs-Itself
 role's change sets have no such fence. The residual risk is
 an account administrator who can pass the service role and create an import
 change set; that principal already has broader rights than the fence protects. Deleting a certificate stays behind the ownership deny, so a
@@ -717,8 +718,8 @@ ownership tags. A failed create that never made its protection trail still tries
 to delete the trail on rollback, and a trail that does not exist has no tags. A separate deny refuses
 the delete when the trail carries another stack's CloudFormation stack-name tag, so
 trails made by non-gate stacks stay protected. A hand-made, untagged trail with
-that name is not protected. Gate stacks keep their trails on delete; main's
-retained-resource cleanup removes them, because they count toward the account's
+that name is not protected. Gate stacks keep their trails on delete; the lane's
+teardown or the nightly reaper removes them, because they count toward the account's
 five-trails-per-region quota.
 
 ### Gate test Connections
@@ -975,9 +976,8 @@ because neither carries tags when its create is authorized.
   `DenyFisTagTakeover` also requires the CloudFormation-owned stack-name tag on
   the template or in the tagging request, so gate tags cannot be put on a template
   this role does not own. `DenyFisUntagRequiredKeys` blocks removing the gate
-  tags, and non-template FIS calls are denied. A live run on 23 December
-  2026 created and deleted the companion stack of a standard install with these
-  fences; the high-availability template has not run.
+  tags, and non-template FIS calls are denied. CloudFormation sends that tag
+  when it creates a template; the high-availability template is not yet proven live.
 - Nested stacks. The live failure test stack wraps the Launch Stack, which
   CloudFormation creates, updates, reads and deletes as this role. The names
   are fenced to `stack/honua-gate-*` and creation requires the `HonuaGate=true`
@@ -1007,9 +1007,12 @@ It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
 | `rds:DeleteDBInstance`, `rds:DeleteDBSnapshot` | only those two name patterns | the drill and `gate_restored_databases.py` |
 | `kms:DescribeKey`, `kms:CreateGrant` | gate-tagged keys, only through RDS | encrypted snapshots and restores |
 
-- **Names on deletes:** a repeated teardown meets resources that are already gone.
-  They have no tags, so a tag condition would answer AccessDenied instead of not
-  found, and the teardown would fail.
+- **Names on deletes:** deletes match names, not tags (`lane-recovery.tf` says why).
+  A name does not tell a retained trail from a live one: the lane can also delete the
+  trail and trail logs of a running gate stack, and an untagged `honua-protection-*`
+  trail made by hand.
+- **Bucket name:** CloudFormation may shorten the `protectiontrailbucket` part for a
+  stack name longer than 28 characters. The lane is then refused that bucket.
 - **Change sets** only update an existing `HonuaGate=true` stack through the gate
   service role. They cannot name resources to import. No condition key covers the
   `ImportExistingResources` option, which adopts resources with custom names; only
