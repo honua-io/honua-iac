@@ -28,11 +28,15 @@ UPDATABLE = ('ClientName', 'RefreshTokenValidity', 'AccessTokenValidity', 'IdTok
 
 
 def own_domains(cf, cloudfront, stack_id):
-    """Domain names of the CloudFront distributions this stack created."""
+    """Domain names of the CloudFront distributions this stack created, itself or through its nested stacks."""
     domains = set()
     for page in cf.get_paginator('list_stack_resources').paginate(StackName=stack_id):
         for resource in page['StackResourceSummaries']:
-            if resource['ResourceType'] == 'AWS::CloudFront::Distribution' and resource.get('PhysicalResourceId'):
+            if not resource.get('PhysicalResourceId'):
+                continue
+            if resource['ResourceType'] == 'AWS::CloudFormation::Stack':
+                domains |= own_domains(cf, cloudfront, resource['PhysicalResourceId'])
+            if resource['ResourceType'] == 'AWS::CloudFront::Distribution':
                 distribution = cloudfront.get_distribution(Id=resource['PhysicalResourceId'])
                 domains.add(distribution['Distribution']['DomainName'])
     return domains

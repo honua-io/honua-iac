@@ -75,6 +75,13 @@ locals {
         Resource = "arn:aws:rds:us-east-1:${var.member_account_id}:db:honua-gate-*"
       },
       {
+        # A failover is confirmed by its RDS event. The event list is metadata and is read by instance name.
+        Sid      = "GateDatabaseEvents"
+        Effect   = "Allow"
+        Action   = "rds:DescribeEvents"
+        Resource = "*"
+      },
+      {
         Sid      = "GateWatchdogState"
         Effect   = "Allow"
         Action   = ["ssm:GetParameter"]
@@ -114,8 +121,73 @@ locals {
       {
         Sid      = "GateMetrics"
         Effect   = "Allow"
-        Action   = "cloudwatch:GetMetricStatistics"
+        Action   = ["cloudwatch:GetMetricStatistics", "cloudwatch:GetMetricData"]
         Resource = "*"
+      },
+      {
+        # ListExperimentTemplates has no resource or tag scope in AWS FIS.
+        Sid      = "GateFisTemplates"
+        Effect   = "Allow"
+        Action   = "fis:ListExperimentTemplates"
+        Resource = "*"
+      },
+      {
+        Sid       = "GateFisTemplateAccess"
+        Effect    = "Allow"
+        Action    = ["fis:GetExperimentTemplate", "fis:StartExperiment"]
+        Resource  = "arn:aws:fis:us-east-1:${var.member_account_id}:experiment-template/*"
+        Condition = local.fis_owned_template_conditions
+      },
+      {
+        # The first experiment in an account makes FIS create its service-linked role as the caller.
+        Sid       = "CreateFisServiceLinkedRole"
+        Effect    = "Allow"
+        Action    = "iam:CreateServiceLinkedRole"
+        Resource  = "arn:aws:iam::${var.member_account_id}:role/aws-service-role/fis.amazonaws.com/AWSServiceRoleForFIS"
+        Condition = { StringEquals = { "iam:AWSServiceName" = "fis.amazonaws.com" } }
+      },
+      {
+        # The rotation case stores a new application database password. Write-only: reading any secret stays denied.
+        # CloudFormation names the secret <logical id>-<suffix> and stamps the stack-name tag nobody can write.
+        Sid       = "StoreGateDatabasePassword"
+        Effect    = "Allow"
+        Action    = "secretsmanager:PutSecretValue"
+        Resource  = "arn:aws:secretsmanager:us-east-1:${var.member_account_id}:secret:ApplicationDatabaseCredentials-*"
+        Condition = { StringLike = { "aws:ResourceTag/aws:cloudformation:stack-name" = "honua-gate-*" } }
+      },
+      {
+        # Secrets Manager encrypts the stored value with the stack's own key as the caller.
+        Sid      = "EncryptGateDatabasePassword"
+        Effect   = "Allow"
+        Action   = ["kms:GenerateDataKey", "kms:Decrypt"]
+        Resource = "arn:aws:kms:us-east-1:${var.member_account_id}:key/*"
+        Condition = { StringEquals = {
+          "aws:ResourceTag/HonuaGate" = "true"
+          "kms:ViaService"            = "secretsmanager.us-east-1.amazonaws.com"
+        } }
+      },
+      {
+        # AWS FIS does not copy template tags to started experiments; the runner supplies them on StartExperiment.
+        Sid      = "GateFisExperimentStart"
+        Effect   = "Allow"
+        Action   = ["fis:StartExperiment", "fis:TagResource"]
+        Resource = "arn:aws:fis:us-east-1:${var.member_account_id}:experiment/*"
+        Condition = {
+          StringEquals = {
+            "aws:RequestTag/HonuaGate"          = "true"
+            "aws:RequestTag/honua:chaos-target" = "true"
+          }
+          StringLike = {
+            "aws:RequestTag/honua:stack-name" = "honua-gate-*"
+          }
+        }
+      },
+      {
+        Sid       = "GateFisExperimentControl"
+        Effect    = "Allow"
+        Action    = ["fis:GetExperiment", "fis:ListExperimentResolvedTargets", "fis:StopExperiment"]
+        Resource  = "arn:aws:fis:us-east-1:${var.member_account_id}:experiment/*"
+        Condition = local.fis_target_conditions
       },
       {
         Sid    = "DenyForbiddenOperations"
@@ -127,6 +199,9 @@ locals {
           "cloudformation:CreateStackRefactor",
           "ecs:DescribeTaskDefinition",
           "ecs:ExecuteCommand",
+          "fis:CreateExperimentTemplate",
+          "fis:UpdateExperimentTemplate",
+          "fis:DeleteExperimentTemplate",
           "secretsmanager:GetSecretValue",
           "secretsmanager:BatchGetSecretValue"
         ]
@@ -155,9 +230,12 @@ resource "aws_iam_role" "runs_itself" {
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = {
         StringEquals = {
-          "token.actions.githubusercontent.com:aud"              = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub"              = "repo:honua-io/honua-release:environment:gate"
-          "token.actions.githubusercontent.com:job_workflow_ref" = "honua-io/honua-release/.github/workflows/produce-runs-itself-proof.yml@refs/heads/trunk"
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+          "token.actions.githubusercontent.com:sub" = "repo:honua-io/honua-release:environment:gate"
+          "token.actions.githubusercontent.com:job_workflow_ref" = [
+            "honua-io/honua-release/.github/workflows/produce-runs-itself-proof.yml@refs/heads/trunk",
+            "honua-io/honua-release/.github/workflows/live-failure-suite.yml@refs/heads/trunk"
+          ]
         }
       }
     }]
