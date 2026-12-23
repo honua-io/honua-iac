@@ -69,6 +69,22 @@ Launch-template changes take effect on the next replacement; to roll out user
 data deliberately, scale to zero, wait for termination, then scale to one after
 active jobs drain. Terraform does not start a rolling refresh during builds.
 
+## Browser tests
+
+`install-build-tools.sh` runs `playwright install --with-deps chromium` for the `ubuntu`
+account, pinned to the Playwright version honua-server's main suites lock (1.66.0), and adds a
+`chromium` command to `/usr/local/bin`.
+
+- Playwright tests on 1.66.0 find their browser with no setup. A repository on another
+  version (honua-console and most others) needs its own build once per host: `npx playwright install chromium`, without
+  `--with-deps`, because the system libraries are already there.
+- Other Node tests can start `chromium` from `PATH`, or pass `/usr/local/bin/chromium` as
+  the executable path. The command adds `--no-sandbox`, as Playwright does by default:
+  Ubuntu 24.04 blocks the user namespaces that Chromium's sandbox needs.
+- The runner accounts cannot read `/home/ubuntu`, so CI jobs keep installing their own.
+- If the install fails three times, provisioning continues without the browser and possibly
+  without its libraries. Then run `npx playwright install --with-deps chromium` once.
+
 ## PR Gate runners (off by default)
 
 `gate_runner_enabled = true` adds `gate_runner_count` (default 2) ephemeral GitHub
