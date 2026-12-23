@@ -198,6 +198,31 @@ run "fis_boundary_and_cloudformation_chaos_are_least_privilege" {
     error_message = "HonuaGateCloudFormation must manage nested stacks named and tagged as gate stacks only, and workloads must not."
   }
   assert {
+    # The AWS::CloudFormation::Stack handler calls these to create, update, read and delete a nested stack.
+    condition = toset(flatten([
+      for statement in jsondecode(aws_iam_policy.cloudformation_chaos.policy).Statement :
+      [for action in flatten([statement.Action]) : action if startswith(action, "cloudformation:")]
+      if statement.Effect == "Allow"
+      ])) == toset([
+      "cloudformation:CreateStack", "cloudformation:UpdateStack", "cloudformation:DeleteStack", "cloudformation:DescribeStacks",
+      "cloudformation:DescribeStackEvents", "cloudformation:ListStackResources", "cloudformation:GetStackPolicy",
+      "cloudformation:SetStackPolicy", "cloudformation:GetTemplate", "cloudformation:UpdateTerminationProtection",
+      "cloudformation:TagResource"
+    ])
+    error_message = "HonuaGateCloudFormation needs exactly the nested stack handler's CloudFormation calls."
+  }
+  assert {
+    condition = [
+      for statement in concat(jsondecode(aws_iam_policy.cloudformation_chaos.policy).Statement, jsondecode(aws_iam_role_policy.cloudformation.policy).Statement) : statement
+      if statement.Effect == "Allow" && contains(flatten([try(statement.Action, [])]), "iam:PassRole") && contains(flatten([try(statement.Resource, [])]), local.service_role_arn)
+      ] == [{
+        Sid       = "PassOwnRoleToNestedStacks", Effect = "Allow", Action = "iam:PassRole"
+        Resource  = "arn:aws:iam::000000000002:role/HonuaGateCloudFormation"
+        Condition = { StringEquals = { "iam:PassedToService" = "cloudformation.amazonaws.com" } }
+    }]
+    error_message = "HonuaGateCloudFormation must pass itself, and to CloudFormation only, or no nested stack is created."
+  }
+  assert {
     condition = [
       for statement in jsondecode(aws_iam_policy.fis_boundary.policy).Statement : statement
       if statement.Effect == "Allow" && anytrue([for action in flatten([statement.Action]) : startswith(action, "rds:")]) && statement.Resource == "*"

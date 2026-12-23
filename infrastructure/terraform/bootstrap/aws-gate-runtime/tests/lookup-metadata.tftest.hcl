@@ -46,3 +46,21 @@ run "lookup_exception_preserves_foreign_resource_fences" {
     error_message = "Network metadata access remains confined to the gate region."
   }
 }
+
+run "lookup_role_reads_gate_stacks_only" {
+  command = plan
+  assert {
+    condition = toset(flatten([
+      for statement in jsondecode(aws_iam_policy.workload_boundary.policy).Statement :
+      [for action in flatten([try(statement.Action, [])]) : action if startswith(action, "cloudformation:")]
+      if statement.Effect == "Allow"
+    ])) == toset(["cloudformation:DescribeStacks", "cloudformation:ListStackResources"])
+    error_message = "The upgrade snapshot and DNS checks read their own stack; workloads get no other CloudFormation call."
+  }
+  assert {
+    condition = !anytrue([
+      for pattern in local.boundary_ownership_deny.NotAction : startswith(pattern, "cloudformation:")
+    ])
+    error_message = "Stacks without the gate tag stay behind the ownership deny."
+  }
+}
