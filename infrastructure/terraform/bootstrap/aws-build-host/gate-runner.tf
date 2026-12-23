@@ -20,8 +20,9 @@ locals {
       service_containers = true
       group              = "honua-heavy"
       labels             = ["self-hosted", "linux", "x64", "honua-heavy"]
-      # Keep two heavy-only slots even if heavy work arrives after queue observation.
-      light_overflow    = index >= 2
+      # Keep two heavy-only slots even if heavy work arrives after queue observation. Only six
+      # offer overflow: each check reads every active workflow run from one shared API allowance.
+      light_overflow    = index >= 2 && index < 8
       cpu_quota_percent = var.heavy_runner_cpu_quota_percent
       memory_max_gib    = var.heavy_runner_memory_max_gib
     }]

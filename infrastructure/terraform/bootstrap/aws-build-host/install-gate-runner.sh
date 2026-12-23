@@ -485,10 +485,10 @@ heavy_worker_absent() {
 heavy_idle_count() {
   local indices index user count=0
   jq -e '
-    .runners | select(type == "array" and length <= 10) |
+    .runners | select(type == "array" and length <= 16) |
     select(all(.[]; .pool == "gate" or .pool == "heavy")) |
     map(select(.pool == "heavy")) |
-    select(length > 0 and length <= 8) |
+    select(length > 0 and length <= 12) |
     select(all(.[]; (.labels | type) == "array" and (.labels | index("honua-heavy")) != null))
     | true' "$config" > /dev/null || { echo 0; return; }
   indices="$(jq -r '.runners | to_entries[] | select(.value.pool == "heavy") | .key + 1' "$config")"
@@ -499,7 +499,8 @@ heavy_idle_count() {
       count=$((count + 1))
     fi
   done
-  echo "$count"
+  # Consumers reject more than eight idle heavy runners as invalid proof.
+  echo "$((count > 8 ? 8 : count))"
 }
 heavy_idle="$(heavy_idle_count)"
 /snap/bin/aws ssm put-parameter --region "$(setting region)" --name "$(setting heartbeat_parameter)" \
