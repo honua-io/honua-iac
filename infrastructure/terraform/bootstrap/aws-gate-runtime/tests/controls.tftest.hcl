@@ -25,15 +25,17 @@ run "lane_is_stack_only_and_workloads_are_bounded" {
     error_message = "The lane continues a failed gate rollback only through the single service role."
   }
   assert {
-    condition = alltrue([for policy in [aws_iam_role_policy.lane.policy, aws_iam_policy.lane_boundary.policy] :
-      length([for statement in jsondecode(policy).Statement : statement if try(
+    condition = (
+      length([for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement : statement if try(
         statement.Sid == "ListGateSnapshots" && statement.Effect == "Allow" && statement.Action == "rds:DescribeDBSnapshots" &&
         alltrue([for resource in statement.Resource : can(regex(":(db|snapshot):honua-gate-\\*$", resource))]), false
-        )]) == 1 && !anytrue([for statement in jsondecode(policy).Statement : try(
-        statement.Effect == "Allow" && anytrue([for action in flatten([statement.Action]) :
-        startswith(action, "rds:") && action != "rds:DescribeDBSnapshots"]), false
-    )])])
-    error_message = "The lane may list gate database snapshot metadata and holds no other RDS permission."
+        )]) == 1 && !anytrue([for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement : try(
+        # lane-recovery.tftest.hcl pins the recovery statements and the boundary.
+        statement.Effect == "Allow" && !contains([for recovery in local.lane_recovery_statements : recovery.Sid], try(statement.Sid, "")) &&
+        anytrue([for action in flatten([statement.Action]) : startswith(action, "rds:") && action != "rds:DescribeDBSnapshots"]), false
+      )])
+    )
+    error_message = "Outside the recovery statements the lane may only list gate database snapshot metadata in RDS."
   }
   assert {
     condition     = jsondecode(aws_iam_role_policy.cloudformation.policy).Statement[2].Condition.ArnEquals["iam:PermissionsBoundary"] == aws_iam_policy.workload_boundary.arn

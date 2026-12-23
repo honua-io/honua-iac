@@ -135,7 +135,7 @@ locals {
   }
   # ACM requests a certificate untagged, then tags it with the stack tags only (no
   # reserved stack-name tag, live 20 Nov). Its ARNs carry no name to fence; the
-  # service role reaches only certificates it requested (gate principals make no change sets).
+  # service role reaches only certificates it requested (the lane's change sets cannot name one to import).
   named_tag_denies = concat([{
     Sid = "NamedCreationTags", Effect = "Deny", Action = concat(keys(local.named_tag_targets), ["acm:AddTagsToCertificate"]), Resource = "*"
     Condition = merge(local.ownership_condition, {
@@ -278,15 +278,16 @@ locals {
   # a trail tagged by a non-gate stack is refused, and outside the Launch Stack's protection-trail name
   # the usual ownership rule applies unchanged. Tagged gate trails of any name stay deletable. A hand-made untagged
   # trail with the protection name is not protected (README).
-  trail_teardown_denies = [{
+  foreign_trail_deny = {
     Sid = "TrailTeardownFence", Effect = "Deny", Action = "cloudtrail:DeleteTrail", Resource = "*"
     Condition = {
       Null          = { "aws:ResourceTag/aws:cloudformation:stack-name" = "false" }
       StringNotLike = { "aws:ResourceTag/aws:cloudformation:stack-name" = "honua-gate-*" }
     }
-    }, {
+  }
+  trail_teardown_denies = [local.foreign_trail_deny, {
     Sid         = "UntaggedTrailNames", Effect = "Deny", Action = "cloudtrail:DeleteTrail"
-    NotResource = "arn:aws:cloudtrail:us-east-1:${var.member_account_id}:trail/honua-protection-*"
+    NotResource = local.protection_trail_arn
     Condition   = local.ownership_condition
   }]
   # DeleteAlias authorizes both alias and key. Alias names supply the name fence;

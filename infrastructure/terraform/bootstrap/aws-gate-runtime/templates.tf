@@ -3,8 +3,8 @@
 # honua-gate-* bucket namespace the service role may manage; the bucket policy
 # fences that role to object reads and lets workload roles read only the Console
 # bundle and watchdog archive.
-# SSE-S3 (Amazon S3 managed keys), not the aws/s3 KMS key: the lane boundary
-# allows no kms:*, and shared-account mode denies kms:Decrypt on keys no gate
+# SSE-S3 (Amazon S3 managed keys), not the aws/s3 KMS key: the lane may
+# not encrypt or decrypt with KMS, and shared-account mode denies kms:Decrypt on keys no gate
 # stack owns.
 locals {
   template_bucket     = "honua-gate-templates-${var.member_account_id}"

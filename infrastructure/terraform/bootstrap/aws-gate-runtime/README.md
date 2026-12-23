@@ -420,9 +420,11 @@ denied because the reserved stack-name request tag was absent. Certificate ARNs
 carry no name to fence, so `NamedCreationTags` allows `acm:AddTagsToCertificate`
 on an unowned certificate when the request carries the stack's required
 `HonuaGate=true` tag. The fence is attached to the CloudFormation service role
-only, and a native certificate resource always requests a new certificate. No
-gate principal (lane or reaper) can create change sets or import resources, so
-a gate stack cannot import and tag a foreign certificate. The residual risk is
+only, and a native certificate resource always requests a new certificate. The
+lane's change sets cannot name resources to import (`CreateDrillChangeSets`), automatic
+import needs a custom name, which a certificate does not have, and the reaper makes
+no change sets, so neither can import and tag a foreign certificate. The Runs-Itself
+role's change sets have no such fence. The residual risk is
 an account administrator who can pass the service role and create an import
 change set; that principal already has broader rights than the fence protects. Deleting a certificate stays behind the ownership deny, so a
 certificate whose create failed before CloudFormation tagged it has to be
@@ -612,7 +614,7 @@ content-read fence and the workload boundary refuse it; its own resource policy
 also denies every gate role except the lane role. The lane role may read exactly
 the two test-user secrets, `honua-gate/idp/admin` and `honua-gate/idp/viewer`
 (`secretsmanager:GetSecretValue` only), so verification lanes can sign in to a
-shared gate stack; it is denied every other secret read, including
+shared gate stack; its own policy denies every other secret read, including
 `honua-gate/idp/client-secret`, which stays CloudFormation's. Never add `HonuaGate=true` to it. Invitations are suppressed; credentials are written directly to
 Secrets Manager under `honua-gate/idp/` and never exposed as Terraform outputs.
 Terraform state contains these credentials: keep the existing private encrypted
@@ -716,8 +718,8 @@ ownership tags. A failed create that never made its protection trail still tries
 to delete the trail on rollback, and a trail that does not exist has no tags. A separate deny refuses
 the delete when the trail carries another stack's CloudFormation stack-name tag, so
 trails made by non-gate stacks stay protected. A hand-made, untagged trail with
-that name is not protected. Gate stacks keep their trails on delete; main's
-retained-resource cleanup removes them, because they count toward the account's
+that name is not protected. Gate stacks keep their trails on delete; the lane's
+teardown or the nightly reaper removes them, because they count toward the account's
 five-trails-per-region quota.
 
 ### Gate test Connections
@@ -974,10 +976,8 @@ because neither carries tags when its create is authorized.
   `DenyFisTagTakeover` also requires the CloudFormation-owned stack-name tag on
   the template or in the tagging request, so gate tags cannot be put on a template
   this role does not own. `DenyFisUntagRequiredKeys` blocks removing the gate
-  tags, and non-template FIS calls are denied. Offline tests cannot prove that
-  CloudFormation sends its stack-name tag in the FIS create request; if it does
-  not, creating the companion stack fails with `AccessDenied` on
-  `fis:TagResource` and nothing is created.
+  tags, and non-template FIS calls are denied. CloudFormation sends that tag
+  when it creates a template; the high-availability template is not yet proven live.
 - Nested stacks. The live failure test stack wraps the Launch Stack, which
   CloudFormation creates, updates, reads and deletes as this role. The names
   are fenced to `stack/honua-gate-*` and creation requires the `HonuaGate=true`
@@ -992,6 +992,40 @@ because neither carries tags when its create is authorized.
 It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
 `HonuaGateFisBoundary`), and `iam:PassRole` to `fis.amazonaws.com` for
 `honua-gate-*-fis-role` only.
+
+### Lane teardown and restore drill grants
+
+`lane-recovery.tf` lets `HonuaGateLane` finish what two honua-release tools start:
+
+| Action | Resource | Needed by |
+|---|---|---|
+| `cloudtrail:DeleteTrail` | `trail/honua-protection-*`, unless another stack owns the trail | `reap_gate_stacks.py`: a customer-package stack keeps its trail |
+| `s3:ListBucketVersions`, `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:DeleteBucket` | `honua-gate-*-protectiontrailbucket-*` | the same teardown, for the trail's bucket |
+| `cloudformation:CreateChangeSet`, `DescribeChangeSet`, `ExecuteChangeSet` | gate stacks; change sets named `upgrade-` or `rollback-` plus eight characters | `cfn_upgrade_dr_aws.py`, the image upgrade and its reversal |
+| `rds:DescribeDBInstances` | `db:honua-gate-*` | the drill's checks and waiters |
+| `rds:CreateDBSnapshot`, `rds:RestoreDBInstanceFromDBSnapshot` | from a gate-tagged database or snapshot to `*-snap-????????` and `*-rst-????????` names | the drill's restore |
+| `rds:DeleteDBInstance`, `rds:DeleteDBSnapshot` | only those two name patterns | the drill and `gate_restored_databases.py` |
+| `kms:DescribeKey`, `kms:CreateGrant` | gate-tagged keys, only through RDS | encrypted snapshots and restores |
+
+- **Names on deletes:** deletes match names, not tags (`lane-recovery.tf` says why).
+  A name does not tell a retained trail from a live one: the lane can also delete the
+  trail and trail logs of a running gate stack, and an untagged `honua-protection-*`
+  trail made by hand.
+- **Bucket name:** CloudFormation may shorten the `protectiontrailbucket` part for a
+  stack name longer than 28 characters. The lane is then refused that bucket.
+- **Change sets** only update an existing `HonuaGate=true` stack through the gate
+  service role. They cannot name resources to import. No condition key covers the
+  `ImportExistingResources` option, which adopts resources with custom names; only
+  the service role's name and ownership fences limit it.
+- **Restores** must be private and may not use the account's `default` subnet group.
+- **Boundary:** it has no room for the conditions, so one statement repeats only the
+  actions and resource kinds. The conditions, exact names and the deny on other
+  secret reads are in the lane's own policy.
+
+Still refused on purpose: the stack's admin secret, `ecs:DescribeTaskDefinition` (it
+takes no resource scope) and a workload's own database snapshot. The drill has to use
+the operator sign-in, `ecs:DescribeTasks` and a template without the pre-upgrade
+snapshot instead.
 
 ### Temporary orphan network cleanup
 

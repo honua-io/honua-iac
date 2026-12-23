@@ -53,18 +53,19 @@ run "template_bucket_is_private_versioned_and_expiring" {
 run "lane_writes_and_reads_templates_only" {
   command = plan
   assert {
-    condition = anytrue([
-      for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement :
+    condition = alltrue([for policy in [aws_iam_role_policy.lane.policy, aws_iam_policy.lane_boundary.policy] : anytrue([
+      for statement in jsondecode(policy).Statement :
       try(statement.Sid == "GateTemplates" && statement.Effect == "Allow" && toset(statement.Action) == toset(["s3:PutObject", "s3:GetObject"]) && statement.Resource == format("arn:aws:s3:::honua-gate-templates-%s/templates/*", var.member_account_id) && statement.Condition.StringEquals["aws:ResourceAccount"] == var.member_account_id, false)
-    ]) && aws_iam_policy.lane_boundary.policy == aws_iam_role_policy.lane.policy
+    ])])
     error_message = "The lane may put and get template objects only in its own account, and its boundary allows the same."
   }
   assert {
     condition = alltrue([
       for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement :
-      statement.Effect != "Allow" || !anytrue([for action in flatten([statement.Action]) : startswith(action, "s3:") && !contains(["s3:PutObject", "s3:GetObject"], action)])
+      statement.Effect != "Allow" || contains(["DeleteRetainedTrailBucket", "EmptyRetainedTrailBucket"], try(statement.Sid, "")) ||
+      !anytrue([for action in flatten([statement.Action]) : startswith(action, "s3:") && !contains(["s3:PutObject", "s3:GetObject"], action)])
     ])
-    error_message = "The lane gets no other S3 action, including bucket deletion or policy changes."
+    error_message = "Outside retained trail buckets the lane gets no other S3 action, including bucket deletion or policy changes."
   }
 }
 
