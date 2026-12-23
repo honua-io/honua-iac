@@ -63,13 +63,15 @@ run "only_cloudformation_creation_tags_spare_an_untagged_resource" {
     error_message = "Deletion, restores and copies stay behind the ownership deny."
   }
   assert {
-    # Gate stacks are created with CreateStack only; a change set could import a foreign resource into one.
+    # Gate stacks are created with CreateStack only; a change set could import a foreign resource into one, so the
+    # drill's may not.
     condition = !anytrue([for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement : try(
       statement.Effect == "Allow" && anytrue([for pattern in flatten([statement.Action]) : anytrue([
         for action in ["cloudformation:CreateChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:ImportResourcesToStack", "cloudformation:CreateStackRefactor"] : can(regex("(?i)^${replace(pattern, "*", ".*")}$", action))
-      ])]), false
+      ])]) && !try(statement.Sid == "CreateDrillChangeSets" && statement.Condition.Null["cloudformation:ImportResourceTypes"] == "true", false) &&
+      !try(statement.Sid == "RunDrillChangeSets" && toset(statement.Condition.StringLike["cloudformation:ChangeSetName"]) == toset(local.drill_change_set_names), false), false
     )])
-    error_message = "The lane must not create change sets or import: an import would let CloudFormation tag a resource the stack did not create."
+    error_message = "The lane must not create change sets that import, or run any but the drill's: an import would let CloudFormation tag a resource the stack did not create."
   }
   assert {
     condition     = aws_iam_role_policy_attachment.cloudformation_fences.role == aws_iam_role.cloudformation.name

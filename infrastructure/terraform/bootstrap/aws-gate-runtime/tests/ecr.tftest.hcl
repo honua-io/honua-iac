@@ -43,7 +43,10 @@ run "lane_pushes_to_the_gate_repository_only" {
       ]) && anytrue([
       for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement :
       try(statement.Sid == "RegistryLogin" && statement.Action == "ecr:GetAuthorizationToken" && statement.Resource == "*", false)
-    ]) && aws_iam_policy.lane_boundary.policy == aws_iam_role_policy.lane.policy
+      ]) && alltrue([for sid in ["GateImagePush", "RegistryLogin"] :
+      [for statement in jsondecode(aws_iam_policy.lane_boundary.policy).Statement : jsonencode(statement) if try(statement.Sid, "") == sid] ==
+      [for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement : jsonencode(statement) if try(statement.Sid, "") == sid]
+    ])
     error_message = "The lane may log in, push and read manifests in the gate server repository, and its boundary allows the same."
   }
   assert {

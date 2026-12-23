@@ -55,7 +55,7 @@ locals {
       "arn:aws:logs:us-east-1:${var.member_account_id}:log-group:/aws/lambda/honua-gate-reaper*"
     ]
   }
-  lane_policy = jsonencode({
+  lane_policy = {
     Version = "2012-10-17"
     Statement = concat([{
       Sid       = "GateStacksOnly", Effect = "Allow"
@@ -148,11 +148,11 @@ locals {
       }, {
       Sid = "DenyOtherSecretReads", Effect = "Deny", Action = ["secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue"], NotResource = local.idp_test_user_secrets
     }], local.region_controls, local.stack_tag_controls, local.stack_tag_permissions, local.network_cleanup_permissions)
-  })
+  }
 }
 resource "aws_iam_policy" "lane_boundary" {
   name   = "HonuaGateLaneBoundary"
-  policy = local.lane_policy
+  policy = local.lane_boundary_policy
 }
 resource "aws_iam_role" "lane" {
   name                 = "HonuaGateLane"
@@ -166,7 +166,7 @@ resource "aws_iam_role" "lane" {
 resource "aws_iam_role_policy" "lane" {
   name   = "gate-stacks-only"
   role   = aws_iam_role.lane.id
-  policy = local.lane_policy
+  policy = jsonencode(merge(local.lane_policy, { Statement = concat(local.lane_policy.Statement, local.lane_recovery_statements) }))
 }
 resource "aws_iam_policy" "workload_boundary" {
   name = "HonuaGateWorkloadBoundary"

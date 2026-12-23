@@ -48,7 +48,8 @@ run "lane_reads_exactly_the_two_test_user_secrets" {
 run "lane_still_cannot_read_the_client_secret_or_any_other_secret" {
   command = plan
   assert {
-    condition = alltrue([for policy in [aws_iam_role_policy.lane.policy, aws_iam_policy.lane_boundary.policy] :
+    # The boundary has no room to repeat this deny. It allows no secret read but the two test users' (asserted above).
+    condition = alltrue([for policy in [aws_iam_role_policy.lane.policy] :
       anytrue([for statement in jsondecode(policy).Statement : try(
         statement.Effect == "Deny" && toset(statement.Action) == toset(["secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue"]) &&
         toset(statement.NotResource) == toset(local.idp_test_user_secrets) &&
