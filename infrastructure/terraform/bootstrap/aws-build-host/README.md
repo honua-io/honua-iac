@@ -85,6 +85,26 @@ account, pinned to the Playwright version honua-server's main suites lock (1.66.
 - If the install fails three times, provisioning continues without the browser and possibly
   without its libraries. Then run `npx playwright install --with-deps chromium` once.
 
+## Private packages on a fresh host
+
+The host holds no package-feed credential. `remote-run` copies every `honua.*` package
+from the operator's local NuGet cache to `/home/ubuntu/.nuget/packages` before each
+command, and the host downloads the rest from nuget.org. A version that only the private
+feed can serve and that the operator's cache lacks therefore fails with a 401.
+
+Checked 22 Dec 2026 against honua-server trunk: one package is affected,
+`Honua.Sdk.Admin` 1.7.0. It is on nuget.org with the same files, but honua-server's
+`NuGet.config` sends `Honua.Sdk.*` to the private feed and lists only `Field`,
+`GeoServices`, `Abstractions` and `Geometry` as exceptions. The host cannot correct this:
+a user-level source mapping does not override the repository's (tested, still a 401), and
+the runners' fallback folder below excludes Honua packages and is not used by lane builds.
+
+- Permanent fix, in honua-server: add `<package pattern="Honua.Sdk.Admin" />` to the
+  `nuget.org` mapping. With it a restore on the host succeeds without a credential (tested).
+- Until then, when trunk pins a new version, the operator restores honua-server once on
+  the machine that runs `remote-run`, signed in to the private feed. The next
+  `remote-run` copies the package to the host, including a new one.
+
 ## PR Gate runners (off by default)
 
 `gate_runner_enabled = true` adds `gate_runner_count` (default 2) ephemeral GitHub
