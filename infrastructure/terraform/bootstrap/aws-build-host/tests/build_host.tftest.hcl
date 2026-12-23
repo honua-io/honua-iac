@@ -42,8 +42,8 @@ run "spot_host_that_stops_itself" {
     error_message = "Only capacity-optimized Spot capacity is allowed."
   }
   assert {
-    condition     = toset([for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type]) == toset(["c7i.48xlarge", "m7i.48xlarge", "r7i.48xlarge", "c6a.48xlarge", "m6a.48xlarge", "r6a.48xlarge", "c7a.48xlarge", "m7a.48xlarge", "r7a.48xlarge", "c6i.32xlarge", "m6i.32xlarge", "r6i.32xlarge", "c6in.32xlarge"])
-    error_message = "All thirteen 128- and 192-vCPU replacement types must be offered."
+    condition     = toset([for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type]) == toset(["c6a.16xlarge", "c6i.16xlarge", "c7a.16xlarge", "c7i.16xlarge", "m5.16xlarge", "m5a.16xlarge", "m6a.16xlarge", "m6i.16xlarge", "m7a.16xlarge", "m7i.16xlarge", "r6a.16xlarge", "r6i.16xlarge", "c5.24xlarge", "c5a.24xlarge", "c6a.24xlarge", "c6i.24xlarge", "c6in.24xlarge", "c7a.24xlarge", "c7i.24xlarge", "m5.24xlarge", "m5a.24xlarge", "m6a.24xlarge", "m6i.24xlarge", "m7a.24xlarge", "m7i.24xlarge", "r6a.24xlarge", "r6i.24xlarge", "r7i.24xlarge"])
+    error_message = "All twenty-eight 64- and 96-vCPU replacement types must be offered."
   }
   assert {
     condition     = length(aws_subnet.build) == 3 && toset([for subnet in aws_subnet.build : subnet.availability_zone]) == toset(data.aws_availability_zones.build.names) && toset(aws_autoscaling_group.build.vpc_zone_identifier) == toset([for subnet in aws_subnet.build : subnet.id])
@@ -70,8 +70,8 @@ run "spot_host_that_stops_itself" {
     error_message = "Replacement hosts need the native build/runtime dependencies."
   }
   assert {
-    condition     = strcontains(base64decode(aws_launch_template.build.user_data), "apt_retry install -y libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2")
-    error_message = "Replacement hosts need the Chromium system libraries that browser tests load."
+    condition     = length(regexall("(?s)apt_retry install -y nodejs.*playwright@[0-9.]+ install --with-deps chromium.*> /usr/local/bin/chromium", base64decode(aws_launch_template.build.user_data))) == 1
+    error_message = "Replacement hosts need Chromium, its system libraries and a chromium command for browser tests."
   }
   assert {
     condition     = one(aws_budgets_budget.build_host.cost_filter).name == "Service" && contains(one(aws_budgets_budget.build_host.cost_filter).values, "Amazon Elastic Compute Cloud - Compute") && length(aws_budgets_budget.build_host.notification) == 2
@@ -242,6 +242,31 @@ run "gate_runner_trust_follows_configured_repository" {
   assert {
     condition     = toset(jsondecode(aws_iam_role.gate_runner_wake[0].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"]) == toset(["repo:example/another-server:pull_request", "repo:example/another-server:ref:refs/heads/trunk"])
     error_message = "Trust must contain only the configured repository's PR and exact trunk identities."
+  }
+}
+
+run "default_runner_ceilings_match_the_offered_sizes" {
+  command = plan
+  variables { gate_runner_enabled = true }
+  assert {
+    condition     = alltrue([for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : can(regex("\\.(16|24)xlarge$", item.instance_type))])
+    error_message = "Every offered type must have 64 or 96 vCPUs; the ceilings below are checked against those sizes."
+  }
+  assert {
+    condition     = sum([for runner in local.build_host_runners : runner.cpu_quota_percent]) <= 9600 && sum([for runner in local.build_host_runners : runner.cpu_quota_percent]) <= 6400 * 1.25
+    error_message = "Runner CPU ceilings must fit 96 vCPUs and exceed 64 vCPUs by at most a quarter."
+  }
+  assert {
+    condition     = sum([for runner in local.build_host_runners : runner.memory_max_gib]) <= 192
+    error_message = "Runner memory ceilings must fit the 192 GiB of the smallest 96-vCPU type."
+  }
+}
+
+run "root_volume_defaults_to_1500_gib_with_valid_gp3_performance" {
+  command = plan
+  assert {
+    condition     = alltrue([for ebs in [one(one(aws_launch_template.build.block_device_mappings).ebs)] : ebs.volume_size == 1500 && ebs.iops <= ebs.volume_size * 500 && ebs.throughput <= ebs.iops * 0.25])
+    error_message = "The default root volume must be 1500 GiB, within gp3's 500 IOPS per GiB and 0.25 MiB/s per IOPS."
   }
 }
 

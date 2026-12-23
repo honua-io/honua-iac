@@ -2,10 +2,10 @@
 
 One Ubuntu 24.04 build host for agent lanes whose local disk cannot sustain
 .NET server builds. A Spot-only Auto Scaling group has minimum zero, maximum one,
-and initial desired capacity one. It offers nine 192-vCPU (`*.48xlarge`) and four 128-vCPU (`*.32xlarge`) c, m and r instance types
+and initial desired capacity one. It offers twelve 64-vCPU (`*.16xlarge`) and sixteen 96-vCPU (`*.24xlarge`) c, m and r instance types
 across one public subnet per available regional availability zone, all amd64 with at
-least 192 GiB RAM, on a gp3 root volume (`root_volume_gib`, 100–2000 GiB) at 12,000 IOPS and 1,000 MiB/s. The `price-capacity-optimized` strategy selects a pool by price
-and available capacity; there is no On-Demand fallback or capacity rebalance surge.
+least 128 GiB RAM, on a gp3 root volume (`root_volume_gib`, default 1500, 100–2000 GiB) at 12,000 IOPS and 1,000 MiB/s. The `capacity-optimized` strategy selects the pool with the
+most available capacity, so either size can be launched; there is no On-Demand fallback or capacity rebalance surge.
 
 Choose `region` by current Spot prices before deployment and set it explicitly.
 The region default is an example, not the expected deployment. The backend region
@@ -68,6 +68,42 @@ Coordinate downtime and shim discovery changes with the host owner before apply.
 Launch-template changes take effect on the next replacement; to roll out user
 data deliberately, scale to zero, wait for termination, then scale to one after
 active jobs drain. Terraform does not start a rolling refresh during builds.
+
+## Browser tests
+
+`install-build-tools.sh` runs `playwright install --with-deps chromium` for the `ubuntu`
+account, pinned to the Playwright version honua-server's main suites lock (1.66.0), and adds a
+`chromium` command to `/usr/local/bin`.
+
+- Playwright tests on 1.66.0 find their browser with no setup. A repository on another
+  version (honua-console and most others) needs its own build once per host: `npx playwright install chromium`, without
+  `--with-deps`, because the system libraries are already there.
+- Other Node tests can start `chromium` from `PATH`, or pass `/usr/local/bin/chromium` as
+  the executable path. The command adds `--no-sandbox`, as Playwright does by default:
+  Ubuntu 24.04 blocks the user namespaces that Chromium's sandbox needs.
+- The runner accounts cannot read `/home/ubuntu`, so CI jobs keep installing their own.
+- If the install fails three times, provisioning continues without the browser and possibly
+  without its libraries. Then run `npx playwright install --with-deps chromium` once.
+
+## Private packages on a fresh host
+
+The host holds no package-feed credential. `remote-run` copies every `honua.*` package
+from the operator's local NuGet cache to `/home/ubuntu/.nuget/packages` before each
+command, and the host downloads the rest from nuget.org. A version that only the private
+feed can serve and that the operator's cache lacks therefore fails with a 401.
+
+Checked 22 Dec 2026 against honua-server trunk: one package is affected,
+`Honua.Sdk.Admin` 1.7.0. It is on nuget.org with the same files, but honua-server's
+`NuGet.config` sends `Honua.Sdk.*` to the private feed and lists only `Field`,
+`GeoServices`, `Abstractions` and `Geometry` as exceptions. The host cannot correct this:
+a user-level source mapping does not override the repository's (tested, still a 401), and
+the runners' fallback folder below excludes Honua packages and is not used by lane builds.
+
+- Permanent fix, in honua-server: add `<package pattern="Honua.Sdk.Admin" />` to the
+  `nuget.org` mapping. With it a restore on the host succeeds without a credential (tested).
+- Until then, when trunk pins a new version, the operator restores honua-server once on
+  the machine that runs `remote-run`, signed in to the private feed. The next
+  `remote-run` copies the package to the host, including a new one.
 
 ## PR Gate runners (off by default)
 
@@ -244,7 +280,7 @@ labelled `self-hosted, linux, x64, honua-heavy`, join the organization runner gr
 and are numbered after the gate runners (`gate-runner-3` onwards with two gate
 runners). Each runner slice is capped at `heavy_runner_cpu_quota_percent` (default
 800) and `heavy_runner_memory_max_gib` (default 16, a hosted runner's memory); eight
-runners at the defaults are ceilings, not reservations, on the 128- to 192-vCPU host. The heartbeat's existing `idle` field counts only gate runners, so heavy jobs
+runners at the defaults are ceilings, not reservations, on the 64- to 96-vCPU host. The heartbeat's existing `idle` field counts only gate runners, so heavy jobs
 never change the two-producer admission threshold. Its additive
 `heavy: {"version": 1, "idle": N}` field independently counts configured heavy
 runners with the `honua-heavy` label, an active runner service, a Listener and no
@@ -502,9 +538,16 @@ those failed jobs after the attempt completes. Successful jobs are retained;
 product failures and second interruptions remain failures.
 
 The default eight heavy ceilings total 64 vCPUs (8 × 800%); the two gate ceilings
-add 12 vCPUs (2 × 600%). These independent ceilings permit 76 vCPUs of demand on
-the host (128 vCPUs at the smallest offered size), leaving 52 vCPUs or more before OS overhead when all ten runners hit
-their caps (still shared with lane builds, not dedicated reservations).
+add 12 vCPUs (2 × 600%). With all ten runners at their caps, a 96-vCPU host keeps 20
+vCPUs for lane builds and a 64-vCPU host is 12 vCPUs short, so jobs and lane builds slow
+each other down. The default ceilings may exceed 64 vCPUs by at most a quarter and must
+fit 96 vCPUs; `terraform test` checks this. Memory caps total 160 GiB: that fits the
+smallest 96-vCPU type (192 GiB) but not the 128 GiB of the c-family 64-vCPU types, where
+running out of memory kills processes instead of slowing them.
+
+If a 64-vCPU host stays saturated, set `heavy_runner_count = 6` (60 vCPUs and 128 GiB of
+caps), then apply and replace the host. The live convergence above does not stop runners
+that a lower count removes.
 Do not infer a reserved CPU budget from an idle heartbeat. Changing the ceilings
 requires Terraform configuration and the documented bootstrap rollout; this
 change does not apply infrastructure or silently change active job limits.
