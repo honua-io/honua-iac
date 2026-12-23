@@ -2,10 +2,10 @@
 
 One Ubuntu 24.04 build host for agent lanes whose local disk cannot sustain
 .NET server builds. A Spot-only Auto Scaling group has minimum zero, maximum one,
-and initial desired capacity one. It offers nine 192-vCPU (`*.48xlarge`) and four 128-vCPU (`*.32xlarge`) c, m and r instance types
+and initial desired capacity one. It offers twelve 64-vCPU (`*.16xlarge`) and sixteen 96-vCPU (`*.24xlarge`) c, m and r instance types
 across one public subnet per available regional availability zone, all amd64 with at
-least 192 GiB RAM, on a gp3 root volume (`root_volume_gib`, 100–2000 GiB) at 12,000 IOPS and 1,000 MiB/s. The `price-capacity-optimized` strategy selects a pool by price
-and available capacity; there is no On-Demand fallback or capacity rebalance surge.
+least 128 GiB RAM, on a gp3 root volume (`root_volume_gib`, default 1500, 100–2000 GiB) at 12,000 IOPS and 1,000 MiB/s. The `capacity-optimized` strategy selects the pool with the
+most available capacity, so either size can be launched; there is no On-Demand fallback or capacity rebalance surge.
 
 Choose `region` by current Spot prices before deployment and set it explicitly.
 The region default is an example, not the expected deployment. The backend region
@@ -280,7 +280,7 @@ labelled `self-hosted, linux, x64, honua-heavy`, join the organization runner gr
 and are numbered after the gate runners (`gate-runner-3` onwards with two gate
 runners). Each runner slice is capped at `heavy_runner_cpu_quota_percent` (default
 800) and `heavy_runner_memory_max_gib` (default 16, a hosted runner's memory); eight
-runners at the defaults are ceilings, not reservations, on the 128- to 192-vCPU host. The heartbeat's existing `idle` field counts only gate runners, so heavy jobs
+runners at the defaults are ceilings, not reservations, on the 64- to 96-vCPU host. The heartbeat's existing `idle` field counts only gate runners, so heavy jobs
 never change the two-producer admission threshold. Its additive
 `heavy: {"version": 1, "idle": N}` field independently counts configured heavy
 runners with the `honua-heavy` label, an active runner service, a Listener and no
@@ -538,9 +538,16 @@ those failed jobs after the attempt completes. Successful jobs are retained;
 product failures and second interruptions remain failures.
 
 The default eight heavy ceilings total 64 vCPUs (8 × 800%); the two gate ceilings
-add 12 vCPUs (2 × 600%). These independent ceilings permit 76 vCPUs of demand on
-the host (128 vCPUs at the smallest offered size), leaving 52 vCPUs or more before OS overhead when all ten runners hit
-their caps (still shared with lane builds, not dedicated reservations).
+add 12 vCPUs (2 × 600%). With all ten runners at their caps, a 96-vCPU host keeps 20
+vCPUs for lane builds and a 64-vCPU host is 12 vCPUs short, so jobs and lane builds slow
+each other down. The default ceilings may exceed 64 vCPUs by at most a quarter and must
+fit 96 vCPUs; `terraform test` checks this. Memory caps total 160 GiB: that fits the
+smallest 96-vCPU type (192 GiB) but not the 128 GiB of the c-family 64-vCPU types, where
+running out of memory kills processes instead of slowing them.
+
+If a 64-vCPU host stays saturated, set `heavy_runner_count = 6` (60 vCPUs and 128 GiB of
+caps), then apply and replace the host. The live convergence above does not stop runners
+that a lower count removes.
 Do not infer a reserved CPU budget from an idle heartbeat. Changing the ceilings
 requires Terraform configuration and the documented bootstrap rollout; this
 change does not apply infrastructure or silently change active job limits.
