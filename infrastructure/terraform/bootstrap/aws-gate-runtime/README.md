@@ -802,6 +802,14 @@ existing origin missing `HonuaGate=true`), the lane runs
   Without `HonuaGate=true` it is outside the fence, so main deletes it. With
   the tag, do not retry: send main the tags and the stack events.
 
+### Reaper failures
+
+The nightly reaper runs every cleanup pass even when an earlier one fails, then fails
+once with the names of the passes that failed. The CloudWatch alarm
+`HonuaGateReaperErrors` watches the function's errors, timeouts included, and keeps the
+result of the last run until the next one. This root has no notification target, so the
+alarm has no action: look at its state.
+
 ### Orphan gate roles and keys
 
 The nightly reaper also logs orphan IAM role and KMS key cleanup. This pass is
@@ -822,6 +830,21 @@ and keys that have completed deletion are skipped.
 A fresh stack lookup must report `DELETE_COMPLETE` or the specific stack-not-found
 error. Every other status (including deletion in progress, failed deletion and
 keep/protected live stacks) prevents orphan cleanup; lookup errors fail closed.
+
+Before it selects a role or a key, the pass reads what is still in use:
+
+- the parameters (comma-separated lists are split) and resources of every live stack in
+  the account, whatever its name;
+- for a role, the Config recorder; for a key, the Config recorder's delivery channel and
+  every database, database snapshot and backup, backup vault, secret (also one inside its
+  recovery window), trail, log group and bucket default encryption. A key also counts as
+  used when one of its aliases is named.
+
+Whatever is named there is kept and logged. If one of these reads is refused, the pass
+fails and selects no role and no key. The reads cannot see a value written into a template
+or hidden by `NoEcho`, or an object encrypted with another key than its bucket's default.
+Check those before turning the dry-run off.
+
 Role cleanup deletes inline policies, detaches managed policies, then deletes
 the role. Managed policies themselves are retained. A role still in an instance
 profile reports a cleanup failure; this pass does not detach live instance profiles.
@@ -831,8 +854,8 @@ other resources are checked. Offline tests do not prove live cleanup permission.
 
 The same pass deletes unused gate ACM certificates. Every name on the certificate
 must sit under `gate_test_domain` (empty skips the pass). ACM must report the
-certificate not in use, it must be older than 24 hours, and no live `honua-gate-*`
-stack may list it as a resource. The certificate must also carry the
+certificate not in use, it must be older than 24 hours, and no live stack of the account
+may list it as a resource or name it in a parameter. The certificate must also carry the
 `HonuaGate=true` stack tag, which the delete permission requires too. Certificates
 that a denied rollback left untagged (20 Nov) need their exact IDs in
 `temporary_orphan_certificate_ids` (private SSM tfvars, at most four), which grants
@@ -848,9 +871,9 @@ secret qualifies only when its `aws:cloudformation:stack-name` tag is a
 this account, and a fresh lookup of that stack ID reports `DELETE_COMPLETE` or
 stack-not-found. Deletion keeps a seven-day recovery window (`restore-secret`
 undoes it), which the delete permission requires too. `honua-gate/idp/*` is
-denied. A secret that any live `honua-gate-*` stack still passes as a parameter
-(by ARN, partial ARN or name, such as a reused `OperationKeyRingSecretArn`) is
-kept. More than 50 live gate stacks fail the pass before any deletion. Secrets
+denied. A secret that any live stack of the account lists as a resource or passes as a
+parameter (by ARN, partial ARN or name, also inside a comma-separated list, such as a
+reused `OperationKeyRingSecretArn`) is kept. More than 50 live stacks fail the pass before any deletion. Secrets
 already scheduled for deletion, or refused by Secrets Manager, are logged and
 skipped. The pass follows `orphan_cleanup_dry_run`.
 
@@ -859,7 +882,7 @@ does not keep its credentials. To restore a gate snapshot, restore within the
 recovery window (`aws secretsmanager restore-secret`) or pass the secret to the
 new stack as a parameter before the next nightly run.
 
-The same invocation also plans retained `honua-protection-<stack guid>` trails whose log bucket name starts with `honua-gate-`, whose home region is the gate region, and which no live stack still owns or references. It then empties and deletes that bucket, including a leftover `honua-gate-*-protectiontrailbucket-*` bucket after its stack is gone. `honua-audit` trails and buckets are denied, and so are deletes in the Launch Stack template bucket. Trails in another region, with any other name, or logging to any other bucket are left alone. The ownership check reads only live `honua-gate-*` stacks, which is the set this role can list. More than 50 of those fails the invocation before any deletion. A bucket still used by a trail that is not deleted is left in place. This pass follows `protection_trail_cleanup_dry_run` (default true). Main sets it to false and applies before invoking the reaper. Lanes do not apply. The CloudFormation service-role rollback of a trail that was never created is a separate fence.
+The same invocation also plans retained `honua-protection-<stack guid>` trails whose log bucket name starts with `honua-gate-`, whose home region is the gate region, and which no live stack still owns or references. It then empties and deletes that bucket, including a leftover `honua-gate-*-protectiontrailbucket-*` bucket after its stack is gone. `honua-audit` trails and buckets are denied, and so are deletes in the Launch Stack template bucket. Trails in another region, with any other name, or logging to any other bucket are left alone. The ownership check reads the resources of every live stack in the account. More than 50 live stacks fail the pass before any deletion. A bucket still used by a trail that is not deleted is left in place. This pass follows `protection_trail_cleanup_dry_run` (default true). Main sets it to false and applies before invoking the reaper. Lanes do not apply. The CloudFormation service-role rollback of a trail that was never created is a separate fence.
 
 ## Authenticated release producers
 
