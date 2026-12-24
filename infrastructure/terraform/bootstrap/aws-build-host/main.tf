@@ -3,8 +3,9 @@ provider "aws" { region = var.region }
 locals {
   # Full-line "# " comments, unit descriptions and blank lines are dropped from user data to fit EC2's 16 KiB; the files keep them.
   # Indentation goes too, except in the two scripts that embed Python; the others hold only shell, jq and systemd text.
+  # Continued lines are joined, so never end a line inside a quoted string with a backslash.
   bootstrap_scripts = { for name in ["ensure-dotnet-sdk.sh", "install-idle-stop.sh", "../shared/install-docker.sh", "install-build-tools.sh", "install-gate-runner.sh", "install-nuget-fallback.sh", "install-managed-artifact-store.sh", "install-quiet-window.sh"] :
-    name => replace(replace(replace(file("${path.module}/${name}"), "/(?m)^([ \t]*# |Description=).*\n/", ""), "/(?m)^[ \t]*\n/", ""), contains(["ensure-dotnet-sdk.sh", "install-idle-stop.sh"], name) ? "/^$/" : "/(?m)^[ \t]+/", "")
+    name => replace(replace(replace(replace(file("${path.module}/${name}"), "/(?m)^([ \t]*# |Description=).*\n/", ""), "/(?m)^[ \t]*\n/", ""), contains(["ensure-dotnet-sdk.sh", "install-idle-stop.sh"], name) ? "/^$/" : "/(?m)^[ \t]+/", ""), " \\\n", " ")
   }
   sdk_installer_bootstrap = join("\n", [
     "cat > /usr/local/bin/ensure-dotnet-sdk <<'HONUA_SDK_INSTALLER'",

@@ -36,10 +36,7 @@ class CleanupContractTests(unittest.TestCase):
         self.assertNotIn("PAMName", unit)
         self.assertNotIn("enable-linger", source)
         self.assertNotIn('systemctl start "user@', source)
-        # Only the one-time migration of a lingering account may touch logind.
-        body = cleanup_function()
-        self.assertEqual(body.count("loginctl"), 1)
-        self.assertIn('loginctl disable-linger "$user"', body)
+        self.assertNotIn("loginctl", source)
 
     def test_both_process_owners_have_control_group_cleanup(self):
         source = INSTALLER.read_text()

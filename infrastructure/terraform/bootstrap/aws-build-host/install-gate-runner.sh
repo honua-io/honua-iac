@@ -4,6 +4,18 @@
 # metadata and a just-in-time registration valid for exactly one job; after the job its
 # home is emptied. Rerunning this script on a provisioned host adds missing runners and
 # applies changed limits without restarting running ones.
+
+# After a library upgrade needrestart restarts every service that uses the library. Ours would lose
+# their jobs, and each runner starts anew after its job anyway. A Docker restart stops the host's
+# containers and builds, so it waits until Docker is idle in the quiet window, when unattended
+# upgrades run. Ubuntu's own rule for ^docker never restarts it; the same key replaces that rule.
+# Written before this script installs any package.
+install -d /etc/needrestart/conf.d
+cat > /etc/needrestart/conf.d/honua.conf <<'NEEDRESTART'
+$nrconf{override_rc}{qr(^honua-)} = 0;
+$nrconf{override_rc}{$_} = -e '/run/honua-quiet-window.hold' && !qx(timeout 10 docker ps -q || echo busy; pgrep -x "docker|docker-buildx|docker-compose") for qr(^docker), qr(^containerd);
+NEEDRESTART
+
 gate_config=/etc/honua-gate-runner.json
 gate() { jq -r ".$1" "$gate_config"; }
 
@@ -303,12 +315,6 @@ end_previous_job() {
   local sub_start sub_count
   # The runner unit kills its job cgroup; this stops only its rootless Docker cgroup.
   systemctl stop "honua-gate-user@${index}.service"
-  # Hosts bootstrapped before honua-gate-user@ converge here, between jobs.
-  if [[ -e "/var/lib/systemd/linger/${user}" ]]; then
-    loginctl disable-linger "$user"
-    systemctl stop "user@${uid}.service" "user-runtime-dir@${uid}.service"
-    ! mountpoint -q "/run/user/${uid}"
-  fi
   IFS=: read -r _ sub_start sub_count < <(grep "^${user}:" /etc/subuid)
   find /tmp /var/tmp /dev/shm -xdev -mindepth 1 \( -user "$user" -o \
     \( -uid "+$((sub_start - 1))" -uid "-$((sub_start + sub_count))" \) \) -delete 2>/dev/null || true
