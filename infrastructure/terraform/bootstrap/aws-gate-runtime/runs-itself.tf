@@ -105,6 +105,13 @@ locals {
         Resource = "arn:aws:sqs:us-east-1:${var.member_account_id}:honua-gate-*-tap"
       },
       {
+        # The live failure suite reads the server log of its own stack.
+        Sid      = "ReadGateServerLogs"
+        Effect   = "Allow"
+        Action   = "logs:FilterLogEvents"
+        Resource = "arn:aws:logs:us-east-1:${var.member_account_id}:log-group:/honua/honua-gate-*"
+      },
+      {
         # DescribeAlarms with CompositeAlarm (needed for OpsAlarmSiteDown) evaluates against alarm:* in CloudWatch;
         # mutating SetAlarmState and alarm history remain strictly fenced to honua-gate-*.
         Sid      = "GateAlarmReads"

@@ -935,6 +935,9 @@ Its trust policy pins `aud` (`sts.amazonaws.com`), `sub`
 and `honua-io/honua-release/.github/workflows/live-failure-suite.yml@refs/heads/trunk`)
 with `StringEquals`.
 
+It may read log events (`logs:FilterLogEvents`) only in `/honua/honua-gate-*`, the
+server log groups of gate stacks, for the evidence of the live failure suite.
+
 Every mutating permission (CloudFormation change-set updates, ECS task stops,
 RDS stop/start, CloudWatch alarm state changes, AWS FIS experiment start/stop
 and tagging, and reading and deleting messages from the producer's own
@@ -1033,6 +1036,7 @@ It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
 
 | Action | Resource | Needed by |
 |---|---|---|
+| `cloudformation:CancelUpdateStack` | gate stacks, by name; the action takes no service-role condition | a teardown that meets a hanging update |
 | `cloudtrail:DeleteTrail` | `trail/honua-protection-*`, unless another stack owns the trail | `reap_gate_stacks.py`: a customer-package stack keeps its trail |
 | `s3:ListBucketVersions`, `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:DeleteBucket` | `honua-gate-*-protectiontrailbucket-*` | the same teardown, for the trail's bucket |
 | `cloudformation:CreateChangeSet`, `DescribeChangeSet`, `ExecuteChangeSet` | gate stacks; change sets named `upgrade-` or `rollback-` plus eight characters | `cfn_upgrade_dr_aws.py`, the image upgrade and its reversal |

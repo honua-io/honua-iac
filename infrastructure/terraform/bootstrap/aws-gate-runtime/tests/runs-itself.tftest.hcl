@@ -273,10 +273,22 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
       for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement :
       statement.Effect == "Allow" && anytrue([
         for action in flatten([try(statement.Action, [])]) :
-        can(regex("^(budgets:|logs:|cloudformation:.*Drift|rds:RebootDBInstance|ec2:.*NetworkAcl|elasticloadbalancing:(CreateTargetGroup|ModifyListener)|codedeploy:)", action))
+        can(regex("^(budgets:|cloudformation:.*Drift|rds:RebootDBInstance|ec2:.*NetworkAcl|elasticloadbalancing:(CreateTargetGroup|ModifyListener)|codedeploy:)", action))
       ])
     ])
-    error_message = "Runs-Itself must grant read-only bake-time metrics without budget, log or drift access, direct RDS reboot, NACL, canary, or blue-green permissions."
+    error_message = "Runs-Itself must grant read-only bake-time metrics without budget or drift access, direct RDS reboot, NACL, canary, or blue-green permissions."
+  }
+  assert {
+    condition = alltrue([
+      for policy in [aws_iam_role_policy.runs_itself.policy, aws_iam_policy.runs_itself_boundary.policy] : [
+        for statement in jsondecode(policy).Statement : statement
+        if statement.Effect == "Allow" && anytrue([for action in flatten([statement.Action]) : can(regex("^(logs:|\\*)", action))])
+        ] == [{
+          Sid      = "ReadGateServerLogs", Effect = "Allow", Action = "logs:FilterLogEvents"
+          Resource = "arn:aws:logs:us-east-1:000000000002:log-group:/honua/honua-gate-*"
+      }]
+    ])
+    error_message = "The role and its boundary must allow FilterLogEvents on gate server log groups and no other log access."
   }
   assert {
     condition = anytrue([

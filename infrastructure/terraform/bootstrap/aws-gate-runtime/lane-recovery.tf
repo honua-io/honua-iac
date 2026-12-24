@@ -13,6 +13,10 @@ locals {
 
   lane_recovery_statements = [
     {
+      # CancelUpdateStack takes no cloudformation:RoleArn condition; the rollback keeps the role of the update.
+      Sid = "CancelGateUpdate", Effect = "Allow", Action = "cloudformation:CancelUpdateStack", Resource = local.stack_arn
+    },
+    {
       # The deletes below match names, not tags. A repeated teardown meets resources that are already gone and have no
       # tags; a tag condition would answer those with AccessDenied instead of not found, and the teardown would fail.
       Sid      = "DeleteRetainedTrail", Effect = "Allow", Action = "cloudtrail:DeleteTrail"
@@ -100,7 +104,9 @@ locals {
       "cloudtrail:DeleteTrail", "s3:ListBucketVersions", "s3:DeleteBucket", "s3:DeleteObject", "s3:DeleteObjectVersion",
       # Create, Describe, Execute and DeleteChangeSet; the lane's own policy leaves the last one out.
       "cloudformation:*ChangeSet",
-      "rds:DescribeDBSnapshots", "rds:DescribeDBInstances", "rds:CreateDBSnapshot", "rds:DeleteDBSnapshot",
+      # Exactly CancelUpdateStack, and below exactly CreateDBSnapshot and DeleteDBSnapshot, shortened for the quota.
+      "cloudformation:CancelUp*",
+      "rds:DescribeDBSnapshots", "rds:DescribeDBInstances", "rds:*teDBSnapshot",
       local.snapshot_restore_action, "rds:DeleteDBInstance", "kms:DescribeKey", "kms:CreateGrant"
     ]
     Resource = [
