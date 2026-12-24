@@ -13,7 +13,7 @@
 install -d /etc/needrestart/conf.d
 cat > /etc/needrestart/conf.d/honua.conf <<'NEEDRESTART'
 $nrconf{override_rc}{qr(^honua-)} = 0;
-$nrconf{override_rc}{$_} = -e '/run/honua-quiet-window.hold' && !qx(docker ps -q; pgrep -x "docker|docker-buildx|docker-compose") for qr(^docker), qr(^containerd);
+$nrconf{override_rc}{$_} = -e '/run/honua-quiet-window.hold' && !qx(timeout 10 docker ps -q || echo busy; pgrep -x "docker|docker-buildx|docker-compose") for qr(^docker), qr(^containerd);
 NEEDRESTART
 
 gate_config=/etc/honua-gate-runner.json

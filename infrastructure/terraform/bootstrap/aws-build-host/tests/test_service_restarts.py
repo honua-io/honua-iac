@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import MappingProxyType
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,9 +32,12 @@ def heredoc(source, path):
     return re.search(rf"^cat > {re.escape(path)} <<'(\w+)'\n(.*?)\n\1$", source, re.M | re.S).group(2) + "\n"
 
 
+DOCKER_QUERIES = {"docker": "ps -q", "pgrep": "-x docker|docker-buildx|docker-compose"}
+
+
 @unittest.skipUnless(shutil.which("perl"), "needrestart configuration is Perl")
 class ServiceRestartTests(unittest.TestCase):
-    def restarted(self, services, in_quiet_window, docker_activity=()):
+    def restarted(self, services, in_quiet_window, docker_activity=MappingProxyType({})):
         with tempfile.TemporaryDirectory() as directory:
             hold = Path(directory) / "hold"
             if in_quiet_window:
@@ -42,9 +46,10 @@ class ServiceRestartTests(unittest.TestCase):
             text = heredoc(RUNNERS, "/etc/needrestart/conf.d/honua.conf")
             self.assertEqual(text.count(HOLD), 1)
             config.write_text(text.replace(HOLD, str(hold)))
-            for command in ("docker", "pgrep"):
+            for command, arguments in DOCKER_QUERIES.items():
                 stub = Path(directory) / command
-                stub.write_text("#!/bin/sh\n" + ("echo 42\n" if command in docker_activity else ""))
+                outcome = docker_activity.get(command, "true")
+                stub.write_text(f"#!/bin/sh\n[ \"$*\" = '{arguments}' ] || {{ echo unexpected; exit; }}\n{outcome}\n")
                 stub.chmod(0o755)
             result = subprocess.run(["perl", "-e", RESTARTED, str(config), *services],
                                     capture_output=True, text=True, check=True, timeout=10,
@@ -67,9 +72,9 @@ class ServiceRestartTests(unittest.TestCase):
         services = ["docker.service", "containerd.service"]
         self.assertEqual(self.restarted(services, in_quiet_window=False), [])
         self.assertEqual(self.restarted(services, in_quiet_window=True), services)
-        for activity in ("docker", "pgrep"):  # a running container, or a client such as an image build
+        for activity in ({"docker": "echo 42"}, {"docker": "exit 1"}, {"pgrep": "echo 42"}):
             with self.subTest(activity=activity):
-                self.assertEqual(self.restarted(services, in_quiet_window=True, docker_activity=(activity,)), [])
+                self.assertEqual(self.restarted(services, in_quiet_window=True, docker_activity=activity), [])
 
     def test_other_services_still_restart_after_a_security_upgrade(self):
         services = ["ssh.service", "cron.service"]

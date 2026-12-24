@@ -183,8 +183,8 @@ group `honua-server-gate`, which only `gate_runner_repository` can use.
     this host and the light host. A runner loads the new library when it starts after its
     current job.
   - The host's Docker and containerd, which serve lane builds and benchmarks, are restarted only
-    inside the quiet window and only while no container or Docker client is running. The runners
-    use their own rootless Docker.
+    inside the quiet window and only while no container or Docker client is running (a Docker
+    that does not answer counts as busy). The runners use their own rootless Docker.
   - `apt-daily-upgrade.timer` runs at 13:05 UTC, inside the quiet window. Benchmarks must finish
     by then, although the window's status still says `open` until 13:15. A missed run is made up
     when the timer next starts; outside the window it leaves Docker alone.
