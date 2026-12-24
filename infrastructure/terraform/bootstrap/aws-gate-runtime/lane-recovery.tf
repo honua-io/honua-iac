@@ -81,6 +81,11 @@ locals {
       Resource = "arn:aws:kms:us-east-1:${var.member_account_id}:key/*"
     },
     {
+      # Secrets of other stacks stay hidden. A deleted secret has no tags, so this does not match it.
+      Sid       = "ForeignSecretFence", Effect = "Deny", Action = "secretsmanager:DescribeSecret", Resource = "*"
+      Condition = local.foreign_trail_deny.Condition
+    },
+    {
       Sid      = "GrantGateKeysToRds", Effect = "Allow", Action = "kms:CreateGrant"
       Resource = "arn:aws:kms:us-east-1:${var.member_account_id}:key/*"
       Condition = {

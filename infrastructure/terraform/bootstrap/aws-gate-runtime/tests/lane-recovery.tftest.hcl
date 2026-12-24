@@ -176,6 +176,12 @@ run "lane_recovery_statements_are_exact" {
         Resource  = ["arn:aws:kms:us-east-1:000000000002:key/*"]
         Condition = {}
       }
+      ForeignSecretFence = {
+        Effect    = "Deny"
+        Action    = ["secretsmanager:DescribeSecret"]
+        Resource  = ["*"]
+        Condition = { "Null" = { "aws:ResourceTag/aws:cloudformation:stack-name" = "false" }, "StringNotLike" = { "aws:ResourceTag/aws:cloudformation:stack-name" = "honua-gate-*" } }
+      }
       GrantGateKeysToRds = {
         Effect    = "Allow"
         Action    = ["kms:CreateGrant"]
@@ -187,7 +193,7 @@ run "lane_recovery_statements_are_exact" {
     error_message = "A recovery statement of the lane policy differs from its reviewed grant."
   }
   assert {
-    condition     = length(local.lane_recovery_statements) == 14
+    condition     = length(local.lane_recovery_statements) == 15
     error_message = "A new recovery statement needs its own expected value above."
   }
   assert {

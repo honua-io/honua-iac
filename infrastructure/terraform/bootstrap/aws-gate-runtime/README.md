@@ -402,10 +402,12 @@ reads, and no rule evaluation.
 After a stack is deleted, honua-release looks for what it left behind. For that, both
 lane policies allow `tag:GetResources`, `s3:ListAllMyBuckets` and
 `secretsmanager:DescribeSecret`, and the lane may call `kms:DescribeKey` on any key in
-the account. These reads cover every resource in the account, not only gate ones:
-bucket names, tags, and the state of keys and secrets. They return no object, secret
-value or key material. They carry no tag condition, because a deleted key or secret has
-no tags and would be answered with AccessDenied instead of not found.
+the account. They show the ARN and tags of every tagged resource in the region, every
+bucket name in the account, and the metadata of keys and secrets, such as description
+and deletion date. They return no object, secret value or key material. A deny hides
+the secrets of stacks that are not gate stacks. No read requires a gate tag, because a
+deleted key or secret has no tags and would be answered with AccessDenied instead of
+not found.
 
 The lane may also call `cloudformation:DescribeStackResource` on gate stacks and
 `ecs:ListClusters`, so a deploy watcher can find the stack's cluster. ListClusters
@@ -1031,7 +1033,7 @@ It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
   actions and resource kinds. The conditions, exact names and the deny on other
   secret reads are in the lane's own policy.
 
-Still refused on purpose: the stack's admin secret, `ecs:DescribeTaskDefinition` (it
+Still refused on purpose: the value of the stack's admin secret, `ecs:DescribeTaskDefinition` (it
 takes no resource scope) and a workload's own database snapshot. The drill has to use
 the operator sign-in, `ecs:DescribeTasks` and a template without the pre-upgrade
 snapshot instead.
