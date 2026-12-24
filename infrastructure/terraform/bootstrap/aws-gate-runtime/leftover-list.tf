@@ -21,8 +21,9 @@ resource "aws_iam_role_policy" "leftover_list" {
     Version = "2012-10-17"
     Statement = [
       {
-        # Calls that take no resource scope or are made without naming a resource. The bucket settings are read
-        # for buckets of any name, because any of them can use a key that a deleted stack left.
+        # Calls that take no resource scope or are made without naming a resource, and bucket settings. Encryption
+        # is read for every bucket, because any of them can use a key that a deleted stack left. Tags and Object
+        # Lock are read for the buckets that deleted stacks recorded, whatever their names.
         Sid      = "ReadLeftoverMetadata"
         Effect   = "Allow"
         Resource = "*"

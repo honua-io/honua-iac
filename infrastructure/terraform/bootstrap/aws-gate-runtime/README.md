@@ -903,14 +903,19 @@ one hour.
 gate account in `us-east-1`, not only `honua-gate-*` stacks, so a trunk workflow in the
 `gate` environment can read all of their template bodies, including any literal value
 written into one. The list needs them: a leftover that is named only in the template of a
-live stack must stay. Today the account holds only gate stacks, one qualification install and
-the template hosting stack. Do not put secret values in a template there. The tool keeps
+live stack must stay. In December 2026 the account held only gate stacks, one
+qualification install and the template hosting stack. Do not put secret values in a template there. The tool keeps
 template text in memory and writes none of it to its log or its files.
 
 The role also sees metadata of the whole account: the parameters (`NoEcho` values
-masked), outputs and resources of stacks, role trust policies, the names and tags of
-buckets, parameters, secrets, keys and log groups, and the object names in `honua-gate-*`
-buckets. It cannot read secret or parameter values, objects or log events.
+masked), outputs and resources of stacks, role trust policies, the settings of databases,
+user pools, trails and the Config recorder, and the names, tags and dates of snapshots,
+backups, buckets, parameters, secrets, keys and log groups. It cannot read secret or
+parameter values, objects or log events.
+
+It sees object names only in `honua-gate-*` buckets. If a deleted stack without that
+prefix kept a bucket with another name, the tool cannot measure it. It then keeps the
+bucket, reports it as unreadable and ends the run as incomplete.
 
 To use it, put the output in the `gate` environment secret
 `HONUA_GATE_LEFTOVER_LIST_ROLE_ARN`. The workflow also needs the secrets

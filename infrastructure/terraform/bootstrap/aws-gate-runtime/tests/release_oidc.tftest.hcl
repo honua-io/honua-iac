@@ -53,7 +53,7 @@ run "release_oidc_is_exact_and_has_no_direct_workload_permissions" {
       Version   = "2012-10-17"
       Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Resource = aws_iam_role.lane.arn }]
     } && output.release_actions_role_arn == aws_iam_role.release_actions.arn
-    error_message = "The output role must have only AssumeRole permission for HonuaGateLane."
+    error_message = "This policy of the output role must allow only AssumeRole for HonuaGateLane."
   }
   assert {
     condition = alltrue([for subject in [

@@ -135,12 +135,20 @@ run "release_role_assumes_only_the_lane_and_list_roles" {
     error_message = "The release producer role may assume the lane role and the list role and do nothing else."
   }
   assert {
-    condition     = length(flatten([for file in fileset(path.module, "*.tf") : regexall("role\\s*=\\s*aws_iam_role\\.release_actions\\b", file("${path.module}/${file}"))])) == 2
-    error_message = "The release producer role has only the two policies checked above."
+    condition = {
+      for role in ["release_actions", "leftover_list"] : role => length(flatten([
+        for file in fileset(path.module, "*.tf") : regexall("roles?\\s*=\\s*\\[?\\s*aws_iam_role\\.${role}\\b", file("${path.module}/${file}"))
+      ]))
+    } == { release_actions = 2, leftover_list = 1 }
+    error_message = "Neither role may have a policy or attachment besides those checked in this file."
   }
   assert {
-    condition     = toset(flatten([for file in fileset(path.module, "*.tf") : regexall("HonuaGateLeftover\\w*", file("${path.module}/${file}"))])) == toset(["HonuaGateLeftoverList"])
-    error_message = "No role may delete leftovers: the deletion list is not approved."
+    condition     = flatten([for file in fileset(path.module, "*.tf") : regexall("HonuaGateLeftover\\w*", file("${path.module}/${file}"))]) == ["HonuaGateLeftoverList"]
+    error_message = "The list role is named once, and no role may delete leftovers: the deletion list is not approved."
+  }
+  assert {
+    condition     = toset(flatten([for file in fileset(path.module, "*.tf") : regexall("resource \"aws_iam_role\" \"(\\w+)\"", file("${path.module}/${file}"))])) == toset(["cloudformation", "idp_callbacks", "lane", "leftover_list", "reaper", "release_actions", "runs_itself"])
+    error_message = "A new role in this root must be added here after a check that it is not a role that deletes leftovers."
   }
 }
 
