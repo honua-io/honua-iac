@@ -123,14 +123,6 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
   assert {
     condition = anytrue([
       for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
-        statement.Sid == "GateFisTemplates" &&
-        statement.Effect == "Allow" &&
-        statement.Action == "fis:ListExperimentTemplates" &&
-        statement.Resource == "*",
-        false
-      )
-      ]) && anytrue([
-      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
         statement.Sid == "GateFisTemplateAccess" &&
         statement.Effect == "Allow" &&
         toset(statement.Action) == toset(["fis:GetExperimentTemplate", "fis:StartExperiment"]) &&
@@ -199,6 +191,7 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
         "cloudformation:CreateChangeSet",
         "cloudformation:ExecuteChangeSet",
         "cloudformation:DeleteChangeSet",
+        "cloudformation:TagResource",
         "sqs:ReceiveMessage",
         "sqs:DeleteMessage"
         ] : (
@@ -217,6 +210,20 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
       )
     ])
     error_message = "Every mutating Runs-Itself action must be strictly scoped to honua-gate-* resources in us-east-1 and the gate account."
+  }
+  assert {
+    condition = [
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : statement
+      if statement.Effect == "Allow" && anytrue([for action in flatten([statement.Action]) : can(regex("(?i)tagresource|^cloudformation:\\*", action)) && startswith(action, "cloudformation:")])
+      ] == [{
+        Sid      = "TagGateStacksInChangeSets", Effect = "Allow", Action = "cloudformation:TagResource"
+        Resource = "arn:aws:cloudformation:us-east-1:000000000002:stack/honua-gate-*/*"
+        Condition = {
+          StringEquals         = { "cloudformation:CreateAction" = ["CreateChangeSet", "ExecuteChangeSet"] }
+          StringEqualsIfExists = { "aws:RequestTag/HonuaGate" = "true" }
+        }
+    }]
+    error_message = "Runs-Itself may tag only honua-gate-* stacks, only through a change set, and never remove a tag or change the gate tag."
   }
   assert {
     condition = anytrue([
@@ -249,58 +256,44 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
     error_message = "ecs:ListTasks must remain conditioned to honua-gate-*-Cluster-* clusters in us-east-1."
   }
   assert {
-    condition = anytrue([
-      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
-        statement.Sid == "GateAlarmReads" &&
-        statement.Effect == "Allow" &&
-        toset(statement.Action) == toset(["cloudwatch:DescribeAlarms"]) &&
-        statement.Resource == "arn:aws:cloudwatch:us-east-1:000000000002:alarm:*",
-        false
-      )
-    ])
-    error_message = "Read-only DescribeAlarms must allow alarm:* so CompositeAlarm reads (OpsAlarmSiteDown) succeed."
+    condition = [
+      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : toset(flatten([statement.Action]))
+      if statement.Effect == "Allow" && statement.Resource == "*" && !can(statement.Condition)
+      ] == [toset([
+        "elasticloadbalancing:DescribeTargetHealth", "rds:DescribeEvents", "cloudwatch:GetMetricStatistics",
+        "cloudwatch:GetMetricData", "fis:ListExperimentTemplates"
+    ])]
+    error_message = "Without a resource scope Runs-Itself may only read health states, database events, metrics and the template list."
   }
   assert {
-    condition = anytrue([
-      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
-        statement.Sid == "GateMetrics" &&
-        statement.Effect == "Allow" &&
-        toset(statement.Action) == toset(["cloudwatch:GetMetricStatistics", "cloudwatch:GetMetricData"]) &&
-        statement.Resource == "*",
-        false
-      )
-      ]) && !anytrue([
+    condition = !anytrue([
       for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement :
       statement.Effect == "Allow" && anytrue([
         for action in flatten([try(statement.Action, [])]) :
         can(regex("^(budgets:|cloudformation:.*Drift|rds:RebootDBInstance|ec2:.*NetworkAcl|elasticloadbalancing:(CreateTargetGroup|ModifyListener)|codedeploy:)", action))
       ])
     ])
-    error_message = "Runs-Itself must grant read-only bake-time metrics without budget or drift access, direct RDS reboot, NACL, canary, or blue-green permissions."
+    error_message = "Runs-Itself must have no budget or drift access, direct RDS reboot, NACL, canary, or blue-green permissions."
   }
   assert {
     condition = alltrue([
       for policy in [aws_iam_role_policy.runs_itself.policy, aws_iam_policy.runs_itself_boundary.policy] : [
         for statement in jsondecode(policy).Statement : statement
-        if statement.Effect == "Allow" && anytrue([for action in flatten([statement.Action]) : can(regex("^(logs:|\\*)", action))])
+        if statement.Effect == "Allow" && anytrue([
+          for action in flatten([statement.Action]) : can(regex("^(logs:|s3:|ssm:|cloudwatch:DescribeAlarms$|\\*)", action))
+        ])
         ] == [{
-          Sid      = "ReadGateServerLogs", Effect = "Allow", Action = "logs:FilterLogEvents"
-          Resource = "arn:aws:logs:us-east-1:000000000002:log-group:/honua/honua-gate-*"
+          Sid    = "GateScopedReads", Effect = "Allow"
+          Action = ["cloudwatch:DescribeAlarms", "logs:FilterLogEvents", "ssm:GetParameter", "s3:GetObject"]
+          Resource = [
+            "arn:aws:cloudwatch:us-east-1:000000000002:alarm:*",
+            "arn:aws:logs:us-east-1:000000000002:log-group:/honua/honua-gate-*",
+            "arn:aws:ssm:us-east-1:000000000002:parameter/honua/honua-gate-*/watchdog/*",
+            "arn:aws:s3:::honua-gate-templates-000000000002/templates/*/ephemeral-test-stack.yaml"
+          ]
       }]
     ])
-    error_message = "The role and its boundary must allow FilterLogEvents on gate server log groups and no other log access."
-  }
-  assert {
-    condition = anytrue([
-      for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement : try(
-        statement.Sid == "GateWatchdogState" &&
-        statement.Effect == "Allow" &&
-        toset(statement.Action) == toset(["ssm:GetParameter"]) &&
-        statement.Resource == "arn:aws:ssm:us-east-1:000000000002:parameter/honua/honua-gate-*/watchdog/*",
-        false
-      )
-    ])
-    error_message = "SSM reads must be limited to gate stack watchdog parameters."
+    error_message = "The role and its boundary may read alarm states, gate server logs, watchdog parameters and the test stack's own template, and nothing else of logs, S3 or SSM."
   }
   assert {
     condition = anytrue([

@@ -399,6 +399,17 @@ granted. No other Config action is granted:
 no resource configuration, compliance-by-resource, remediation or aggregator
 reads, and no rule evaluation.
 
+After a stack is deleted, honua-release looks for what it left behind. For that, both
+lane policies allow `tag:GetResources`, `s3:ListAllMyBuckets` and
+`secretsmanager:DescribeSecret`, and the lane may call `kms:DescribeKey` on any key in
+the account. They show the ARN and tags of every tagged resource in the region, every
+bucket name in the account, and the metadata of keys and secrets, such as description
+and deletion date. They return no object, secret value or key material. A deny refuses
+`secretsmanager:DescribeSecret` on the secrets of stacks that are not gate stacks;
+`tag:GetResources` still shows their ARNs and tags. No read requires a gate tag, because
+a deleted key or secret has no tags and would be answered with AccessDenied instead of
+not found.
+
 The lane may also call `cloudformation:DescribeStackResource` on gate stacks and
 `ecs:ListClusters`, so a deploy watcher can find the stack's cluster. ListClusters
 returns every cluster ARN in the account, including other workloads' cluster names,
@@ -614,7 +625,7 @@ content-read fence and the workload boundary refuse it; its own resource policy
 also denies every gate role except the lane role. The lane role may read exactly
 the two test-user secrets, `honua-gate/idp/admin` and `honua-gate/idp/viewer`
 (`secretsmanager:GetSecretValue` only), so verification lanes can sign in to a
-shared gate stack; its own policy denies every other secret read, including
+shared gate stack; its own policy denies reading any other secret's value, including
 `honua-gate/idp/client-secret`, which stays CloudFormation's. Never add `HonuaGate=true` to it. Invitations are suppressed; credentials are written directly to
 Secrets Manager under `honua-gate/idp/` and never exposed as Terraform outputs.
 Terraform state contains these credentials: keep the existing private encrypted
@@ -973,6 +984,18 @@ canary, second target-group, or blue-green permissions). Stack creation and
 deletion remain exclusively on `HonuaGateLane` and `HonuaGateCloudFormation`
 (explicitly denied here).
 
+The live failure suite updates its test stack with the installer's own
+`create-launch-stack-change-set.sh`, so that it tests the rollback triggers
+customers get. The script passes every stack tag, which needs
+`cloudformation:TagResource`, and a template URL. The tag permission covers
+`honua-gate-*` stacks and only `CreateChangeSet` and `ExecuteChangeSet`
+(`cloudformation:CreateAction`); a `HonuaGate` tag in the request must be
+`true`. `cloudformation:UntagResource` is not granted, so the role cannot drop a
+gate tag. `s3:GetObject` covers only
+`templates/*/ephemeral-test-stack.yaml` in the template bucket: AWS does not
+document whether CloudFormation reads a template URL as the caller or as the
+service role.
+
 FIS experiment-template reads and `fis:StartExperiment` require
 `HonuaGate=true`, `honua:chaos-target=true`, `honua:stack-name=honua-gate-*`
 and the CloudFormation-owned `aws:cloudformation:stack-name=honua-gate-*`
@@ -1066,7 +1089,8 @@ It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
 | `rds:DescribeDBInstances` | `db:honua-gate-*` | the drill's checks and waiters |
 | `rds:CreateDBSnapshot`, `rds:RestoreDBInstanceFromDBSnapshot` | from a gate-tagged database or snapshot to `*-snap-????????` and `*-rst-????????` names | the drill's restore |
 | `rds:DeleteDBInstance`, `rds:DeleteDBSnapshot` | only those two name patterns | the drill and `gate_restored_databases.py` |
-| `kms:DescribeKey`, `kms:CreateGrant` | gate-tagged keys, only through RDS | encrypted snapshots and restores |
+| `kms:CreateGrant` | gate-tagged keys, only through RDS | encrypted snapshots and restores |
+| `kms:DescribeKey` | every key in the account | the same, and the check of what a deleted stack left |
 
 - **Names on deletes:** deletes match names, not tags (`lane-recovery.tf` says why).
   A name does not tell a retained trail from a live one: the lane can also delete the
@@ -1081,9 +1105,9 @@ It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
 - **Restores** must be private and may not use the account's `default` subnet group.
 - **Boundary:** it has no room for the conditions, so one statement repeats only the
   actions and resource kinds. The conditions, exact names and the deny on other
-  secret reads are in the lane's own policy.
+  secret values are in the lane's own policy.
 
-Still refused on purpose: the stack's admin secret, `ecs:DescribeTaskDefinition` (it
+Still refused on purpose: the value of the stack's admin secret, `ecs:DescribeTaskDefinition` (it
 takes no resource scope) and a workload's own database snapshot. The drill has to use
 the operator sign-in, `ecs:DescribeTasks` and a template without the pre-upgrade
 snapshot instead.

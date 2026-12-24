@@ -34,27 +34,27 @@ run "lane_reads_exactly_the_two_test_user_secrets" {
   assert {
     condition = alltrue([for policy in [aws_iam_role_policy.lane.policy, aws_iam_policy.lane_boundary.policy] :
       length([for statement in jsondecode(policy).Statement : statement if statement.Effect == "Allow" && anytrue([
-        for action in flatten([statement.Action]) : startswith(lower(action), "secretsmanager:") || action == "*"
+        for action in flatten([statement.Action]) : startswith(lower(action), "secretsmanager:") && action != "secretsmanager:DescribeSecret" || action == "*"
         ])]) == 1 && anytrue([for statement in jsondecode(policy).Statement : try(
         statement.Effect == "Allow" && statement.Action == "secretsmanager:GetSecretValue" && toset(statement.Resource) == toset([
           "arn:aws:secretsmanager:us-east-1:000000000002:secret:honua-gate/idp/admin-ghijkl",
           "arn:aws:secretsmanager:us-east-1:000000000002:secret:honua-gate/idp/viewer-mnopqr"
       ]), false)])
     ])
-    error_message = "The lane's only Secrets Manager grant is GetSecretValue on the admin and viewer test-user secrets."
+    error_message = "Apart from DescribeSecret, which returns no value, the lane's only Secrets Manager grant is GetSecretValue on the admin and viewer test-user secrets."
   }
 }
 
 run "lane_still_cannot_read_the_client_secret_or_any_other_secret" {
   command = plan
   assert {
-    # The boundary has no room to repeat this deny. It allows no secret read but the two test users' (asserted above).
+    # The boundary has no room to repeat this deny. It allows reading no secret value but the two test users' (asserted above).
     condition = anytrue([for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement : try(
       statement.Effect == "Deny" && toset(statement.Action) == toset(["secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue"]) &&
       toset(statement.NotResource) == toset(local.idp_test_user_secrets) &&
       !contains(statement.NotResource, aws_secretsmanager_secret.idp_client.arn) &&
     !contains(statement.NotResource, "arn:aws:secretsmanager:us-east-1:000000000002:secret:honua-gate/other-zzzzzz"), false)])
-    error_message = "The lane must stay denied every secret read except the two test users, including the IdP client secret."
+    error_message = "The lane must stay denied every secret value except the two test users', including the IdP client secret."
   }
   assert {
     condition = alltrue([for policy in [aws_iam_role_policy.lane.policy, aws_iam_policy.lane_boundary.policy] :
