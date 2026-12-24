@@ -95,8 +95,6 @@ locals {
       Sid      = "SimulateGateRoles", Effect = "Allow", Action = ["iam:SimulatePrincipalPolicy", "iam:GetContextKeysForPrincipalPolicy", "iam:GetRole"]
       Resource = "arn:aws:iam::${var.member_account_id}:role/honua-gate-*"
       }, {
-      Sid = "InspectNetworkOwnership", Effect = "Allow", Action = "ec2:Describe*", Resource = "*"
-      }, {
       # A VPC origin holds its name, load balancer and ports, no secrets. A teardown
       # that reports AccessDenied on one must first know whether it still exists
       # and carries HonuaGate=true. A tag condition here would answer a deleted
@@ -138,8 +136,12 @@ locals {
       # and DescribeDeliverySources; the wildcard keeps the boundary in quota.
       # Explicit families only: no resource configuration, remediation,
       # aggregator, metric listing or log content reads.
+      # The last three show what a deleted stack left behind. DescribeSecret returns
+      # no value, and generated secret names carry no stack name to scope it by. A tag
+      # condition would answer a deleted secret with AccessDenied instead of not found.
+      # ec2:Describe* shares this statement to keep the boundary in quota.
       Sid    = "InspectGateMetadata", Effect = "Allow", Resource = "*"
-      Action = ["config:DescribeConfigurationRecorder*", "config:DescribeDeliveryChannel*", "config:DescribeConfigRule*", "config:DescribeComplianceByConfigRule", "logs:DescribeLogGroups", "logs:DescribeDeliver*", "cloudwatch:GetMetricStatistics"]
+      Action = ["config:DescribeConfigurationRecorder*", "config:DescribeDeliveryChannel*", "config:DescribeConfigRule*", "config:DescribeComplianceByConfigRule", "logs:DescribeLogGroups", "logs:DescribeDeliver*", "cloudwatch:GetMetricStatistics", "ec2:Describe*", "tag:GetResources", "s3:ListAllMyBuckets", "secretsmanager:DescribeSecret"]
       }, {
       Sid       = "ListGateTasks", Effect = "Allow", Action = "ecs:ListTasks", Resource = "*"
       Condition = { ArnLike = { "ecs:cluster" = "arn:aws:ecs:us-east-1:${var.member_account_id}:cluster/honua-gate-*-Cluster-*" } }

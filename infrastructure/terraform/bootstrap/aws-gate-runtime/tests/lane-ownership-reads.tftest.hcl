@@ -21,7 +21,7 @@ run "lane_can_inspect_resource_ownership" {
   assert {
     condition = alltrue([for policy in [aws_iam_role_policy.lane.policy, aws_iam_policy.lane_boundary.policy] :
       anytrue([for statement in jsondecode(policy).Statement : try(
-        statement.Effect == "Allow" && statement.Action == "ec2:Describe*" && statement.Resource == "*", false
+        statement.Effect == "Allow" && contains(flatten([statement.Action]), "ec2:Describe*") && statement.Resource == "*", false
         )]) && anytrue([for statement in jsondecode(policy).Statement : try(
         statement.Effect == "Allow" && statement.Action == "kms:ListResourceTags" &&
         statement.Resource == "arn:aws:kms:us-east-1:000000000002:key/*", false
@@ -101,17 +101,21 @@ run "lane_reads_config_and_log_group_metadata_only" {
   command = plan
   variables {
     config_reads = ["config:DescribeConfigurationRecorder*", "config:DescribeDeliveryChannel*", "config:DescribeConfigRule*", "config:DescribeComplianceByConfigRule"]
+    other_metadata_reads = [
+      "logs:DescribeLogGroups", "logs:DescribeDeliver*", "cloudwatch:GetMetricStatistics", "ec2:Describe*",
+      "tag:GetResources", "s3:ListAllMyBuckets", "secretsmanager:DescribeSecret"
+    ]
   }
   assert {
     condition = alltrue([for policy in [aws_iam_role_policy.lane.policy, aws_iam_policy.lane_boundary.policy] :
       length([for statement in jsondecode(policy).Statement : statement if try(
         statement.Sid == "InspectGateMetadata" && statement.Effect == "Allow" && statement.Resource == "*" && !can(statement.Condition) &&
-        toset(statement.Action) == toset(concat(var.config_reads, ["logs:DescribeLogGroups", "logs:DescribeDeliver*", "cloudwatch:GetMetricStatistics"])), false
+        toset(statement.Action) == toset(concat(var.config_reads, var.other_metadata_reads)), false
         )]) == 1 && !anytrue([for statement in jsondecode(policy).Statement : statement.Effect == "Allow" && (can(statement.NotAction) || anytrue([
           for action in flatten([try(statement.Action, [])]) : startswith(action, "config:") && !contains(var.config_reads, action)
       ]))])
     ])
-    error_message = "Both lane policies may read Config recorder, delivery channel, rule and rule-compliance metadata, log group and log delivery metadata and metric statistics only: no other Config action and no NotAction allow."
+    error_message = "Both lane policies may read Config recorder, delivery channel, rule and rule-compliance metadata, log group and log delivery metadata, metric statistics, network metadata, tags, bucket names and secret metadata only: no other Config action and no NotAction allow."
   }
 }
 

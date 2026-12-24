@@ -75,12 +75,10 @@ locals {
       Sid = "DeleteDrillDatabase", Effect = "Allow", Action = "rds:DeleteDBInstance", Resource = local.drill_database_arn
     },
     {
-      # RDS uses the stack's own key as the caller when it creates an encrypted snapshot or database.
-      Sid      = "DescribeGateKeysForRds", Effect = "Allow", Action = "kms:DescribeKey"
+      # Two callers: RDS, as the lane, for an encrypted snapshot or database, and the check of what a deleted stack
+      # left. A tag condition would answer a deleted key with AccessDenied instead of not found.
+      Sid      = "DescribeKeys", Effect = "Allow", Action = "kms:DescribeKey"
       Resource = "arn:aws:kms:us-east-1:${var.member_account_id}:key/*"
-      Condition = { StringEquals = {
-        "aws:ResourceTag/HonuaGate" = "true", "kms:ViaService" = "rds.us-east-1.amazonaws.com"
-      } }
     },
     {
       Sid      = "GrantGateKeysToRds", Effect = "Allow", Action = "kms:CreateGrant"

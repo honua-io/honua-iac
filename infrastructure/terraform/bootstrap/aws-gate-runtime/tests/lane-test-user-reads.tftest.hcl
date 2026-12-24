@@ -34,14 +34,14 @@ run "lane_reads_exactly_the_two_test_user_secrets" {
   assert {
     condition = alltrue([for policy in [aws_iam_role_policy.lane.policy, aws_iam_policy.lane_boundary.policy] :
       length([for statement in jsondecode(policy).Statement : statement if statement.Effect == "Allow" && anytrue([
-        for action in flatten([statement.Action]) : startswith(lower(action), "secretsmanager:") || action == "*"
+        for action in flatten([statement.Action]) : startswith(lower(action), "secretsmanager:") && action != "secretsmanager:DescribeSecret" || action == "*"
         ])]) == 1 && anytrue([for statement in jsondecode(policy).Statement : try(
         statement.Effect == "Allow" && statement.Action == "secretsmanager:GetSecretValue" && toset(statement.Resource) == toset([
           "arn:aws:secretsmanager:us-east-1:000000000002:secret:honua-gate/idp/admin-ghijkl",
           "arn:aws:secretsmanager:us-east-1:000000000002:secret:honua-gate/idp/viewer-mnopqr"
       ]), false)])
     ])
-    error_message = "The lane's only Secrets Manager grant is GetSecretValue on the admin and viewer test-user secrets."
+    error_message = "Apart from DescribeSecret, which returns no value, the lane's only Secrets Manager grant is GetSecretValue on the admin and viewer test-user secrets."
   }
 }
 

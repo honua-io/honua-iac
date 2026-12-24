@@ -399,6 +399,14 @@ granted. No other Config action is granted:
 no resource configuration, compliance-by-resource, remediation or aggregator
 reads, and no rule evaluation.
 
+After a stack is deleted, honua-release looks for what it left behind. For that, both
+lane policies allow `tag:GetResources`, `s3:ListAllMyBuckets` and
+`secretsmanager:DescribeSecret`, and the lane may call `kms:DescribeKey` on any key in
+the account. These reads cover every resource in the account, not only gate ones:
+bucket names, tags, and the state of keys and secrets. They return no object, secret
+value or key material. They carry no tag condition, because a deleted key or secret has
+no tags and would be answered with AccessDenied instead of not found.
+
 The lane may also call `cloudformation:DescribeStackResource` on gate stacks and
 `ecs:ListClusters`, so a deploy watcher can find the stack's cluster. ListClusters
 returns every cluster ARN in the account, including other workloads' cluster names,
@@ -1005,7 +1013,8 @@ It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
 | `rds:DescribeDBInstances` | `db:honua-gate-*` | the drill's checks and waiters |
 | `rds:CreateDBSnapshot`, `rds:RestoreDBInstanceFromDBSnapshot` | from a gate-tagged database or snapshot to `*-snap-????????` and `*-rst-????????` names | the drill's restore |
 | `rds:DeleteDBInstance`, `rds:DeleteDBSnapshot` | only those two name patterns | the drill and `gate_restored_databases.py` |
-| `kms:DescribeKey`, `kms:CreateGrant` | gate-tagged keys, only through RDS | encrypted snapshots and restores |
+| `kms:CreateGrant` | gate-tagged keys, only through RDS | encrypted snapshots and restores |
+| `kms:DescribeKey` | every key in the account | the same, and the check of what a deleted stack left |
 
 - **Names on deletes:** deletes match names, not tags (`lane-recovery.tf` says why).
   A name does not tell a retained trail from a live one: the lane can also delete the
