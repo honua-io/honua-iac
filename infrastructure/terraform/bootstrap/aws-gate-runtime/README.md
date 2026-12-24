@@ -924,6 +924,18 @@ canary, second target-group, or blue-green permissions). Stack creation and
 deletion remain exclusively on `HonuaGateLane` and `HonuaGateCloudFormation`
 (explicitly denied here).
 
+The live failure suite updates its test stack with the installer's own
+`create-launch-stack-change-set.sh`, so that it tests the rollback triggers
+customers get. The script passes every stack tag, which needs
+`cloudformation:TagResource`, and a template URL. The tag permission covers
+`honua-gate-*` stacks and only `CreateChangeSet` and `ExecuteChangeSet`
+(`cloudformation:CreateAction`); a `HonuaGate` tag in the request must be
+`true`. `cloudformation:UntagResource` is not granted, so the role cannot drop a
+gate tag. `s3:GetObject` covers only
+`templates/*/ephemeral-test-stack.yaml` in the template bucket: AWS does not
+document whether CloudFormation reads a template URL as the caller or as the
+service role.
+
 FIS experiment-template reads and `fis:StartExperiment` require
 `HonuaGate=true`, `honua:chaos-target=true`, `honua:stack-name=honua-gate-*`
 and the CloudFormation-owned `aws:cloudformation:stack-name=honua-gate-*`

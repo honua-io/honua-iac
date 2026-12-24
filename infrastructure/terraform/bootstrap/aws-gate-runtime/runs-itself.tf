@@ -4,30 +4,42 @@ locals {
     Statement = concat([
       local.protected_controls,
       {
-        Sid    = "ReadGateStacks"
+        # Change sets run UPDATE against an existing honua-gate-* stack, reusing
+        # its HonuaGateCloudFormation service role. Stack creation and deletion
+        # are explicitly denied below.
+        Sid    = "GateStacks"
         Effect = "Allow"
         Action = [
           "cloudformation:DescribeStacks",
           "cloudformation:DescribeStackEvents",
           "cloudformation:DescribeStackResource",
           "cloudformation:ListStackResources",
-          "cloudformation:GetTemplate"
-        ]
-        Resource = local.stack_arn
-      },
-      {
-        # Change sets run UPDATE against an existing honua-gate-* stack, reusing
-        # its HonuaGateCloudFormation service role. Stack creation and deletion
-        # are explicitly denied below.
-        Sid    = "MutateGateChangeSets"
-        Effect = "Allow"
-        Action = [
+          "cloudformation:GetTemplate",
           "cloudformation:CreateChangeSet",
           "cloudformation:DescribeChangeSet",
           "cloudformation:ExecuteChangeSet",
           "cloudformation:DeleteChangeSet"
         ]
         Resource = local.stack_arn
+      },
+      {
+        # The installer's update script passes every stack tag with its change set. The role may repeat or add tags
+        # there, but not change the gate tag, and without UntagResource it cannot drop one.
+        Sid      = "TagGateStacksInChangeSets"
+        Effect   = "Allow"
+        Action   = "cloudformation:TagResource"
+        Resource = local.stack_arn
+        Condition = {
+          StringEquals         = { "cloudformation:CreateAction" = ["CreateChangeSet", "ExecuteChangeSet"] }
+          StringEqualsIfExists = { "aws:RequestTag/HonuaGate" = "true" }
+        }
+      },
+      {
+        # The same script names the test stack's own template by its S3 URL.
+        Sid      = "ReadGateTestStackTemplate"
+        Effect   = "Allow"
+        Action   = "s3:GetObject"
+        Resource = "${local.template_objects}/ephemeral-test-stack.yaml"
       },
       {
         Sid       = "PassGateCfnRole"
@@ -62,10 +74,17 @@ locals {
         Condition = { ArnLike = { "ecs:cluster" = "arn:aws:ecs:us-east-1:${var.member_account_id}:cluster/honua-gate-*-Cluster-*" } }
       },
       {
-        # DescribeTargetHealth does not support resource-level IAM scoping; it returns health state only.
-        Sid      = "GateTargetHealth"
-        Effect   = "Allow"
-        Action   = ["elasticloadbalancing:DescribeTargetHealth"]
+        # Reads that AWS scopes to no resource, or that name none here: health states, database events, metrics and the
+        # list of experiment templates. One statement keeps the managed boundary within its quota.
+        Sid    = "GateUnscopedReads"
+        Effect = "Allow"
+        Action = [
+          "elasticloadbalancing:DescribeTargetHealth",
+          "rds:DescribeEvents",
+          "cloudwatch:GetMetricStatistics",
+          "cloudwatch:GetMetricData",
+          "fis:ListExperimentTemplates"
+        ]
         Resource = "*"
       },
       {
@@ -73,13 +92,6 @@ locals {
         Effect   = "Allow"
         Action   = ["rds:DescribeDBInstances", "rds:StopDBInstance", "rds:StartDBInstance"]
         Resource = "arn:aws:rds:us-east-1:${var.member_account_id}:db:honua-gate-*"
-      },
-      {
-        # A failover is confirmed by its RDS event. The event list is metadata and is read by instance name.
-        Sid      = "GateDatabaseEvents"
-        Effect   = "Allow"
-        Action   = "rds:DescribeEvents"
-        Resource = "*"
       },
       {
         Sid      = "GateWatchdogState"
@@ -117,19 +129,6 @@ locals {
         Effect   = "Allow"
         Action   = ["cloudwatch:DescribeAlarmHistory", "cloudwatch:SetAlarmState"]
         Resource = "arn:aws:cloudwatch:us-east-1:${var.member_account_id}:alarm:honua-gate-*"
-      },
-      {
-        Sid      = "GateMetrics"
-        Effect   = "Allow"
-        Action   = ["cloudwatch:GetMetricStatistics", "cloudwatch:GetMetricData"]
-        Resource = "*"
-      },
-      {
-        # ListExperimentTemplates has no resource or tag scope in AWS FIS.
-        Sid      = "GateFisTemplates"
-        Effect   = "Allow"
-        Action   = "fis:ListExperimentTemplates"
-        Resource = "*"
       },
       {
         Sid       = "GateFisTemplateAccess"
