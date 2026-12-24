@@ -119,10 +119,19 @@ class QuietWindowTests(unittest.TestCase):
 
     def test_runner_unit_refuses_to_start_while_held(self):
         self.assertIn('ConditionPathExists=!/run/honua-quiet-window.hold', INSTALLER)
-        self.assertIn('OnCalendar=*-*-* ${when} UTC', INSTALLER)
-        self.assertIn("when='12:00:00'", INSTALLER)
-        self.assertIn("when='13:15:00'", INSTALLER)
-        self.assertIn('Conflicts=honua-quiet-window-drain.service honua-quiet-window-boot.service', INSTALLER)
+
+    def test_drain_opens_the_window_and_resume_ends_any_drain(self):
+        loop = INSTALLER[INSTALLER.index('for phase in drain resume; do'):].split('\ndone\n', 1)[0] + '\ndone\n'
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run(['bash', '-euc', loop.replace('/etc/systemd/system', directory)], check=True, timeout=10)
+            units = {path.name.removeprefix('honua-quiet-window-'): path.read_text() for path in Path(directory).iterdir()}
+        self.assertIn('\nOnCalendar=*-*-* 12:00:00 UTC\n', units['drain.timer'])
+        self.assertIn('\nOnCalendar=*-*-* 13:15:00 UTC\n', units['resume.timer'])
+        self.assertIn('\nExecStart=/usr/local/sbin/honua-quiet-window drain\n', units['drain.service'])
+        self.assertIn('\nExecStart=/usr/local/sbin/honua-quiet-window resume\n', units['resume.service'])
+        drains = 'honua-quiet-window-drain.service honua-quiet-window-boot.service'
+        self.assertIn(f'\nConflicts={drains}\nAfter={drains}\n', units['resume.service'])
+        self.assertIn('\nConflicts=\nAfter=\n', units['drain.service'])
 
 
 class IdleStopGuardTests(unittest.TestCase):

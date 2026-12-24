@@ -303,12 +303,6 @@ end_previous_job() {
   local sub_start sub_count
   # The runner unit kills its job cgroup; this stops only its rootless Docker cgroup.
   systemctl stop "honua-gate-user@${index}.service"
-  # Hosts bootstrapped before honua-gate-user@ converge here, between jobs.
-  if [[ -e "/var/lib/systemd/linger/${user}" ]]; then
-    loginctl disable-linger "$user"
-    systemctl stop "user@${uid}.service" "user-runtime-dir@${uid}.service"
-    ! mountpoint -q "/run/user/${uid}"
-  fi
   IFS=: read -r _ sub_start sub_count < <(grep "^${user}:" /etc/subuid)
   find /tmp /var/tmp /dev/shm -xdev -mindepth 1 \( -user "$user" -o \
     \( -uid "+$((sub_start - 1))" -uid "-$((sub_start + sub_count))" \) \) -delete 2>/dev/null || true
@@ -705,6 +699,16 @@ runner_resource_environment() {
     ([1, (.cpu_quota_percent / 100 | floor)] | max) as $threads |
     "[Service]\nEnvironment=\"CODEQL_RAM=\($ram)\" \"CODEQL_THREADS=\($threads)\""' "$gate_config"
 }
+
+# After a library upgrade needrestart restarts every service that uses the library. Ours would lose
+# their jobs, and each runner starts anew after its job anyway. A Docker restart stops the host's
+# containers, so it waits for the quiet window, where unattended upgrades run. Ubuntu's own rule
+# for ^docker never restarts it; the same key replaces that rule.
+install -d /etc/needrestart/conf.d
+cat > /etc/needrestart/conf.d/honua.conf <<'NEEDRESTART'
+$nrconf{override_rc}{qr(^honua-)} = 0;
+$nrconf{override_rc}{$_} = -e '/run/honua-quiet-window.hold' for qr(^docker), qr(^containerd);
+NEEDRESTART
 
 limits='"[Slice]\nCPUQuota=\(.cpu_quota_percent)%\nMemoryMax=\(.memory_max_gib)G"'
 if jq -e .trunk_full_pool "$gate_config" > /dev/null; then

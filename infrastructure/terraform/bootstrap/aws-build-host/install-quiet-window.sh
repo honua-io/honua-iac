@@ -67,20 +67,22 @@ ConditionPathExists=!/run/honua-quiet-window.hold
 DROPIN
 
 for phase in drain resume; do
-  if [[ "$phase" == drain ]]; then when='12:00:00'; args='drain'; else when='13:15:00'; args='resume'; fi
+  when=12:00:00 ends=''
+  if [[ "$phase" == resume ]]; then
+    when=13:15:00
+    ends='honua-quiet-window-drain.service honua-quiet-window-boot.service'
+  fi
   cat > "/etc/systemd/system/honua-quiet-window-${phase}.service" <<SERVICE
 [Unit]
 Description=Benchmark quiet window: ${phase} the build-host runners
+Conflicts=${ends}
+After=${ends}
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/honua-quiet-window ${args}
+ExecStart=/usr/local/sbin/honua-quiet-window ${phase}
 TimeoutStartSec=30min
 SERVICE
-  if [[ "$phase" == resume ]]; then
-    sed -i '/^\[Unit\]$/a Conflicts=honua-quiet-window-drain.service honua-quiet-window-boot.service\nAfter=honua-quiet-window-drain.service honua-quiet-window-boot.service' \
-      "/etc/systemd/system/honua-quiet-window-${phase}.service"
-  fi
   cat > "/etc/systemd/system/honua-quiet-window-${phase}.timer" <<TIMER
 [Unit]
 Description=Benchmark quiet window ${phase} at ${when} UTC
@@ -109,6 +111,15 @@ TimeoutStartSec=30min
 [Install]
 WantedBy=multi-user.target
 SERVICE
+# Unattended upgrades run once the benchmarks have had the window, not at Ubuntu's 06:00-07:00 UTC.
+install -d /etc/systemd/system/apt-daily-upgrade.timer.d
+cat > /etc/systemd/system/apt-daily-upgrade.timer.d/quiet-window.conf <<'DROPIN'
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* 13:05:00 UTC
+RandomizedDelaySec=0
+DROPIN
 systemctl daemon-reload
+systemctl restart apt-daily-upgrade.timer
 systemctl enable --now honua-quiet-window-drain.timer honua-quiet-window-resume.timer
 systemctl enable --now --no-block honua-quiet-window-boot.service

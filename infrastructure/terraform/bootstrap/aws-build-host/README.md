@@ -176,6 +176,20 @@ group `honua-server-gate`, which only `gate_runner_repository` can use.
     to zero. A stale `open` line expires at its own end.
   - Run by hand as `sudo honua-quiet-window drain` and `sudo honua-quiet-window resume`.
 
+- **Security upgrades (13:05 UTC, 03:05 HST).** Ubuntu's `unattended-upgrades` stays on. After
+  a library upgrade, `needrestart` restarts the services that use the library; on
+  24 Dec 2026 a libc upgrade at 06:24 UTC restarted every runner and killed a build.
+  - `/etc/needrestart/conf.d/honua.conf` stops it from restarting any `honua-*` service, on
+    this host and the light host. A runner loads the new library when it starts after its
+    current job.
+  - Docker and containerd are restarted only while the quiet window's hold exists. The runners
+    use their own rootless Docker; the host's Docker serves lane builds and benchmarks.
+  - `apt-daily-upgrade.timer` runs at 13:05 UTC, inside the quiet window. Benchmarks that use
+    the host's Docker must finish by then. A missed run is made up when the timer next starts;
+    outside the window it leaves Docker alone.
+  - An upgrade installed outside the window lists Docker as needing a restart instead. Check
+    with `sudo needrestart -r l`.
+
 One-time setup before enabling:
 
 1. Grant the GitHub App the organization permission **Self-hosted runners:
@@ -309,7 +323,7 @@ only missing accounts and rewrites every runner's limits, so rerunning the appli
 launch template's runner bootstrap converges the running host without touching
 running jobs. Runner-enabled user data uses cloud-init’s native gzip decoding for Docker,
 build tools, and runner setup together to stay below EC2's 16 KiB limit; full-line `# `
-comments, unit descriptions and, except in the two scripts that embed Python, indentation
+comments, unit descriptions, line continuations and, except in the two scripts that embed Python, indentation
 are also dropped from the embedded scripts (the files keep them), so do not add
 indentation-sensitive text to the others. Extract only the runner section
 for a live convergence; the idle timer still installs before network bootstrap:
@@ -417,9 +431,7 @@ service `honua-gate-user@N.service` (same `KillMode`), not a lingering
 `user@UID.service`: stopping a lingering user's manager makes systemd-logind
 stall every new login for about 25 s (honua-iac#543). The unit mounts a private
 `/run/user/UID` tmpfs (10% of RAM, as logind would) and removes it on stop. The
-pre-job and post-job hooks stop only that unit. On a host bootstrapped before
-this change, the first hook after a job also disables the account's linger and
-stops its old `user@UID.service` and `user-runtime-dir@UID.service`, once.
+pre-job and post-job hooks stop only that unit.
 Do not open a login session as a runner account: logind would mount its own
 `/run/user/UID` over the job's and remove it at logout. Cleanup must never signal processes by
 UID or stop `user-UID.slice`: rootful containers can share the numeric UID, and
