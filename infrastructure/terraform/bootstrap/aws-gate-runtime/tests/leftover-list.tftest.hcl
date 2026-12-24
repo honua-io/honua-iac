@@ -1,0 +1,165 @@
+# Synthetic fixtures only; deployment identifiers come from private SSM configuration.
+mock_provider "aws" {
+  override_during = plan
+  mock_data "aws_iam_openid_connect_provider" {
+    defaults = { arn = "arn:aws:iam::000000000002:oidc-provider/token.actions.githubusercontent.com" }
+  }
+  mock_resource "aws_secretsmanager_secret" { defaults = { arn = "arn:aws:secretsmanager:us-east-1:000000000002:secret:honua-gate/idp/client-secret-abcdef" } }
+  mock_resource "aws_cognito_user_pool" { defaults = { id = "us-east-1_Synthetic", arn = "arn:aws:cognito-idp:us-east-1:000000000002:userpool/us-east-1_Synthetic" } }
+  mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::000000000002:role/mock" } }
+  mock_resource "aws_iam_policy" { defaults = { arn = "arn:aws:iam::000000000002:policy/mock" } }
+  mock_resource "aws_lambda_function" { defaults = { arn = "arn:aws:lambda:us-east-1:000000000002:function:honua-gate-reaper" } }
+  mock_resource "aws_cloudwatch_event_rule" { defaults = { arn = "arn:aws:events:us-east-1:000000000002:rule/mock" } }
+  mock_resource "aws_cloudwatch_log_group" { defaults = { arn = "arn:aws:logs:us-east-1:000000000002:log-group:/aws/lambda/honua-gate-reaper" } }
+}
+mock_provider "archive" {}
+variables {
+  member_account_id   = format("%012d", 2)
+  lane_principal_arns = [format("arn:aws:iam::%s:role/GateOperator", format("%012d", 1))]
+}
+override_resource {
+  override_during = plan
+  target          = aws_iam_role.release_actions
+  values          = { arn = "arn:aws:iam::000000000002:role/HonuaGateReleaseActions" }
+}
+override_resource {
+  override_during = plan
+  target          = aws_iam_role.lane
+  values          = { arn = "arn:aws:iam::000000000002:role/HonuaGateLane" }
+}
+override_resource {
+  override_during = plan
+  target          = aws_iam_role.leftover_list
+  values          = { arn = "arn:aws:iam::000000000002:role/HonuaGateLeftoverList" }
+}
+
+run "only_the_release_role_assumes_the_list_role" {
+  command = plan
+  assert {
+    condition = jsondecode(aws_iam_role.leftover_list.assume_role_policy) == {
+      Version = "2012-10-17"
+      Statement = [{
+        Effect    = "Allow"
+        Action    = "sts:AssumeRole"
+        Principal = { AWS = "arn:aws:iam::000000000002:role/HonuaGateReleaseActions" }
+      }]
+    }
+    error_message = "Only the release producer role may assume the list role; lane hosts may not."
+  }
+  assert {
+    condition = (aws_iam_role.leftover_list.name == "HonuaGateLeftoverList" && aws_iam_role.leftover_list.max_session_duration == 3600 &&
+    output.leftover_list_role_arn == aws_iam_role.leftover_list.arn)
+    error_message = "The list role is exported and keeps the one-hour limit of a chained session."
+  }
+}
+
+run "list_role_only_reads" {
+  command = plan
+  assert {
+    condition = jsondecode(aws_iam_role_policy.leftover_list.policy) == {
+      Version = "2012-10-17"
+      Statement = [
+        {
+          Sid      = "ReadLeftoverMetadata"
+          Effect   = "Allow"
+          Resource = "*"
+          Action = [
+            "cloudformation:ListStacks",
+            "cloudformation:DescribeStacks",
+            "rds:DescribeDBSnapshots",
+            "rds:DescribeDBInstances",
+            "backup:ListBackupVaults",
+            "s3:ListAllMyBuckets",
+            "s3:GetBucketTagging",
+            "s3:GetBucketObjectLockConfiguration",
+            "s3:GetEncryptionConfiguration",
+            "logs:DescribeLogGroups",
+            "ssm:DescribeParameters",
+            "secretsmanager:ListSecrets",
+            "kms:ListAliases",
+            "iam:ListRoles",
+            "cloudtrail:DescribeTrails",
+            "config:DescribeConfigurationRecorders",
+            "config:DescribeDeliveryChannels",
+            "tag:GetResources"
+          ]
+        },
+        {
+          Sid    = "ReadNamedLeftovers"
+          Effect = "Allow"
+          Action = [
+            "cloudformation:ListStackResources",
+            "cloudformation:GetTemplate",
+            "backup:ListRecoveryPointsByBackupVault",
+            "backup:ListTags",
+            "logs:ListTagsForResource",
+            "ssm:ListTagsForResource",
+            "cognito-idp:DescribeUserPool",
+            "kms:DescribeKey",
+            "kms:ListResourceTags",
+            "iam:GetRole"
+          ]
+          Resource = [
+            "arn:aws:cloudformation:us-east-1:000000000002:stack/*",
+            "arn:aws:backup:us-east-1:000000000002:backup-vault:*",
+            "arn:aws:logs:us-east-1:000000000002:log-group:*",
+            "arn:aws:ssm:us-east-1:000000000002:parameter/*",
+            "arn:aws:cognito-idp:us-east-1:000000000002:userpool/*",
+            "arn:aws:kms:us-east-1:000000000002:key/*",
+            "arn:aws:iam::000000000002:role/*"
+          ]
+        },
+        {
+          Sid      = "MeasureGateBuckets"
+          Effect   = "Allow"
+          Action   = "s3:ListBucketVersions"
+          Resource = "arn:aws:s3:::honua-gate-*"
+        }
+      ]
+    }
+    error_message = "The list role gets exactly the reads of list mode: no write, no secret value, object or log content."
+  }
+  assert {
+    condition     = length(aws_iam_role_policy.leftover_list.policy) <= 10240
+    error_message = "The inline policies of a role together may have at most 10,240 characters."
+  }
+}
+
+run "release_role_assumes_only_the_lane_and_list_roles" {
+  command = plan
+  assert {
+    condition = flatten([for policy in [aws_iam_role_policy.release_actions.policy, aws_iam_role_policy.assume_leftover_list.policy] : jsondecode(policy).Statement]) == [
+      { Effect = "Allow", Action = "sts:AssumeRole", Resource = "arn:aws:iam::000000000002:role/HonuaGateLane" },
+      { Effect = "Allow", Action = "sts:AssumeRole", Resource = "arn:aws:iam::000000000002:role/HonuaGateLeftoverList" }
+    ]
+    error_message = "The release producer role may assume the lane role and the list role and do nothing else."
+  }
+  assert {
+    condition     = length(flatten([for file in fileset(path.module, "*.tf") : regexall("role\\s*=\\s*aws_iam_role\\.release_actions\\b", file("${path.module}/${file}"))])) == 2
+    error_message = "The release producer role has only the two policies checked above."
+  }
+  assert {
+    condition     = toset(flatten([for file in fileset(path.module, "*.tf") : regexall("HonuaGateLeftover\\w*", file("${path.module}/${file}"))])) == toset(["HonuaGateLeftoverList"])
+    error_message = "No role may delete leftovers: the deletion list is not approved."
+  }
+}
+
+run "reaper_cannot_delete_templates" {
+  command = plan
+  assert {
+    condition = [for statement in jsondecode(aws_iam_role_policy.reaper.policy).Statement : statement
+      if statement.Effect == "Deny" && contains(flatten([statement.Resource]), "arn:aws:s3:::honua-gate-templates-000000000002")] == [{
+        Effect = "Deny"
+        Action = ["s3:DeleteBucket", "s3:DeleteObject", "s3:DeleteObjectVersion"]
+        Resource = [
+          "arn:aws:s3:::honua-gate-templates-000000000002",
+          "arn:aws:s3:::honua-gate-templates-000000000002/*"
+        ]
+    }]
+    error_message = "The reaper may delete honua-gate-* buckets, but never the template bucket or its objects."
+  }
+  assert {
+    condition     = length(aws_iam_role_policy.reaper.policy) <= 10240
+    error_message = "The inline policies of a role together may have at most 10,240 characters."
+  }
+}
