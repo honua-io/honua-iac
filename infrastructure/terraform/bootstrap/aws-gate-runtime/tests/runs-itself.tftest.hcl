@@ -287,7 +287,7 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
           Action = ["cloudwatch:DescribeAlarms", "logs:FilterLogEvents", "ssm:GetParameter", "s3:GetObject"]
           Resource = [
             "arn:aws:cloudwatch:us-east-1:000000000002:alarm:*",
-            "arn:aws:logs:us-east-1:000000000002:log-group:/honua/honua-gate-*",
+            "arn:aws:logs:us-east-1:000000000002:log-group:/honua/honua-gate-*/*/server*",
             "arn:aws:ssm:us-east-1:000000000002:parameter/honua/honua-gate-*/watchdog/*",
             "arn:aws:s3:::honua-gate-templates-000000000002/templates/*/ephemeral-test-stack.yaml"
           ]

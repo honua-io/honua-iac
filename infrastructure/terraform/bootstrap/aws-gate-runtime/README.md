@@ -969,7 +969,7 @@ Its trust policy pins `aud` (`sts.amazonaws.com`), `sub`
 and `honua-io/honua-release/.github/workflows/live-failure-suite.yml@refs/heads/trunk`)
 with `StringEquals`.
 
-It may read log events (`logs:FilterLogEvents`) only in `/honua/honua-gate-*`, the
+It may read log events (`logs:FilterLogEvents`) only in `/honua/honua-gate-*/*/server`, the
 server log groups of gate stacks, for the evidence of the live failure suite.
 
 Every mutating permission (CloudFormation change-set updates, ECS task stops,

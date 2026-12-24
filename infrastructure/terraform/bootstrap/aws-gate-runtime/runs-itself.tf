@@ -112,7 +112,7 @@ locals {
         Action = ["cloudwatch:DescribeAlarms", "logs:FilterLogEvents", "ssm:GetParameter", "s3:GetObject"]
         Resource = [
           "arn:aws:cloudwatch:us-east-1:${var.member_account_id}:alarm:*",
-          "arn:aws:logs:us-east-1:${var.member_account_id}:log-group:/honua/honua-gate-*",
+          "arn:aws:logs:us-east-1:${var.member_account_id}:log-group:/honua/honua-gate-*/*/server*",
           local.watchdog_parameters,
           "${local.template_objects}/ephemeral-test-stack.yaml"
         ]
