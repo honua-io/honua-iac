@@ -63,6 +63,8 @@ run "lane_recovery_calls_reach_only_gate_names" {
       { action = "rds:RestoreDBInstanceFromDBSnapshot", arn = "arn:aws:rds:us-east-1:000000000002:subgrp:default", allowed = false },
       { action = "rds:RestoreDBInstanceFromDBSnapshot", arn = "arn:aws:rds:us-east-1:000000000002:snapshot:awsbackup:job-0123abcd", allowed = false },
       { action = "rds:RestoreDBInstanceFromDBSnapshot", arn = "arn:aws:rds:us-east-1:000000000003:snapshot:honua-gate-x-snap-0123abcd", allowed = false },
+      { action = "cloudformation:CancelUpdateStack", arn = "arn:aws:cloudformation:us-east-1:000000000002:stack/honua-gate-udr-1/guid", allowed = true },
+      { action = "cloudformation:CancelUpdateStack", arn = "arn:aws:cloudformation:us-east-1:000000000002:stack/production/guid", allowed = false },
       { action = "rds:DeleteDBInstance", arn = "arn:aws:rds:us-east-1:000000000002:db:honua-gate-udr-1-database-abc-rst-0123abcd", allowed = true },
       { action = "rds:DeleteDBInstance", arn = "arn:aws:rds:us-east-1:000000000002:db:honua-gate-udr-1-database-abc", allowed = false },
       { action = "rds:ModifyDBInstance", arn = "arn:aws:rds:us-east-1:000000000002:db:honua-gate-udr-1-database-abc", allowed = false },
@@ -98,6 +100,12 @@ run "lane_recovery_statements_are_exact" {
   # resource or lost condition fails here.
   assert {
     condition = alltrue([for sid, expected in {
+      CancelGateUpdate = {
+        Effect    = "Allow"
+        Action    = ["cloudformation:CancelUpdateStack"]
+        Resource  = ["arn:aws:cloudformation:us-east-1:000000000002:stack/honua-gate-*/*"]
+        Condition = {}
+      }
       DeleteRetainedTrail = {
         Effect    = "Allow"
         Action    = ["cloudtrail:DeleteTrail"]
@@ -193,7 +201,7 @@ run "lane_recovery_statements_are_exact" {
     error_message = "A recovery statement of the lane policy differs from its reviewed grant."
   }
   assert {
-    condition     = length(local.lane_recovery_statements) == 15
+    condition     = length(local.lane_recovery_statements) == 16
     error_message = "A new recovery statement needs its own expected value above."
   }
   assert {
@@ -201,7 +209,7 @@ run "lane_recovery_statements_are_exact" {
       for own in jsondecode(aws_iam_role_policy.lane.policy).Statement : jsonencode(own)
       ], jsonencode(statement))] == [jsonencode({
       Effect    = "Allow"
-      Action    = sort(["cloudtrail:DeleteTrail", "s3:ListBucketVersions", "s3:DeleteBucket", "s3:DeleteObject", "s3:DeleteObjectVersion", "cloudformation:*ChangeSet", "rds:DescribeDBSnapshots", "rds:DescribeDBInstances", "rds:CreateDBSnapshot", "rds:DeleteDBSnapshot", "rds:RestoreDBInstanceFromDBSnapshot", "rds:DeleteDBInstance", "kms:DescribeKey", "kms:CreateGrant"])
+      Action    = sort(["cloudtrail:DeleteTrail", "s3:ListBucketVersions", "s3:DeleteBucket", "s3:DeleteObject", "s3:DeleteObjectVersion", "cloudformation:*ChangeSet", "cloudformation:CancelUp*", "rds:DescribeDBSnapshots", "rds:DescribeDBInstances", "rds:*teDBSnapshot", "rds:RestoreDBInstanceFromDBSnapshot", "rds:DeleteDBInstance", "kms:DescribeKey", "kms:CreateGrant"])
       Resource  = sort(["arn:aws:cloudtrail:us-east-1:000000000002:trail/honua-protection-*", "arn:aws:s3:::honua-gate-*-protectiontrailbucket-*", "arn:aws:cloudformation:us-east-1:000000000002:stack/honua-gate-*/*", "arn:aws:rds:us-east-1:000000000002:*:honua-gate-*", "arn:aws:rds:us-east-1:000000000002:?g:default*", "arn:aws:kms:us-east-1:000000000002:key/*"])
       Condition = {}
     })]

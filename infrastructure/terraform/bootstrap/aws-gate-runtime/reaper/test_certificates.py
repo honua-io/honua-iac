@@ -34,7 +34,9 @@ class CertificateTests(unittest.TestCase):
         self.cf, self.acm = Mock(), Mock()
         self.stacks = [{'StackId': 'live-id', 'StackName': 'honua-gate-live', 'StackStatus': 'UPDATE_COMPLETE'},
                        {'StackId': 'gone-id', 'StackName': 'honua-gate-gone', 'StackStatus': 'DELETE_COMPLETE'}]
-        self.live_resources = [{'ResourceType': handler.CERT_TYPE, 'PhysicalResourceId': LIVE_ARN}]
+        self.live_resources = [{'ResourceType': 'AWS::CertificateManager::Certificate', 'PhysicalResourceId': LIVE_ARN}]
+        self.live_parameters = []
+        self.cf.describe_stacks.side_effect = lambda StackName: {'Stacks': [{'Parameters': self.live_parameters}]}
         self.summaries = [summary(), summary(LIVE_ARN)]
         self.cf.get_paginator.side_effect = lambda operation: Mock(paginate=Mock(side_effect=self.cf_pages(operation)))
         self.acm.get_paginator.return_value.paginate.side_effect = lambda **kw: [
@@ -63,6 +65,12 @@ class CertificateTests(unittest.TestCase):
         self.acm.describe_certificate.assert_called_once_with(CertificateArn=ARN)
         includes = self.acm.get_paginator.return_value.paginate.call_args.kwargs['Includes']
         self.assertIn('EC_prime256v1', includes['keyTypes'])
+
+    def test_a_live_stack_with_another_name_keeps_a_certificate_it_borrows(self):
+        self.stacks[0]['StackName'] = 'production'
+        self.live_parameters = [{'ParameterKey': 'CertificateArns', 'ParameterValue': f'other,{ARN}'}]
+        self.assertEqual(self.run_cleanup(dry_run=False)['certificates'], 0)
+        self.acm.delete_certificate.assert_not_called()
 
     def test_no_gate_domain_reads_nothing(self):
         self.assertEqual(self.run_cleanup(domain='')['certificates'], 0)

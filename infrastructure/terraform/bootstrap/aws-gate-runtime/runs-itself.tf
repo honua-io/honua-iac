@@ -35,13 +35,6 @@ locals {
         }
       },
       {
-        # The same script names the test stack's own template by its S3 URL.
-        Sid      = "ReadGateTestStackTemplate"
-        Effect   = "Allow"
-        Action   = "s3:GetObject"
-        Resource = "${local.template_objects}/ephemeral-test-stack.yaml"
-      },
-      {
         Sid       = "PassGateCfnRole"
         Effect    = "Allow"
         Action    = "iam:PassRole"
@@ -94,12 +87,6 @@ locals {
         Resource = "arn:aws:rds:us-east-1:${var.member_account_id}:db:honua-gate-*"
       },
       {
-        Sid      = "GateWatchdogState"
-        Effect   = "Allow"
-        Action   = ["ssm:GetParameter"]
-        Resource = local.watchdog_parameters
-      },
-      {
         # Product queues are only inspected for depth.
         Sid    = "GateNotifications"
         Effect = "Allow"
@@ -117,12 +104,18 @@ locals {
         Resource = "arn:aws:sqs:us-east-1:${var.member_account_id}:honua-gate-*-tap"
       },
       {
-        # DescribeAlarms with CompositeAlarm (needed for OpsAlarmSiteDown) evaluates against alarm:* in CloudWatch;
-        # mutating SetAlarmState and alarm history remain strictly fenced to honua-gate-*.
-        Sid      = "GateAlarmReads"
-        Effect   = "Allow"
-        Action   = ["cloudwatch:DescribeAlarms"]
-        Resource = "arn:aws:cloudwatch:us-east-1:${var.member_account_id}:alarm:*"
+        # Each action reads only the one resource type listed for it, so a single statement grants no more than four and
+        # keeps the managed boundary within its quota. DescribeAlarms with CompositeAlarm (needed for OpsAlarmSiteDown)
+        # evaluates against alarm:* in CloudWatch; SetAlarmState and alarm history remain fenced to honua-gate-*.
+        Sid    = "GateScopedReads"
+        Effect = "Allow"
+        Action = ["cloudwatch:DescribeAlarms", "logs:FilterLogEvents", "ssm:GetParameter", "s3:GetObject"]
+        Resource = [
+          "arn:aws:cloudwatch:us-east-1:${var.member_account_id}:alarm:*",
+          "arn:aws:logs:us-east-1:${var.member_account_id}:log-group:/honua/honua-gate-*/*/server*",
+          local.watchdog_parameters,
+          "${local.template_objects}/ephemeral-test-stack.yaml"
+        ]
       },
       {
         Sid      = "GateAlarms"
