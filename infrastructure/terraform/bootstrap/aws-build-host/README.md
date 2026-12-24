@@ -182,13 +182,14 @@ group `honua-server-gate`, which only `gate_runner_repository` can use.
   - `/etc/needrestart/conf.d/honua.conf` stops it from restarting any `honua-*` service, on
     this host and the light host. A runner loads the new library when it starts after its
     current job.
-  - Docker and containerd are restarted only while the quiet window's hold exists. The runners
-    use their own rootless Docker; the host's Docker serves lane builds and benchmarks.
-  - `apt-daily-upgrade.timer` runs at 13:05 UTC, inside the quiet window. Benchmarks that use
-    the host's Docker must finish by then. A missed run is made up when the timer next starts;
-    outside the window it leaves Docker alone.
-  - An upgrade installed outside the window lists Docker as needing a restart instead. Check
-    with `sudo needrestart -r l`.
+  - The host's Docker and containerd, which serve lane builds and benchmarks, are restarted only
+    inside the quiet window and only while no container or Docker client is running. The runners
+    use their own rootless Docker.
+  - `apt-daily-upgrade.timer` runs at 13:05 UTC, inside the quiet window. Benchmarks must finish
+    by then, although the window's status still says `open` until 13:15. A missed run is made up
+    when the timer next starts; outside the window it leaves Docker alone.
+  - When Docker was busy or the window closed, it keeps the old library until a later upgrade.
+    Check with `sudo needrestart -r l`.
 
 One-time setup before enabling:
 

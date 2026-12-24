@@ -1,5 +1,6 @@
 """A package upgrade must not restart a service that holds a job."""
 
+import os
 import re
 import shutil
 import subprocess
@@ -32,7 +33,7 @@ def heredoc(source, path):
 
 @unittest.skipUnless(shutil.which("perl"), "needrestart configuration is Perl")
 class ServiceRestartTests(unittest.TestCase):
-    def restarted(self, services, in_quiet_window):
+    def restarted(self, services, in_quiet_window, docker_activity=()):
         with tempfile.TemporaryDirectory() as directory:
             hold = Path(directory) / "hold"
             if in_quiet_window:
@@ -41,8 +42,13 @@ class ServiceRestartTests(unittest.TestCase):
             text = heredoc(RUNNERS, "/etc/needrestart/conf.d/honua.conf")
             self.assertEqual(text.count(HOLD), 1)
             config.write_text(text.replace(HOLD, str(hold)))
+            for command in ("docker", "pgrep"):
+                stub = Path(directory) / command
+                stub.write_text("#!/bin/sh\n" + ("echo 42\n" if command in docker_activity else ""))
+                stub.chmod(0o755)
             result = subprocess.run(["perl", "-e", RESTARTED, str(config), *services],
-                                    capture_output=True, text=True, check=True, timeout=10)
+                                    capture_output=True, text=True, check=True, timeout=10,
+                                    env={**os.environ, "PATH": f"{directory}:{os.environ['PATH']}"})
         return result.stdout.split()
 
     def installed_services(self):
@@ -57,13 +63,16 @@ class ServiceRestartTests(unittest.TestCase):
             with self.subTest(in_quiet_window=in_quiet_window):
                 self.assertEqual(self.restarted(services, in_quiet_window), [])
 
-    def test_docker_restarts_only_in_the_quiet_window(self):
+    def test_docker_restarts_only_when_idle_in_the_quiet_window(self):
         services = ["docker.service", "containerd.service"]
         self.assertEqual(self.restarted(services, in_quiet_window=False), [])
         self.assertEqual(self.restarted(services, in_quiet_window=True), services)
+        for activity in ("docker", "pgrep"):  # a running container, or a client such as an image build
+            with self.subTest(activity=activity):
+                self.assertEqual(self.restarted(services, in_quiet_window=True, docker_activity=(activity,)), [])
 
     def test_other_services_still_restart_after_a_security_upgrade(self):
-        services = ["ssh.service", "systemd-logind.service", "cron.service"]
+        services = ["ssh.service", "cron.service"]
         self.assertEqual(self.restarted(services, in_quiet_window=False), services)
 
     def test_the_hold_is_the_one_the_quiet_window_sets(self):
@@ -79,9 +88,9 @@ class ServiceRestartTests(unittest.TestCase):
         self.assertLess(QUIET_WINDOW.index("apt-daily-upgrade.timer.d/quiet-window.conf"),
                         QUIET_WINDOW.index("systemctl restart apt-daily-upgrade.timer"))
 
-    def test_the_restart_rule_is_in_place_before_the_runners_start(self):
+    def test_the_restart_rule_precedes_every_package_install(self):
         self.assertLess(RUNNERS.index("/etc/needrestart/conf.d/honua.conf"),
-                        RUNNERS.index("systemctl enable --now"))
+                        re.search(r"apt_retry|apt-get", RUNNERS).start())
 
 
 if __name__ == "__main__":

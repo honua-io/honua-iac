@@ -4,6 +4,18 @@
 # metadata and a just-in-time registration valid for exactly one job; after the job its
 # home is emptied. Rerunning this script on a provisioned host adds missing runners and
 # applies changed limits without restarting running ones.
+
+# After a library upgrade needrestart restarts every service that uses the library. Ours would lose
+# their jobs, and each runner starts anew after its job anyway. A Docker restart stops the host's
+# containers and builds, so it waits until Docker is idle in the quiet window, when unattended
+# upgrades run. Ubuntu's own rule for ^docker never restarts it; the same key replaces that rule.
+# Written before this script installs any package.
+install -d /etc/needrestart/conf.d
+cat > /etc/needrestart/conf.d/honua.conf <<'NEEDRESTART'
+$nrconf{override_rc}{qr(^honua-)} = 0;
+$nrconf{override_rc}{$_} = -e '/run/honua-quiet-window.hold' && !qx(docker ps -q; pgrep -x "docker|docker-buildx|docker-compose") for qr(^docker), qr(^containerd);
+NEEDRESTART
+
 gate_config=/etc/honua-gate-runner.json
 gate() { jq -r ".$1" "$gate_config"; }
 
@@ -699,16 +711,6 @@ runner_resource_environment() {
     ([1, (.cpu_quota_percent / 100 | floor)] | max) as $threads |
     "[Service]\nEnvironment=\"CODEQL_RAM=\($ram)\" \"CODEQL_THREADS=\($threads)\""' "$gate_config"
 }
-
-# After a library upgrade needrestart restarts every service that uses the library. Ours would lose
-# their jobs, and each runner starts anew after its job anyway. A Docker restart stops the host's
-# containers, so it waits for the quiet window, where unattended upgrades run. Ubuntu's own rule
-# for ^docker never restarts it; the same key replaces that rule.
-install -d /etc/needrestart/conf.d
-cat > /etc/needrestart/conf.d/honua.conf <<'NEEDRESTART'
-$nrconf{override_rc}{qr(^honua-)} = 0;
-$nrconf{override_rc}{$_} = -e '/run/honua-quiet-window.hold' for qr(^docker), qr(^containerd);
-NEEDRESTART
 
 limits='"[Slice]\nCPUQuota=\(.cpu_quota_percent)%\nMemoryMax=\(.memory_max_gib)G"'
 if jq -e .trunk_full_pool "$gate_config" > /dev/null; then
