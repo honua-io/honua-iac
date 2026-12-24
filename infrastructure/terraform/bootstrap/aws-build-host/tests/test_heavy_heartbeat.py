@@ -72,8 +72,24 @@ class HeavyHeartbeatTests(unittest.TestCase):
                 payload = self.publish({'runners': runners, **overrides})
                 self.assertEqual(payload['idle'], gate_idle)
                 self.assertEqual(payload['heavy'], {'version': 1, 'idle': heavy_idle})
+                self.assertEqual(payload['trunk_full'], {'version': 1, 'idle': 0})
                 self.assertEqual(payload['instance'], 'i-current')
                 self.assertIsInstance(payload['at'], int)
+
+    def test_trunk_full_pool_is_counted_apart_and_leaves_heavy_capacity_alone(self):
+        runners = [{'pool': 'gate', 'labels': ['honua-build']}] * 2 + [
+            {'pool': 'heavy', 'labels': ['honua-heavy']}] * 8 + [
+            {'pool': 'trunk-full', 'labels': ['honua-trunk-full']}] * 12
+        everyone = ' '.join(str(index) for index in range(1, 23))
+        cases = [({}, 2, 8, 12), ({'workers': '11 22'}, 2, 8, 10), ({'workers': '3'}, 2, 7, 12),
+                 ({'offline': '11 12 13'}, 2, 8, 9), ({'listeners': '1 2 3'}, 2, 1, 0),
+                 ({'probe_errors': 'Runner.Worker'}, 2, 0, 0)]
+        for overrides, gate_idle, heavy_idle, trunk_full_idle in cases:
+            with self.subTest(overrides=overrides):
+                payload = self.publish({'runners': runners, 'listeners': everyone, **overrides})
+                self.assertEqual(payload['idle'], gate_idle)
+                self.assertEqual(payload['heavy'], {'version': 1, 'idle': heavy_idle})
+                self.assertEqual(payload['trunk_full'], {'version': 1, 'idle': trunk_full_idle})
 
 
 if __name__ == '__main__':

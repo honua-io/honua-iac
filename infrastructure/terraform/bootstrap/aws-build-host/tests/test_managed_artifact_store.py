@@ -131,13 +131,23 @@ class ManagedArtifactStoreTests(unittest.TestCase):
         runner = (MODULE / "install-gate-runner.sh").read_text()
         environment = re.search(r"<<'ENVIRONMENT'\n(.*?)\nENVIRONMENT\n", runner, re.S).group(1)
         self.assertIn("export HONUA_MANAGED_ARTIFACT_LOCAL_STORE=/var/lib/honua-managed-artifacts", environment)
-        self.assertIn("[[ ! -d /var/lib/honua-managed-artifacts ]]", environment)
+        self.assertIn("[[ ! -w /var/lib/honua-managed-artifacts ]]", environment)
         self.assertIn('local.bootstrap_scripts["install-managed-artifact-store.sh"]', (MODULE / "gate-runner.tf").read_text())
         self.assertRegex((MODULE / "main.tf").read_text(), r'bootstrap_scripts = \{ for name in \[[^\]]*"install-managed-artifact-store\.sh"')
         self.assertIn("--gid 70101", TEXT)
         self.assertIn("ProtectSystem=strict", TEXT)
         self.assertIn("NoNewPrivileges=yes", TEXT)
         self.assertIn("KillMode=control-group", TEXT)
+
+    def test_trunk_full_runners_are_never_members_of_the_store_group(self):
+        self.config.write_text(json.dumps({"runners": [{"pool": pool} for pool in ("gate", "heavy", "trunk-full")]}))
+        command = next(line for line in TEXT.splitlines() if line.startswith("gpasswd "))
+        result = subprocess.run(
+            ["/bin/bash", "-c", 'group=store; gpasswd() { printf "%s\\n" "$@"; }\n' +
+             command.replace("/etc/honua-gate-runner.json", str(self.config))],
+            capture_output=True, text=True, check=True, timeout=5)
+        self.assertEqual(result.stdout.splitlines(), ["-M", "gate-runner-1,gate-runner-2", "store"])
+        self.assertNotIn("usermod", TEXT)
 
 
 if __name__ == "__main__":

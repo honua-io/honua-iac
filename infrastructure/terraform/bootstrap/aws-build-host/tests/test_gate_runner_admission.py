@@ -225,6 +225,34 @@ class JobAdmissionTests(unittest.TestCase):
         self.assertNotIn("do-not-print", result.stdout + result.stderr)
         self.assertNotIn("someone/", result.stdout + result.stderr)
 
+    def admit_on_trunk_pool(self, name, ref, event=None):
+        # The cgroup path is the kernel's; everything else is the installed hook.
+        cgroup = self.root / "cgroup"
+        cgroup.write_text("0::/trunkfull.slice/trunkfull-1011.slice/honua-gate-runner@11.service\n")
+        self.hook.write_text(embedded("ADMIT").replace("/proc/self/cgroup", str(cgroup)))
+        overrides = {key: value for key, value in {"GITHUB_EVENT_NAME": name, "GITHUB_REF": ref}.items() if value is not None}
+        return self.admit(event or {"repository": {"full_name": REPOSITORY}}, **overrides)
+
+    def test_trunk_full_pool_admits_scheduled_and_dispatched_trunk_runs(self):
+        for name in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=name):
+                self.assert_admitted(self.admit_on_trunk_pool(name, "refs/heads/trunk"))
+
+    def test_trunk_full_pool_refuses_every_other_event_and_ref(self):
+        own_pull_request = pull_request({"full_name": REPOSITORY})
+        for name, ref, event in (
+                ("pull_request", "refs/pull/1/merge", own_pull_request),
+                ("pull_request_target", "refs/heads/trunk", own_pull_request),
+                ("workflow_run", "refs/heads/trunk", None), ("push", "refs/heads/trunk", None),
+                ("workflow_dispatch", "refs/heads/topic", None), ("workflow_dispatch", "refs/tags/trunk", None),
+                ("schedule", "refs/heads/trunk-2", None), ("schedule", None, None), (None, "refs/heads/trunk", None)):
+            with self.subTest(event=name, ref=ref):
+                self.assert_refused(self.admit_on_trunk_pool(name, ref, event))
+
+    def test_other_pools_keep_admitting_their_own_pull_requests(self):
+        self.assert_admitted(self.admit(pull_request({"full_name": REPOSITORY}),
+                                        GITHUB_EVENT_NAME="pull_request", GITHUB_REF="refs/pull/1/merge"))
+
 
 class JobAdmissionWiringTests(unittest.TestCase):
     # A file that only root can change, in a directory that only root can change, stands in

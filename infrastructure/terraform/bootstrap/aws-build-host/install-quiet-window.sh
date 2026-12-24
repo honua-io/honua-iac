@@ -1,6 +1,6 @@
-# Nightly benchmark quiet window (founder, 21 Nov 2026): 12:00-13:15 UTC the gate and heavy
-# runners take no jobs, so benchmarks measure the code and not the CI load. Pools other than
-# gate and heavy are left alone. Installed after the runner services; rerunning converges.
+# Nightly benchmark quiet window (founder, 21 Nov 2026): 12:00-13:15 UTC the gate, heavy
+# and trunk full-run runners take no jobs, so benchmarks measure the code and not the CI load.
+# Other pools are left alone. Installed after the runner services; rerunning converges.
 cat > /usr/local/sbin/honua-quiet-window <<'QUIET'
 #!/bin/bash
 # honua-quiet-window drain|resume. drain: no runner restarts after its job; an idle runner is
@@ -12,7 +12,7 @@ status=/run/honua-quiet-window
 hold=/run/honua-quiet-window.hold
 start="${HONUA_QUIET_START:-12:00}" end="${HONUA_QUIET_END:-13:15}"
 wait_seconds="${HONUA_QUIET_WAIT_SECONDS:-1200}" poll="${HONUA_QUIET_POLL_SECONDS:-10}"
-indices=($(jq -r '.runners | to_entries[] | select(.value.pool == "gate" or .value.pool == "heavy") | .key + 1' "$config"))
+indices=($(jq -r '.runners | to_entries[] | select(.value.pool | IN("gate", "heavy", "trunk-full")) | .key + 1' "$config"))
 busy() { pgrep -u "gate-runner-$1" -x Runner.Worker > /dev/null; }
 deregistered() { /usr/local/sbin/honua-gate-runner-registration remove "$1" > /dev/null 2>&1; }
 report() {
@@ -70,7 +70,7 @@ for phase in drain resume; do
   if [[ "$phase" == drain ]]; then when='12:00:00'; args='drain'; else when='13:15:00'; args='resume'; fi
   cat > "/etc/systemd/system/honua-quiet-window-${phase}.service" <<SERVICE
 [Unit]
-Description=Benchmark quiet window: ${phase} the gate and heavy runners
+Description=Benchmark quiet window: ${phase} the build-host runners
 
 [Service]
 Type=oneshot
@@ -78,7 +78,7 @@ ExecStart=/usr/local/sbin/honua-quiet-window ${args}
 TimeoutStartSec=30min
 SERVICE
   if [[ "$phase" == resume ]]; then
-    sed -i '/^Description=/a Conflicts=honua-quiet-window-drain.service honua-quiet-window-boot.service\nAfter=honua-quiet-window-drain.service honua-quiet-window-boot.service' \
+    sed -i '/^\[Unit\]$/a Conflicts=honua-quiet-window-drain.service honua-quiet-window-boot.service\nAfter=honua-quiet-window-drain.service honua-quiet-window-boot.service' \
       "/etc/systemd/system/honua-quiet-window-${phase}.service"
   fi
   cat > "/etc/systemd/system/honua-quiet-window-${phase}.timer" <<TIMER

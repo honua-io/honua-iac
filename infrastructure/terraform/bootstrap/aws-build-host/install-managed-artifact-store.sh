@@ -4,7 +4,8 @@ group=honua-managed-artifacts
 root=/var/lib/honua-managed-artifacts
 unit=honua-managed-artifact-prune
 getent group "$group" | grep -q :70101: || { groupdel "$group" 2>/dev/null || true; groupadd --system --gid 70101 "$group"; }
-for index in $(seq 1 "$(jq -r .runner_count /etc/honua-gate-runner.json)"); do usermod -aG "$group" "gate-runner-${index}"; done
+# Pull request jobs write this store, so the trunk full-run runners stay out of it.
+gpasswd -M "$(jq -r '[.runners | to_entries[] | select(.value.pool != "trunk-full") | "gate-runner-\(.key + 1)"] | join(",")' /etc/honua-gate-runner.json)" "$group"
 install -d -o root -g "$group" -m 2770 "$root" "$root/blobs" "$root/runs"
 ! command -v setfacl > /dev/null || setfacl -R -m "g:${group}:rwx,d:g:${group}:rwx" "$root"
 file="$(mktemp "/usr/local/sbin/.${unit}.XXXXXX")"

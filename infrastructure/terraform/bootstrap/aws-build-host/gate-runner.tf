@@ -1,9 +1,10 @@
-# Ephemeral PR Gate and heavy test-shard runners on the lane build host. Everything here is
+# Ephemeral PR Gate, heavy test-shard and trunk full-run runners on the lane build host. Everything here is
 # absent unless gate_runner_enabled is true.
 
 locals {
   gate_runner_count = var.gate_runner_enabled ? 1 : 0
-  # Runner N is element N-1: PR Gate runners first, then heavy test-shard runners.
+  # Runner N is element N-1: PR Gate runners first, then heavy test-shard runners,
+  # then trunk full-run runners.
   build_host_runners = concat(
     [for _ in range(var.gate_runner_count) : {
       pool               = "gate"
@@ -24,12 +25,26 @@ locals {
       light_overflow    = index >= 2
       cpu_quota_percent = var.heavy_runner_cpu_quota_percent
       memory_max_gib    = var.heavy_runner_memory_max_gib
+    }],
+    [for _ in range(var.trunk_full_runner_count) : {
+      pool               = "trunk-full"
+      service_containers = true
+      group              = "honua-trunk-full"
+      # No generic self-hosted labels: only a job that names this pool can match it.
+      labels            = ["honua-trunk-full"]
+      light_overflow    = false
+      cpu_quota_percent = var.trunk_full_runner_cpu_quota_percent
+      memory_max_gib    = var.trunk_full_runner_memory_max_gib
     }]
   )
   gate_runner_host_config = {
-    region                   = var.region
-    org                      = split("/", var.gate_runner_repository)[0]
-    runners                  = local.build_host_runners
+    region  = var.region
+    org     = split("/", var.gate_runner_repository)[0]
+    runners = local.build_host_runners
+    trunk_full_pool = {
+      cpu_quota_percent = var.trunk_full_pool_cpu_quota_percent
+      memory_max_gib    = var.trunk_full_pool_memory_max_gib
+    }
     overflow_repository      = var.gate_runner_repository
     runner_count             = length(local.build_host_runners)
     min_free_disk_gib        = var.runner_min_free_disk_gib

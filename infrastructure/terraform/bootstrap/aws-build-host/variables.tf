@@ -152,6 +152,56 @@ variable "heavy_runner_memory_max_gib" {
   }
 }
 
+variable "trunk_full_runner_count" {
+  description = "Ephemeral runners that take only honua-server's trunk full CI run (label and runner group honua-trunk-full), added only when gate_runner_enabled is true. Requires the runner group described in the README."
+  type        = number
+  default     = 12
+  validation {
+    condition     = var.trunk_full_runner_count >= 0 && var.trunk_full_runner_count <= 12 && floor(var.trunk_full_runner_count) == var.trunk_full_runner_count
+    error_message = "trunk_full_runner_count must be an integer between 0 and 12."
+  }
+}
+
+variable "trunk_full_runner_cpu_quota_percent" {
+  description = "CPU ceiling per trunk full-run runner, including its Docker containers (100 = one vCPU). The pool ceiling below binds first when all twelve are busy."
+  type        = number
+  default     = 800
+  validation {
+    condition     = var.trunk_full_runner_cpu_quota_percent >= 100 && var.trunk_full_runner_cpu_quota_percent <= 1600
+    error_message = "trunk_full_runner_cpu_quota_percent must be between 100 and 1600."
+  }
+}
+
+variable "trunk_full_runner_memory_max_gib" {
+  description = "Memory ceiling per trunk full-run runner, including its Docker containers. The default matches a GitHub-hosted runner."
+  type        = number
+  default     = 16
+  validation {
+    condition     = var.trunk_full_runner_memory_max_gib >= 4 && var.trunk_full_runner_memory_max_gib <= 24
+    error_message = "trunk_full_runner_memory_max_gib must be between 4 and 24."
+  }
+}
+
+variable "trunk_full_pool_cpu_quota_percent" {
+  description = "CPU ceiling for all trunk full-run runners together (100 = one vCPU). The default, 48 vCPUs, leaves 80 of a 128-vCPU host to lane builds and the other runners."
+  type        = number
+  default     = 4800
+  validation {
+    condition     = var.trunk_full_pool_cpu_quota_percent >= 400 && var.trunk_full_pool_cpu_quota_percent <= 9600
+    error_message = "trunk_full_pool_cpu_quota_percent must be between 400 and 9600."
+  }
+}
+
+variable "trunk_full_pool_memory_max_gib" {
+  description = "Memory ceiling for all trunk full-run runners together. The default leaves about 103 GiB of a 247 GiB host to lane builds and the other runners."
+  type        = number
+  default     = 144
+  validation {
+    condition     = var.trunk_full_pool_memory_max_gib >= 16 && var.trunk_full_pool_memory_max_gib <= 192
+    error_message = "trunk_full_pool_memory_max_gib must be between 16 and 192."
+  }
+}
+
 variable "runner_min_free_disk_gib" {
   description = "A runner takes its next job only while the root volume has at least this much free space; lane builds share the disk."
   type        = number

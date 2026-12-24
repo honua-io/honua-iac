@@ -60,9 +60,9 @@ fi
 cat > /usr/local/bin/honua-gate-dockerd <<'DOCKERD'
 #!/bin/bash
 set -euo pipefail
-pool_first=20000
+pool_first=13856
 ports_per_runner=768
-runner_limit=16
+runner_limit=24
 pool_last=$((pool_first + ports_per_runner * runner_limit - 1))
 if [[ "${1:-}" == --check-host ]]; then
   read -r first last < /proc/sys/net/ipv4/ip_local_port_range
@@ -73,8 +73,8 @@ if [[ "${1:-}" == --check-host ]]; then
   exit 0
 fi
 index="${HONUA_RUNNER_INDEX:-}"
-if [[ ! "$index" =~ ^([1-9]|1[0-6])$ || "${_DOCKERD_ROOTLESS_CHILD:-}" != 1 ]]; then
-  echo 'Expected a rootless child and runner index 1-16.' >&2
+if [[ ! "$index" =~ ^([1-9]|1[0-9]|2[0-4])$ || "${_DOCKERD_ROOTLESS_CHILD:-}" != 1 ]]; then
+  echo 'Expected a rootless child and runner index 1-24.' >&2
   exit 1
 fi
 # The kernel denies this unprivileged user namespace access to host network sysctls.
@@ -84,7 +84,8 @@ if [[ "${DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS:-}" != false ||
   echo 'Expected a rootless user mapping and attached child network namespace.' >&2
   exit 1
 fi
-first=$((pool_first + (index - 1) * ports_per_runner))
+# Runners 1-16 keep 20000-32287, the ranges their running daemons already use; 17-24 sit below them.
+first=$((pool_first + (index + 7) % runner_limit * ports_per_runner))
 last=$((first + ports_per_runner - 1))
 sysctl -q -w "net.ipv4.ip_local_port_range=${first} ${last}"
 read -r actual_first actual_last < /proc/sys/net/ipv4/ip_local_port_range
@@ -370,7 +371,8 @@ admit_file="$(mktemp /usr/local/bin/.honua-gate-runner-admit.XXXXXX)"
 cat > "$admit_file" <<'ADMIT'
 #!/bin/bash
 # Admits a job only when its event comes from the repository that owns the run. The event
-# and the repository name are written by the runner from GitHub's job message.
+# and the repository name are written by the runner from GitHub's job message. A runner of the
+# trunk full-run pool also admits only a scheduled or dispatched run on trunk.
 set -euo pipefail
 trap '' HUP INT QUIT TERM
 # A failed hook only marks the job failed. Any exit other than admission therefore ends the
@@ -378,12 +380,17 @@ trap '' HUP INT QUIT TERM
 # for this one job and its service starts again with a new registration.
 trap '[[ $? -eq 0 || $PPID -le 1 ]] || kill -KILL "$PPID"' EXIT
 refuse() {
-  echo "::error::This runner runs only jobs whose source is the repository that owns the run ($1)."
+  echo "::error::This runner refuses the job: $1."
   # The job log ends with the worker, so the host journal keeps the reason.
   /usr/bin/timeout 2 /usr/bin/logger -t honua-gate-runner-admit "refused a job: $1" || true
   exit 1
 }
 [[ -n "${GITHUB_REPOSITORY:-}" ]] || refuse "the repository is unknown"
+# The kernel names the runner's own slice, so a job's environment cannot hide its pool.
+if [[ "$(< /proc/self/cgroup)" == */trunkfull.slice/* ]]; then
+  [[ "${GITHUB_REF:-}" == refs/heads/trunk && "${GITHUB_EVENT_NAME:-}" =~ ^(schedule|workflow_dispatch)$ ]] ||
+    refuse "it is not a scheduled or dispatched run on trunk"
+fi
 [[ -r "${GITHUB_EVENT_PATH:-}" ]] || refuse "the event is unreadable"
 command -p jq -e -s --arg repository "$GITHUB_REPOSITORY" '
   def own: type == "string" and ascii_downcase == ($repository | ascii_downcase);
@@ -391,7 +398,7 @@ command -p jq -e -s --arg repository "$GITHUB_REPOSITORY" '
   length == 1 and (.[0] | type == "object"
     and (.pull_request | from_repository(.head.repo.full_name))
     and (.workflow_run | from_repository(.head_repository.full_name)))
-' "$GITHUB_EVENT_PATH" > /dev/null 2>&1 || refuse "the event has another source or cannot be read"
+' "$GITHUB_EVENT_PATH" > /dev/null 2>&1 || refuse "its source is not the repository that owns the run, or cannot be read"
 ADMIT
 chmod 0755 "$admit_file"
 mv -f "$admit_file" /usr/local/bin/honua-gate-runner-admit.sh
@@ -434,8 +441,9 @@ export PATH="${HOME}/.venv/bin:${HOME}/.dotnet:${HOME}/.local/bin:${PATH}"
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC DOTNET_CLI_TELEMETRY_OPTOUT=1
 # Shared and read-only (install-nuget-fallback.sh); job setup resolves its current generation.
 export HONUA_NUGET_FALLBACK=/var/lib/honua-nuget-fallback/current
-# Shared host-local managed test artifact store (install-managed-artifact-store.sh); absent on light hosts.
-[[ ! -d /var/lib/honua-managed-artifacts ]] || export HONUA_MANAGED_ARTIFACT_LOCAL_STORE=/var/lib/honua-managed-artifacts
+# Shared host-local managed test artifact store (install-managed-artifact-store.sh); absent on light hosts
+# and closed to the trunk full-run pool.
+[[ ! -w /var/lib/honua-managed-artifacts ]] || export HONUA_MANAGED_ARTIFACT_LOCAL_STORE=/var/lib/honua-managed-artifacts
 ENVIRONMENT
 chmod 0644 /etc/honua-gate-runner-env
 
@@ -477,36 +485,39 @@ for index in $(jq -r '.runners | to_entries[] | select(.value.pool == "gate" or 
     idle=$((idle + 1))
   fi
 done
-heavy_worker_absent() {
+worker_absent() {
   local status=0
   pgrep -u "$1" -x Runner.Worker > /dev/null || status=$?
   [[ "$status" == 1 ]]
 }
-heavy_idle_count() {
-  local indices index user count=0
-  jq -e '
-    .runners | select(type == "array" and length <= 10) |
-    select(all(.[]; .pool == "gate" or .pool == "heavy")) |
-    map(select(.pool == "heavy")) |
-    select(length > 0 and length <= 8) |
-    select(all(.[]; (.labels | type) == "array" and (.labels | index("honua-heavy")) != null))
-    | true' "$config" > /dev/null || { echo 0; return; }
-  indices="$(jq -r '.runners | to_entries[] | select(.value.pool == "heavy") | .key + 1' "$config")"
-  for index in $indices; do
+pool_idle_count() {
+  local index user count=0
+  for index in $(jq -r --arg pool "$1" '.runners | to_entries[] | select(.value.pool == $pool) | .key + 1' "$config"); do
     user="gate-runner-${index}"
     if systemctl is-active --quiet "honua-gate-runner@${index}.service" &&
-      pgrep -u "$user" -x Runner.Listener > /dev/null && heavy_worker_absent "$user"; then
+      pgrep -u "$user" -x Runner.Listener > /dev/null && worker_absent "$user"; then
       count=$((count + 1))
     fi
   done
   echo "$count"
 }
+heavy_idle_count() {
+  jq -e '
+    .runners | select(type == "array") | map(select(.pool != "trunk-full")) | select(length <= 10) |
+    select(all(.[]; .pool == "gate" or .pool == "heavy")) |
+    map(select(.pool == "heavy")) |
+    select(length > 0 and length <= 8) |
+    select(all(.[]; (.labels | type) == "array" and (.labels | index("honua-heavy")) != null))
+    | true' "$config" > /dev/null || { echo 0; return; }
+  pool_idle_count heavy
+}
 heavy_idle="$(heavy_idle_count)"
 /snap/bin/aws ssm put-parameter --region "$(setting region)" --name "$(setting heartbeat_parameter)" \
   --type String --overwrite --value \
   "$(jq -cn --arg instance "$instance" --argjson at "$(date +%s)" --argjson idle "$idle" \
-    --argjson heavy_idle "$heavy_idle" \
-    '{instance: $instance, at: $at, idle: $idle, heavy: {version: 1, idle: $heavy_idle}}')" > /dev/null
+    --argjson heavy_idle "$heavy_idle" --argjson trunk_full_idle "$(pool_idle_count trunk-full)" \
+    '{instance: $instance, at: $at, idle: $idle, heavy: {version: 1, idle: $heavy_idle},
+      trunk_full: {version: 1, idle: $trunk_full_idle}}')" > /dev/null
 HEARTBEAT
 chmod 0700 /usr/local/sbin/honua-gate-runner-prepare /usr/local/sbin/honua-gate-runner-heartbeat
 chmod 0755 /usr/local/bin/honua-gate-runner-run
@@ -637,6 +648,13 @@ KeyringMode=private
 OOMScoreAdjust=100
 SERVICE
 
+# systemd nests a slice under the part of its name before the dash: every trunk full-run runner
+# sits in trunkfull.slice, whose limits cover the whole pool.
+runner_slice() {
+  jq -r --argjson index "$1" --arg uid "$(id -u "gate-runner-$1")" \
+    '.runners[$index - 1] | (if .pool == "trunk-full" then "trunkfull" else "user" end) + "-\($uid).slice"' "$gate_config"
+}
+
 # Like logind's runtime directory: a private tmpfs, 10% of RAM, gone after each job.
 configure_user_manager() {
   local uid gid
@@ -644,7 +662,7 @@ configure_user_manager() {
   install -d "/etc/systemd/system/honua-gate-user@$1.service.d"
   cat > "/etc/systemd/system/honua-gate-user@$1.service.d/50-account.conf" <<MANAGER
 [Service]
-Slice=user-${uid}.slice
+Slice=$(runner_slice "$1")
 Environment=XDG_RUNTIME_DIR=/run/user/${uid}
 ExecStartPre=+/bin/sh -c 'install -d -m 0700 /run/user/${uid} && mount -t tmpfs -o mode=0700,uid=${uid},gid=${gid},size=10%%,nosuid,nodev tmpfs /run/user/${uid}'
 ExecStopPost=+/bin/sh -c 'umount -l /run/user/${uid}; rmdir /run/user/${uid}'
@@ -685,18 +703,23 @@ runner_resource_environment() {
     "[Service]\nEnvironment=\"CODEQL_RAM=\($ram)\" \"CODEQL_THREADS=\($threads)\""' "$gate_config"
 }
 
+limits='"[Slice]\nCPUQuota=\(.cpu_quota_percent)%\nMemoryMax=\(.memory_max_gib)G"'
+if jq -e .trunk_full_pool "$gate_config" > /dev/null; then
+  install -d /etc/systemd/system/trunkfull.slice.d
+  jq -r ".trunk_full_pool | $limits" "$gate_config" > /etc/systemd/system/trunkfull.slice.d/50-pool.conf
+fi
 for index in $(seq 1 "$(gate runner_count)"); do
   user="gate-runner-${index}"
   id -u "$user" > /dev/null 2>&1 || provision_account "$index"
   configure_rootless_ports "/var/lib/honua-gate-runner/home-${index}" "$index"
   uid="$(id -u "$user")"
   configure_user_manager "$index"
+  slice="$(runner_slice "$index")"
   # The runner and its rootless Docker share the account's slice, so one ceiling covers both.
-  install -d "/etc/systemd/system/user-${uid}.slice.d" "/etc/systemd/system/honua-gate-runner@${index}.service.d"
-  jq -r --argjson index "$index" '.runners[$index - 1] |
-    "[Slice]\nCPUQuota=\(.cpu_quota_percent)%\nMemoryMax=\(.memory_max_gib)G"' "$gate_config" \
-    > "/etc/systemd/system/user-${uid}.slice.d/50-gate-runner.conf"
-  printf '[Service]\nSlice=user-%s.slice\n' "$uid" > "/etc/systemd/system/honua-gate-runner@${index}.service.d/50-slice.conf"
+  install -d "/etc/systemd/system/${slice}.d" "/etc/systemd/system/honua-gate-runner@${index}.service.d"
+  jq -r --argjson index "$index" ".runners[\$index - 1] | $limits" "$gate_config" \
+    > "/etc/systemd/system/${slice}.d/50-gate-runner.conf"
+  printf '[Service]\nSlice=%s\n' "$slice" > "/etc/systemd/system/honua-gate-runner@${index}.service.d/50-slice.conf"
   runner_resource_environment "$index" > "/etc/systemd/system/honua-gate-runner@${index}.service.d/55-codeql-resources.conf"
   # The Actions runner reads /proc/1/cgroup before it starts service containers.
   proc_dropin="/etc/systemd/system/honua-gate-runner@${index}.service.d/60-service-containers.conf"
