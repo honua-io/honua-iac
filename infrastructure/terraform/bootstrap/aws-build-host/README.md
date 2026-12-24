@@ -113,7 +113,7 @@ group `honua-server-gate`, which only `gate_runner_repository` can use.
   because a refusal ends the calling process.
 - **Published ports.** The shared installer assigns each runner a disjoint 768-port
   dynamic range within `13856-32287` (up to 24 runners; runners 1-16 use
-  `20000-32287`, 17-24 the ports below). Rootless Docker stays in
+  `20000-32287`, 17-24 the ports below, where a lane service on a fixed port such as 18080 can collide). Rootless Docker stays in
   RootlessKit's attached child network namespace so its allocator reads that
   runner's range. This prevents separate daemons from selecting the same dynamic
   host port for service containers. Startup fails if the host ephemeral range
@@ -377,7 +377,12 @@ gh api orgs/honua-io/actions/runner-groups --jq '.runner_groups[]
 
 The answer must show `"visibility": "selected"`. `restricted_to_workflows` should be `true`;
 GitHub documents that setting for Enterprise Cloud, so if this plan does not keep it, the
-admission hook alone limits the workflow.
+admission hook alone limits the workflow. If GitHub rejects the request, repeat it without
+`restricted_to_workflows` and `selected_workflows[]`. Without the restriction another
+honua-server job that names the label can be assigned a runner; the hook ends it before its
+first step, at the cost of that one registration.
+
+Once the runners register, check that each lists only the label `honua-trunk-full`.
 
 **Rollout.** `terraform plan` must show 0 to add, 2 to change, 0 to destroy: a new version
 of `aws_launch_template.build` (user data) and `aws_autoscaling_group.build` pointing at
@@ -551,8 +556,9 @@ and that `id honua-nuget-fill` reports 70100.
 When `gate_runner_enabled = true`, `install-managed-artifact-store.sh` provisions
 `/var/lib/honua-managed-artifacts` (`blobs/` and `runs/`) owned by
 `root:honua-managed-artifacts` (pinned GID `70101`, mode `2770` with default
-group ACLs) and adds every `gate-runner-*` account to that group. When the
-directory exists, `/etc/honua-gate-runner-env` exports
+group ACLs) and limits that group to the gate and heavy runner accounts;
+trunk full-run runners stay out because pull request jobs write the store. When the
+runner can write the directory, `/etc/honua-gate-runner-env` exports
 `HONUA_MANAGED_ARTIFACT_LOCAL_STORE=/var/lib/honua-managed-artifacts` so PR Gate
 producers and build-host heavy shards can hand off SHA-256-verified managed test
 archives without redundant GitHub Actions uploads. Light hosts do not run this
