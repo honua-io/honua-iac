@@ -14,7 +14,9 @@ locals {
   ])
   build_host_bootstrap = join("\n", concat([
     "#!/bin/bash\nset -euo pipefail",
-    "echo '${base64encode(jsonencode({ region = var.region, group = local.name, idle_seconds = var.idle_stop_minutes * 60 }))}' | base64 -d > /etc/honua-build-host.json"
+    "cat > /etc/honua-build-host.json <<'CONFIG'",
+    jsonencode({ region = var.region, group = local.name, idle_seconds = var.idle_stop_minutes * 60 }),
+    "CONFIG"
     ], var.gate_runner_enabled ? [local.gated_build_bootstrap] : [
     local.bootstrap_scripts["install-idle-stop.sh"],
     local.bootstrap_scripts["../shared/install-docker.sh"],

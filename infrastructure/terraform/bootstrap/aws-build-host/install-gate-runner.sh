@@ -372,7 +372,7 @@ cat > "$admit_file" <<'ADMIT'
 #!/bin/bash
 # Admits a job only when its event comes from the repository that owns the run. The event
 # and the repository name are written by the runner from GitHub's job message. A runner of the
-# trunk full-run pool also admits only a scheduled or dispatched run on trunk.
+# trunk full-run pool also admits only a full run of honua-server's CI workflow on trunk.
 set -euo pipefail
 trap '' HUP INT QUIT TERM
 # A failed hook only marks the job failed. Any exit other than admission therefore ends the
@@ -388,8 +388,11 @@ refuse() {
 [[ -n "${GITHUB_REPOSITORY:-}" ]] || refuse "the repository is unknown"
 # The kernel names the runner's own slice, so a job's environment cannot hide its pool.
 if [[ "$(< /proc/self/cgroup)" == */trunkfull.slice/* ]]; then
-  [[ "${GITHUB_REF:-}" == refs/heads/trunk && "${GITHUB_EVENT_NAME:-}" =~ ^(schedule|workflow_dispatch)$ ]] ||
-    refuse "it is not a scheduled or dispatched run on trunk"
+  [[ "${GITHUB_WORKFLOW_REF:-}" == honua-io/honua-server/.github/workflows/ci.yml@refs/heads/trunk &&
+    "${GITHUB_EVENT_NAME:-}" =~ ^(schedule|workflow_dispatch)$ ]] &&
+    command -p jq -e '.inputs | (.deferred_shards // "") == "" and
+      ((.selective_base // "") == "" or "\(.full_ci)" == "true")' "${GITHUB_EVENT_PATH:-}" > /dev/null 2>&1 ||
+    refuse "it is not a full CI run on trunk"
 fi
 [[ -r "${GITHUB_EVENT_PATH:-}" ]] || refuse "the event is unreadable"
 command -p jq -e -s --arg repository "$GITHUB_REPOSITORY" '
@@ -706,7 +709,10 @@ runner_resource_environment() {
 limits='"[Slice]\nCPUQuota=\(.cpu_quota_percent)%\nMemoryMax=\(.memory_max_gib)G"'
 if jq -e .trunk_full_pool "$gate_config" > /dev/null; then
   install -d /etc/systemd/system/trunkfull.slice.d
-  jq -r ".trunk_full_pool | $limits" "$gate_config" > /etc/systemd/system/trunkfull.slice.d/50-pool.conf
+  # Half the CPU weight of user.slice, so lane builds and the other runners win a contended host.
+  # The task limit is the one systemd gives every user slice.
+  jq -r ".trunk_full_pool | $limits + \"\nCPUWeight=50\nTasksMax=33%\"" "$gate_config" \
+    > /etc/systemd/system/trunkfull.slice.d/50-pool.conf
 fi
 for index in $(seq 1 "$(gate runner_count)"); do
   user="gate-runner-${index}"

@@ -337,17 +337,20 @@ the heavy runners (`gate-runner-11` to `gate-runner-22` with the defaults).
 
 - **Own label.** They carry only `honua-trunk-full`, without `self-hosted`, `linux` or
   `x64`, so no other job can match them, and they never offer light overflow.
-- **Trunk only, enforced twice outside the workflow.** The runner group accepts only
-  `ci.yml` as it is on trunk (setup below). The job admission hook also refuses, before
-  the first step, any job that is not a `schedule` or `workflow_dispatch` run on
-  `refs/heads/trunk`. It recognises the pool by its cgroup, which a job cannot set.
+- **Full trunk runs only, enforced on the host.** Before the first step, the job
+  admission hook refuses any job that is not a `schedule` or `workflow_dispatch` run of
+  honua-server's `ci.yml` on `refs/heads/trunk`, and refuses deferred-shard and affected
+  dispatches of it. It recognises the pool by its cgroup, which a job cannot set. The
+  runner group (setup below) limits the pool to honua-server and to that workflow file
+  before a job is even assigned.
 - **Fixed limits for the pool.** All twelve run under `trunkfull.slice`, capped at
   `trunk_full_pool_cpu_quota_percent` (default 4800, 48 vCPUs) and
   `trunk_full_pool_memory_max_gib` (default 144). On a 128-vCPU, 247 GiB host that leaves
   80 vCPUs and about 103 GiB. Within it, one runner may use up to 8 vCPUs and 16 GiB, a
   hosted runner's memory. All twelve at 16 GiB would need 192 GiB, so the pool limit
-  assumes an average of 12 GiB; at the limit the kernel ends a process in this pool, never
-  a lane build. With the gate and heavy caps (76 vCPUs, 160 GiB) the ceilings total 124
+  assumes an average of 12 GiB; at the limit the kernel ends a process in this pool, not
+  a lane build. The pool has half the CPU weight of the other runners and lane sessions
+  together, so it yields first when the host is busy, and systemd's per-user task limit. With the gate and heavy caps (76 vCPUs, 160 GiB) the ceilings total 124
   vCPUs and 304 GiB: they are not reservations, and with every pool at its cap lane builds
   would compete for the host.
 - **No shared artifact store.** Pull request jobs write `/var/lib/honua-managed-artifacts`,
@@ -357,8 +360,9 @@ the heavy runners (`gate-runner-11` to `gate-runner-22` with the defaults).
 - **Disk.** Twelve more job directories share the root volume. Each runner still waits
   while less than `runner_min_free_disk_gib` is free.
 
-Create the runner group before the apply reaches the host. Without it the runners retry
-every 15 seconds and take no jobs:
+**Create the runner group before the live convergence.** Without it all twelve runners
+retry every 15 seconds, take no jobs and spend the App's API quota that the other runners
+need:
 
 ```bash
 repo_id=$(gh api repos/honua-io/honua-server --jq .id)
@@ -366,13 +370,24 @@ gh api -X POST orgs/honua-io/actions/runner-groups -f name=honua-trunk-full \
   -f visibility=selected -F allows_public_repositories=true \
   -F "selected_repository_ids[]=${repo_id}" -F restricted_to_workflows=true \
   -f "selected_workflows[]=honua-io/honua-server/.github/workflows/ci.yml@refs/heads/trunk"
+gh api orgs/honua-io/actions/runner-groups --jq '.runner_groups[]
+  | select(.name == "honua-trunk-full")
+  | {visibility, restricted_to_workflows, selected_workflows, workflow_restrictions_read_only}'
 ```
+
+The answer must show `"visibility": "selected"`. `restricted_to_workflows` should be `true`;
+GitHub documents that setting for Enterprise Cloud, so if this plan does not keep it, the
+admission hook alone limits the workflow.
 
 **Rollout.** `terraform plan` must show 0 to add, 2 to change, 0 to destroy: a new version
 of `aws_launch_template.build` (user data) and `aws_autoscaling_group.build` pointing at
 it. Applying does not replace, stop or reboot the running host. Then run the live
 convergence above, which adds the twelve accounts without touching running jobs or lane
 builds. Stop if the plan replaces anything, or changes anything else.
+
+`aws-light-runners` embeds the same installer, so its next plan also shows new user data.
+Applying that root replaces the light host and cancels its running jobs: drain it first.
+This rollout does not need it.
 
 Measure the pool on the host:
 
@@ -381,9 +396,13 @@ cat /sys/fs/cgroup/trunkfull.slice/memory.peak /sys/fs/cgroup/trunkfull.slice/me
 ```
 
 `memory.peak` includes reclaimable page cache; `oom_kill` above 0 means the limit ended a
-process. To remove the pool from a running host, first unset honua-server's
-`HONUA_TRUNK_FULL_RUNNER` variable and let its full run finish, then stop and disable
-`honua-gate-runner@11` to `honua-gate-runner@22`. A count of 0 applies to new hosts only.
+process.
+
+To stop using the pool, delete honua-server's `HONUA_TRUNK_FULL_RUNNER` variable: idle
+runners cost nothing. To remove it from a running host, let its full run finish, apply
+`trunk_full_runner_count = 0`, run the live convergence, then run
+`sudo systemctl disable --now honua-gate-runner@{11..22}`. Stopping the services without
+the convergence is not enough: the daily quiet window starts them again.
 
 ### Runner process cleanup and running-host convergence
 

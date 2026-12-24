@@ -116,7 +116,7 @@ run "configured_idle_window" {
   command = apply
   variables { idle_stop_minutes = 10 }
   assert {
-    condition     = strcontains(base64decode(aws_launch_template.build.user_data), base64encode(jsonencode({ region = var.region, group = "honua-lane-build-host", idle_seconds = 600 })))
+    condition     = strcontains(base64decode(aws_launch_template.build.user_data), jsonencode({ region = var.region, group = "honua-lane-build-host", idle_seconds = 600 }))
     error_message = "The activity timer must receive the configured idle window and fleet identity."
   }
 }
