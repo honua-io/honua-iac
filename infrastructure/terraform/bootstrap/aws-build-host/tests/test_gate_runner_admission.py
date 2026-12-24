@@ -15,6 +15,7 @@ import unittest
 INSTALLER = Path(__file__).resolve().parents[1] / "install-gate-runner.sh"
 HOOK = "/usr/local/bin/honua-gate-runner-admit.sh"
 REPOSITORY = "honua-io/honua-server"
+CI_ON_TRUNK = f"{REPOSITORY}/.github/workflows/ci.yml@refs/heads/trunk"
 # The runner's worker starts the hook as a direct child and runs the job's steps afterwards.
 # This stands in for it: the marker is what a later step would be.
 WORKER = '/bin/bash --noprofile --norc -e -o pipefail "$1" && echo hook-passed || echo hook-failed; echo WORKER-CONTINUED'
@@ -148,7 +149,7 @@ class JobAdmissionTests(unittest.TestCase):
         empty = self.root / "empty"
         empty.mkdir()
         script = self.hook.read_text()
-        self.assertEqual(script.count("command -p jq"), 1)
+        self.assertEqual(script.count("command -p jq"), 2)
         self.hook.write_text(script.replace("command -p jq", "jq"))
         self.assert_admitted(self.admit(event))
         self.assert_refused(self.admit(event, PATH=str(empty)))
@@ -224,6 +225,45 @@ class JobAdmissionTests(unittest.TestCase):
         self.assert_refused(result)
         self.assertNotIn("do-not-print", result.stdout + result.stderr)
         self.assertNotIn("someone/", result.stdout + result.stderr)
+
+    def admit_on_trunk_pool(self, name="schedule", workflow=CI_ON_TRUNK, event=None, **inputs):
+        # The cgroup path is the kernel's; everything else is the installed hook.
+        cgroup = self.root / "cgroup"
+        cgroup.write_text("0::/trunkfull.slice/trunkfull-1011.slice/honua-gate-runner@11.service\n")
+        self.hook.write_text(embedded("ADMIT").replace("/proc/self/cgroup", str(cgroup)))
+        overrides = {"GITHUB_EVENT_NAME": name, "GITHUB_WORKFLOW_REF": workflow}
+        event = event or {"repository": {"full_name": REPOSITORY}, "inputs": inputs or None}
+        return self.admit(event, **{key: value for key, value in overrides.items() if value is not None})
+
+    def test_trunk_full_pool_admits_full_trunk_runs(self):
+        self.assert_admitted(self.admit_on_trunk_pool())
+        for inputs in ({}, {"full_ci": "true"}, {"full_ci": True, "selective_base": "abc"},
+                       {"full_ci": "false", "selective_base": "", "deferred_shards": ""}):
+            with self.subTest(inputs=inputs):
+                self.assert_admitted(self.admit_on_trunk_pool("workflow_dispatch", **inputs))
+
+    def test_trunk_full_pool_refuses_affected_and_deferred_shard_runs(self):
+        for inputs in ({"selective_base": "abc"}, {"full_ci": "false", "selective_base": "abc"},
+                       {"deferred_shards": "SensorThings"}, {"full_ci": "true", "deferred_shards": "SensorThings"}):
+            with self.subTest(inputs=inputs):
+                self.assert_refused(self.admit_on_trunk_pool("workflow_dispatch", **inputs))
+
+    def test_trunk_full_pool_refuses_every_other_event_ref_workflow_and_repository(self):
+        for name in ("pull_request", "pull_request_target", "workflow_run", "push", None):
+            with self.subTest(event=name):
+                self.assert_refused(self.admit_on_trunk_pool(name, event=pull_request({"full_name": REPOSITORY})))
+        for workflow in (None, CI_ON_TRUNK.replace("trunk", "topic"), CI_ON_TRUNK + "-2",
+                         CI_ON_TRUNK.replace("heads", "tags"), CI_ON_TRUNK.replace("ci.yml", "other.yml"),
+                         CI_ON_TRUNK.replace("honua-server", "other"), CI_ON_TRUNK.replace("honua-io", "fork")):
+            with self.subTest(workflow=workflow):
+                self.assert_refused(self.admit_on_trunk_pool("workflow_dispatch", workflow))
+
+    def test_trunk_full_pool_refuses_an_unreadable_event(self):
+        self.assert_refused(self.admit_on_trunk_pool(event="not json"))
+
+    def test_other_pools_keep_admitting_their_own_pull_requests(self):
+        self.assert_admitted(self.admit(pull_request({"full_name": REPOSITORY}),
+                                        GITHUB_EVENT_NAME="pull_request", GITHUB_REF="refs/pull/1/merge"))
 
 
 class JobAdmissionWiringTests(unittest.TestCase):

@@ -116,7 +116,7 @@ run "configured_idle_window" {
   command = apply
   variables { idle_stop_minutes = 10 }
   assert {
-    condition     = strcontains(base64decode(aws_launch_template.build.user_data), base64encode(jsonencode({ region = var.region, group = "honua-lane-build-host", idle_seconds = 600 })))
+    condition     = strcontains(base64decode(aws_launch_template.build.user_data), jsonencode({ region = var.region, group = "honua-lane-build-host", idle_seconds = 600 }))
     error_message = "The activity timer must receive the configured idle window and fleet identity."
   }
 }
@@ -190,7 +190,7 @@ run "maximum_runner_pool_fits_user_data" {
     heavy_runner_count  = 8
   }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 12 && local.user_data_bytes <= 16384
+    condition     = local.gate_runner_host_config.runner_count == 24 && local.user_data_bytes <= 16384
     error_message = "The maximum supported runner pool must fit EC2's 16 KiB user-data limit."
   }
 }
@@ -202,8 +202,8 @@ run "heavy_runners_follow_the_gate_runners" {
     heavy_runner_count  = 8
   }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 10 && [for runner in local.build_host_runners : runner.pool] == concat(["gate", "gate"], [for _ in range(8) : "heavy"])
-    error_message = "Runner N is element N-1: the PR Gate runners first, then the heavy runners."
+    condition     = local.gate_runner_host_config.runner_count == 22 && [for runner in local.build_host_runners : runner.pool] == concat(["gate", "gate"], [for _ in range(8) : "heavy"], [for _ in range(12) : "trunk-full"])
+    error_message = "Runner N is element N-1: the PR Gate runners first, then the heavy runners, then the trunk full-run runners."
   }
   assert {
     condition     = alltrue([for runner in local.build_host_runners : runner.group == "honua-heavy" && contains(runner.labels, "honua-heavy") && !contains(runner.labels, "honua-build") && runner.cpu_quota_percent == 800 && runner.memory_max_gib == 16 if runner.pool == "heavy"])
@@ -215,6 +215,41 @@ run "heavy_runners_follow_the_gate_runners" {
   }
 }
 
+run "trunk_full_runners_have_their_own_pool" {
+  command = apply
+  variables { gate_runner_enabled = true }
+  assert {
+    condition     = length([for runner in local.build_host_runners : runner if runner.pool == "trunk-full"]) == 12 && alltrue([for runner in local.build_host_runners : runner.group == "honua-trunk-full" && runner.labels == ["honua-trunk-full"] && !runner.light_overflow if runner.pool == "trunk-full"])
+    error_message = "Twelve trunk full-run runners must join only their own group, with their own label and nothing generic that another job could match."
+  }
+  assert {
+    condition     = alltrue([for runner in local.build_host_runners : !contains(runner.labels, "honua-trunk-full") && runner.group != "honua-trunk-full" if runner.pool != "trunk-full"])
+    error_message = "No other runner may take trunk full-run work."
+  }
+  assert {
+    condition     = local.gate_runner_host_config.trunk_full_pool == { cpu_quota_percent = 4800, memory_max_gib = 144 }
+    error_message = "The pool must stay within 48 vCPUs and 144 GiB, leaving 80 vCPUs and about 103 GiB of a 128-vCPU, 247 GiB host."
+  }
+}
+
+run "trunk_full_runners_can_be_turned_off" {
+  command = apply
+  variables {
+    gate_runner_enabled     = true
+    trunk_full_runner_count = 0
+  }
+  assert {
+    condition     = local.gate_runner_host_config.runner_count == 10 && !contains([for runner in local.build_host_runners : runner.pool], "trunk-full")
+    error_message = "A count of zero must leave only the PR Gate and heavy runners."
+  }
+}
+
+run "reject_more_trunk_full_runners_than_port_ranges" {
+  command = plan
+  variables { trunk_full_runner_count = 13 }
+  expect_failures = [var.trunk_full_runner_count]
+}
+
 run "heavy_light_overflow_preserves_reserved_capacity" {
   command = apply
   variables { gate_runner_enabled = true }
@@ -224,12 +259,12 @@ run "heavy_light_overflow_preserves_reserved_capacity" {
   }
 }
 
-run "only_heavy_runners_start_service_containers" {
+run "pr_gate_runners_never_start_service_containers" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = alltrue([for runner in local.build_host_runners : runner.service_containers == (runner.pool == "heavy")])
-    error_message = "Only heavy runners expose /proc/1/cgroup for service containers; PR Gate runners keep ProtectProc=invisible."
+    condition     = alltrue([for runner in local.build_host_runners : runner.service_containers == (runner.pool != "gate")])
+    error_message = "Only heavy and trunk full-run runners expose /proc/1/cgroup for service containers; PR Gate runners keep ProtectProc=invisible."
   }
 }
 

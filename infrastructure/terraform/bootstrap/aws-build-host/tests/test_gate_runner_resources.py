@@ -55,6 +55,35 @@ class RunnerResourceTests(unittest.TestCase):
             INSTALLER.read_text(),
         )
 
+    def test_trunk_full_runners_share_one_capped_parent_slice(self):
+        pool = {"pool": "trunk-full", "memory_max_gib": 16, "cpu_quota_percent": 800}
+        self.config.write_text(json.dumps({
+            "runners": [{**pool, "pool": "heavy"}, pool, pool],
+            "trunk_full_pool": {"cpu_quota_percent": 4800, "memory_max_gib": 144}}))
+        source = INSTALLER.read_text()
+        slice_name = re.search(r"runner_slice\(\) \{\n.*?\n\}", source, re.S).group(0)
+        limits = source[source.index("limits='"):source.index('\nfor index in $(seq 1 "$(gate runner_count)")')]
+        limits = limits.replace("/etc/systemd/system", str(self.root))
+        loop_limits = re.search(r'  jq -r --argjson index "\$index" "\.runners.*?50-gate-runner\.conf"\n', source, re.S).group(0)
+        script = ('set -euo pipefail\nid() { echo "100${2##*-}"; }\n' + slice_name + "\n" + limits +
+                  '\nfor index in 1 2 3; do slice="$(runner_slice "$index")"; install -d "$ROOT/$slice.d"\n' +
+                  loop_limits.replace("/etc/systemd/system", str(self.root)) + "done\n")
+        subprocess.run(["/bin/bash", "-c", script], check=True, timeout=5,
+                       env=dict(os.environ, gate_config=str(self.config), ROOT=str(self.root)))
+        written = {str(path.relative_to(self.root)): path.read_text() for path in self.root.glob("*.slice.d/*")}
+        runner_limits = "[Slice]\nCPUQuota=800%\nMemoryMax=16G\n"
+        self.assertEqual(written, {
+            "trunkfull.slice.d/50-pool.conf": "[Slice]\nCPUQuota=4800%\nMemoryMax=144G\nCPUWeight=50\nTasksMax=33%\n",
+            "user-1001.slice.d/50-gate-runner.conf": runner_limits,
+            "trunkfull-1002.slice.d/50-gate-runner.conf": runner_limits,
+            "trunkfull-1003.slice.d/50-gate-runner.conf": runner_limits})
+
+    def test_runner_and_its_docker_manager_join_the_same_slice(self):
+        source = INSTALLER.read_text()
+        self.assertIn('\nSlice=$(runner_slice "$1")\n', source)
+        self.assertIn('slice="$(runner_slice "$index")"', source)
+        self.assertIn("printf '[Service]\\nSlice=%s\\n' \"$slice\"", source)
+
 
 if __name__ == "__main__":
     unittest.main()
