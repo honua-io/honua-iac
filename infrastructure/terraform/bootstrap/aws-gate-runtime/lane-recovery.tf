@@ -81,7 +81,8 @@ locals {
       Resource = "arn:aws:kms:us-east-1:${var.member_account_id}:key/*"
     },
     {
-      # Secrets of other stacks stay hidden. A deleted secret has no tags, so this does not match it.
+      # Refuses the details of other stacks' secrets; tag:GetResources still shows their ARNs and tags. A deleted
+      # secret has no tags, so this does not match it.
       Sid       = "ForeignSecretFence", Effect = "Deny", Action = "secretsmanager:DescribeSecret", Resource = "*"
       Condition = local.foreign_trail_deny.Condition
     },
@@ -114,7 +115,7 @@ locals {
     ]
   }
   # The ceiling covers ListGateSnapshots. DenyOtherSecretReads stays in the lane's own policy, where it is just as
-  # final; the boundary allows no other secret read, so repeating the deny there would only spend quota.
+  # final; the boundary allows reading no other secret value, so repeating the deny there would only spend quota.
   lane_boundary_omits = ["ListGateSnapshots", "DenyOtherSecretReads"]
   lane_boundary_policy = jsonencode({
     Version = "2012-10-17"
