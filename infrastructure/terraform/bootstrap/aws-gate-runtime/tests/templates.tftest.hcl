@@ -63,9 +63,9 @@ run "lane_writes_and_reads_templates_only" {
     condition = alltrue([
       for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement :
       statement.Effect != "Allow" || contains(["DeleteRetainedTrailBucket", "EmptyRetainedTrailBucket"], try(statement.Sid, "")) ||
-      !anytrue([for action in flatten([statement.Action]) : startswith(action, "s3:") && !contains(["s3:PutObject", "s3:GetObject"], action)])
+      !anytrue([for action in flatten([statement.Action]) : startswith(action, "s3:") && !contains(["s3:PutObject", "s3:GetObject", "s3:ListAllMyBuckets"], action)])
     ])
-    error_message = "Outside retained trail buckets the lane gets no other S3 action, including bucket deletion or policy changes."
+    error_message = "Outside retained trail buckets the lane may only list bucket names and use template objects: no other S3 action, including bucket deletion or policy changes."
   }
 }
 

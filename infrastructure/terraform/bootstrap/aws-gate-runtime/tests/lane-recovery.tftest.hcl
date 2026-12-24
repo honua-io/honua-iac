@@ -72,6 +72,15 @@ run "lane_recovery_calls_reach_only_gate_names" {
       { action = "kms:DescribeKey", arn = "arn:aws:kms:us-east-1:000000000002:key/abc", allowed = true },
       { action = "kms:Decrypt", arn = "arn:aws:kms:us-east-1:000000000002:key/abc", allowed = false },
       { action = "ecs:DescribeTaskDefinition", arn = "*", allowed = false },
+      { action = "tag:GetResources", arn = "*", allowed = true },
+      { action = "tag:TagResources", arn = "*", allowed = false },
+      { action = "s3:ListAllMyBuckets", arn = "*", allowed = true },
+      { action = "s3:ListBucket", arn = "arn:aws:s3:::honua-gate-x-files-abc", allowed = false },
+      { action = "s3:GetObject", arn = "arn:aws:s3:::honua-gate-x-files-abc/key", allowed = false },
+      { action = "secretsmanager:DescribeSecret", arn = "arn:aws:secretsmanager:us-east-1:000000000002:secret:AdminSecret-abc", allowed = true },
+      { action = "secretsmanager:GetSecretValue", arn = "arn:aws:secretsmanager:us-east-1:000000000002:secret:AdminSecret-abc", allowed = false },
+      { action = "secretsmanager:DeleteSecret", arn = "arn:aws:secretsmanager:us-east-1:000000000002:secret:AdminSecret-abc", allowed = false },
+      { action = "kms:ScheduleKeyDeletion", arn = "arn:aws:kms:us-east-1:000000000002:key/abc", allowed = false },
       ] : call.allowed == alltrue([for policy in [aws_iam_role_policy.lane.policy, aws_iam_policy.lane_boundary.policy] :
         anytrue([for statement in jsondecode(policy).Statement :
           statement.Effect == "Allow" &&
@@ -161,11 +170,17 @@ run "lane_recovery_statements_are_exact" {
         Resource  = ["arn:aws:rds:us-east-1:000000000002:db:honua-gate-*-rst-????????"]
         Condition = {}
       }
-      DescribeGateKeysForRds = {
+      DescribeKeys = {
         Effect    = "Allow"
         Action    = ["kms:DescribeKey"]
         Resource  = ["arn:aws:kms:us-east-1:000000000002:key/*"]
-        Condition = { "StringEquals" = { "aws:ResourceTag/HonuaGate" = "true", "kms:ViaService" = "rds.us-east-1.amazonaws.com" } }
+        Condition = {}
+      }
+      ForeignSecretFence = {
+        Effect    = "Deny"
+        Action    = ["secretsmanager:DescribeSecret"]
+        Resource  = ["*"]
+        Condition = { "Null" = { "aws:ResourceTag/aws:cloudformation:stack-name" = "false" }, "StringNotLike" = { "aws:ResourceTag/aws:cloudformation:stack-name" = "honua-gate-*" } }
       }
       GrantGateKeysToRds = {
         Effect    = "Allow"
@@ -178,7 +193,7 @@ run "lane_recovery_statements_are_exact" {
     error_message = "A recovery statement of the lane policy differs from its reviewed grant."
   }
   assert {
-    condition     = length(local.lane_recovery_statements) == 14
+    condition     = length(local.lane_recovery_statements) == 15
     error_message = "A new recovery statement needs its own expected value above."
   }
   assert {
@@ -196,7 +211,7 @@ run "lane_recovery_statements_are_exact" {
     # The calls above ignore conditions, so a second, unconditional allow for the same action would pass them.
     condition = alltrue([for action, count in {
       "cloudformation:CreateChangeSet"      = 1, "cloudformation:ExecuteChangeSet" = 1, "rds:CreateDBSnapshot" = 2
-      "rds:RestoreDBInstanceFromDBSnapshot" = 2, "kms:CreateGrant" = 1, "kms:DescribeKey" = 1
+      "rds:RestoreDBInstanceFromDBSnapshot" = 2, "kms:CreateGrant" = 1
       } : length([for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement : statement if statement.Effect == "Allow" && (
         can(statement.NotAction) || anytrue([for pattern in flatten([try(statement.Action, [])]) : can(regex("^${replace(pattern, "*", ".*")}$", action))])
     )]) == count])

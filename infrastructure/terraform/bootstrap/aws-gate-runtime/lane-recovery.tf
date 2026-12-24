@@ -75,12 +75,16 @@ locals {
       Sid = "DeleteDrillDatabase", Effect = "Allow", Action = "rds:DeleteDBInstance", Resource = local.drill_database_arn
     },
     {
-      # RDS uses the stack's own key as the caller when it creates an encrypted snapshot or database.
-      Sid      = "DescribeGateKeysForRds", Effect = "Allow", Action = "kms:DescribeKey"
+      # Two callers: RDS, as the lane, for an encrypted snapshot or database, and the check of what a deleted stack
+      # left. A tag condition would answer a deleted key with AccessDenied instead of not found.
+      Sid      = "DescribeKeys", Effect = "Allow", Action = "kms:DescribeKey"
       Resource = "arn:aws:kms:us-east-1:${var.member_account_id}:key/*"
-      Condition = { StringEquals = {
-        "aws:ResourceTag/HonuaGate" = "true", "kms:ViaService" = "rds.us-east-1.amazonaws.com"
-      } }
+    },
+    {
+      # Refuses the details of other stacks' secrets; tag:GetResources still shows their ARNs and tags. A deleted
+      # secret has no tags, so this does not match it.
+      Sid       = "ForeignSecretFence", Effect = "Deny", Action = "secretsmanager:DescribeSecret", Resource = "*"
+      Condition = local.foreign_trail_deny.Condition
     },
     {
       Sid      = "GrantGateKeysToRds", Effect = "Allow", Action = "kms:CreateGrant"
@@ -111,7 +115,7 @@ locals {
     ]
   }
   # The ceiling covers ListGateSnapshots. DenyOtherSecretReads stays in the lane's own policy, where it is just as
-  # final; the boundary allows no other secret read, so repeating the deny there would only spend quota.
+  # final; the boundary allows reading no other secret value, so repeating the deny there would only spend quota.
   lane_boundary_omits = ["ListGateSnapshots", "DenyOtherSecretReads"]
   lane_boundary_policy = jsonencode({
     Version = "2012-10-17"
