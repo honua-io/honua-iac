@@ -102,9 +102,13 @@ last=$((first + ports_per_runner - 1))
 sysctl -q -w "net.ipv4.ip_local_port_range=${first} ${last}"
 read -r actual_first actual_last < /proc/sys/net/ipv4/ip_local_port_range
 if [[ "$actual_first" != "$first" || "$actual_last" != "$last" ]]; then
-  echo "Runner port range was not applied: expected ${first}-${last}." >&2
+  echo "Runner port range was not applied." >&2
   exit 1
 fi
+# Docker's systemd cgroup driver works without root only inside user-UID.slice, which the trunk full-run
+# pool leaves for its capped slice. There containers stay in Docker's own cgroup: the slice's limits
+# cover them, and a container's own memory or CPU limit is ignored.
+[[ "$(< /proc/self/cgroup)" != */trunkfull.slice/* ]] || set -- "$@" --exec-opt native.cgroupdriver=cgroupfs
 exec /usr/bin/dockerd "$@"
 DOCKERD
 chmod 0755 /usr/local/bin/honua-gate-dockerd
@@ -220,7 +224,7 @@ remove_offline_runners() {
     page=$((page + 1))
   done
   for id in "${ids[@]}"; do
-    delete_runner "$id" || echo "Could not remove offline runner ${id}; continuing boot cleanup." >&2
+    delete_runner "$id" || echo "Could not remove offline runner ${id}." >&2
   done
 }
 mode="${1:?registration mode required}"
@@ -256,7 +260,7 @@ case "$mode" in
       if [[ -n "$group_id" ]]; then
         remove_offline_runners "$group_id"
       else
-        echo "Runner group ${group} does not exist; nothing to prune." >&2
+        echo "Runner group ${group} does not exist." >&2
       fi
     done
     ;;
@@ -413,7 +417,7 @@ chmod 0755 "$admit_file"
 mv -f "$admit_file" /usr/local/bin/honua-gate-runner-admit.sh
 # Fail the bootstrap here, rather than every runner start, when others could replace the hook.
 [[ "$(stat -Lc %u /usr/local/bin)" == 0 && -z "$(find /usr/local/bin -maxdepth 0 -perm /022)" ]] ||
-  { echo "The job admission hook directory must be owned by root and closed to group and others." >&2; exit 1; }
+  { echo "The job admission hook directory must be root-only." >&2; exit 1; }
 
 cat > /usr/local/bin/honua-gate-runner-run <<'RUN'
 #!/bin/bash
@@ -724,7 +728,6 @@ for index in $(seq 1 "$(gate runner_count)"); do
   user="gate-runner-${index}"
   id -u "$user" > /dev/null 2>&1 || provision_account "$index"
   configure_rootless_ports "/var/lib/honua-gate-runner/home-${index}" "$index"
-  uid="$(id -u "$user")"
   configure_user_manager "$index"
   slice="$(runner_slice "$index")"
   # The runner and its rootless Docker share the account's slice, so one ceiling covers both.

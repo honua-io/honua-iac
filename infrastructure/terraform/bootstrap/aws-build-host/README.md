@@ -372,6 +372,12 @@ the heavy runners (`gate-runner-11` to `gate-runner-22` with the defaults).
   so these runners are not in its group and use GitHub artifacts instead.
 - **Heartbeat.** `trunk_full: {"version": 1, "idle": N}` counts idle runners of this pool.
   The `idle` and `heavy` fields do not change.
+- **Service containers.** Without root, Docker's systemd cgroup driver works only inside
+  `user-UID.slice`: Docker reads that slice's `cgroup.controllers`, and runc finds the
+  account's own systemd manager through the slice name. This pool runs in `trunkfull.slice`
+  instead, so its Docker uses `native.cgroupdriver=cgroupfs`. The runner and pool limits
+  cover its containers, but a container's own `--memory`, `--cpus` or `--pids-limit` is
+  accepted and not enforced. A test that needs such a limit enforced must not run here.
 - **Disk.** Twelve more job directories share the root volume. Each runner still waits
   while less than `runner_min_free_disk_gib` is free.
 
@@ -404,6 +410,21 @@ of `aws_launch_template.build` (user data) and `aws_autoscaling_group.build` poi
 it. Applying does not replace, stop or reboot the running host. Then run the live
 convergence above, which adds the twelve accounts without touching running jobs or lane
 builds. Stop if the plan replaces anything, or changes anything else.
+
+An idle pool runner keeps the Docker it started with. While no full run uses the pool,
+and outside 11:55-13:20 UTC, restart its runners so that each starts Docker from the
+converged configuration:
+
+```bash
+ssh ubuntu@"$BUILD_HOST" 'sudo systemctl restart honua-gate-runner@{11..22}.service'
+```
+
+Before a trunk run depends on the pool, start and remove a PostGIS service container as
+one pool account (here runner 22). It prints `OK:` or fails:
+
+```bash
+ssh ubuntu@"$BUILD_HOST" 'sudo bash -s 22' < infrastructure/terraform/bootstrap/aws-build-host/check-service-container.sh
+```
 
 `aws-light-runners` embeds the same installer, so its next plan also shows new user data.
 Applying that root replaces the light host and cancels its running jobs: drain it first.
