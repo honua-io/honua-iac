@@ -4,25 +4,24 @@
 locals {
   gate_runner_count = var.gate_runner_enabled ? 1 : 0
   # Runner N is element N-1: PR Gate runners first, then heavy test-shard runners,
-  # then trunk full-run runners.
+  # then trunk full-run runners, then short-job runners. A new pool goes last: a live convergence
+  # must not give a running runner's number to another pool.
   build_host_runners = concat(
     [for _ in range(var.gate_runner_count) : {
       pool               = "gate"
       service_containers = false
       group              = "honua-server-gate"
       labels             = ["self-hosted", "linux", "x64", "honua-build"]
-      light_overflow     = false
       cpu_quota_percent  = var.gate_runner_cpu_quota_percent
       memory_max_gib     = var.gate_runner_memory_max_gib
     }],
-    [for index in range(var.heavy_runner_count) : {
+    [for _ in range(var.heavy_runner_count) : {
       pool = "heavy"
       # Service containers need /proc/1/cgroup, which ProtectProc=invisible hides.
       service_containers = true
       group              = "honua-heavy"
-      labels             = ["self-hosted", "linux", "x64", "honua-heavy"]
-      # Keep two heavy-only slots even if heavy work arrives after queue observation.
-      light_overflow    = index >= 2
+      # Heavy runners take short jobs too.
+      labels            = ["self-hosted", "linux", "x64", "honua-heavy", "honua-short"]
       cpu_quota_percent = var.heavy_runner_cpu_quota_percent
       memory_max_gib    = var.heavy_runner_memory_max_gib
     }],
@@ -32,9 +31,17 @@ locals {
       group              = "honua-trunk-full"
       # No generic self-hosted labels: only a job that names this pool can match it.
       labels            = ["honua-trunk-full"]
-      light_overflow    = false
       cpu_quota_percent = var.trunk_full_runner_cpu_quota_percent
       memory_max_gib    = var.trunk_full_runner_memory_max_gib
+    }],
+    [for _ in range(var.short_runner_count) : {
+      pool               = "short"
+      service_containers = false
+      group              = "honua-heavy"
+      # Without honua-heavy, no build or test shard sized for a heavy runner can land here.
+      labels            = ["honua-short"]
+      cpu_quota_percent = 400
+      memory_max_gib    = 8
     }]
   )
   gate_runner_host_config = {
@@ -45,7 +52,6 @@ locals {
       cpu_quota_percent = var.trunk_full_pool_cpu_quota_percent
       memory_max_gib    = var.trunk_full_pool_memory_max_gib
     }
-    overflow_repository      = var.gate_runner_repository
     runner_count             = length(local.build_host_runners)
     min_free_disk_gib        = var.runner_min_free_disk_gib
     artifact_max_gib         = var.managed_artifact_store_max_gib

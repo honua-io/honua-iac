@@ -152,6 +152,16 @@ variable "heavy_runner_memory_max_gib" {
   }
 }
 
+variable "short_runner_count" {
+  description = "Ephemeral runners for honua-server's short control jobs (label honua-short, runner group honua-heavy), each capped at 4 vCPUs and 8 GiB, added only when gate_runner_enabled is true."
+  type        = number
+  default     = 8
+  validation {
+    condition     = var.short_runner_count >= 0 && var.short_runner_count <= 8 && floor(var.short_runner_count) == var.short_runner_count
+    error_message = "short_runner_count must be an integer between 0 and 8."
+  }
+}
+
 variable "trunk_full_runner_count" {
   description = "Ephemeral runners that take only honua-server's trunk full CI run (label and runner group honua-trunk-full), added only when gate_runner_enabled is true. Requires the runner group described in the README."
   type        = number

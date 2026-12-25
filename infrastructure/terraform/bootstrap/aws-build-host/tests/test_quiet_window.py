@@ -90,10 +90,10 @@ class QuietWindowTests(unittest.TestCase):
         self.assertFalse((state / 'window.hold').exists())
 
     def test_every_build_host_pool_is_drained_and_no_other(self):
-        _, commands, status = self.run_window(['drain'], pools=('gate', 'light', 'heavy', 'trunk-full'))
+        _, commands, status = self.run_window(['drain'], pools=('gate', 'light', 'heavy', 'trunk-full', 'short'))
         self.assertEqual([line for line in commands if line.startswith('stop')],
-                         [f'stop honua-gate-runner@{index}.service' for index in (1, 3, 4)])
-        self.assertIn(' drained=3/3 ', status)
+                         [f'stop honua-gate-runner@{index}.service' for index in (1, 3, 4, 5)])
+        self.assertIn(' drained=4/4 ', status)
 
     def test_a_runner_github_will_not_deregister_is_never_stopped(self):
         # A listener can hold an accepted job before Runner.Worker starts; GitHub then refuses.

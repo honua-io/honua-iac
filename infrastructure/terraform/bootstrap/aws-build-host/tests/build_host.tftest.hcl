@@ -190,7 +190,7 @@ run "maximum_runner_pool_fits_user_data" {
     heavy_runner_count  = 8
   }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 24 && local.user_data_bytes <= 16384
+    condition     = local.gate_runner_host_config.runner_count == 32 && local.user_data_bytes <= 16384
     error_message = "The maximum supported runner pool must fit EC2's 16 KiB user-data limit."
   }
 }
@@ -202,8 +202,8 @@ run "heavy_runners_follow_the_gate_runners" {
     heavy_runner_count  = 8
   }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 22 && [for runner in local.build_host_runners : runner.pool] == concat(["gate", "gate"], [for _ in range(8) : "heavy"], [for _ in range(12) : "trunk-full"])
-    error_message = "Runner N is element N-1: the PR Gate runners first, then the heavy runners, then the trunk full-run runners."
+    condition     = local.gate_runner_host_config.runner_count == 30 && [for runner in local.build_host_runners : runner.pool] == concat(["gate", "gate"], [for _ in range(8) : "heavy"], [for _ in range(12) : "trunk-full"], [for _ in range(8) : "short"])
+    error_message = "Runner N is element N-1: the PR Gate runners first, then the heavy, trunk full-run and short-job runners."
   }
   assert {
     condition     = alltrue([for runner in local.build_host_runners : runner.group == "honua-heavy" && contains(runner.labels, "honua-heavy") && !contains(runner.labels, "honua-build") && runner.cpu_quota_percent == 800 && runner.memory_max_gib == 16 if runner.pool == "heavy"])
@@ -219,7 +219,7 @@ run "trunk_full_runners_have_their_own_pool" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = length([for runner in local.build_host_runners : runner if runner.pool == "trunk-full"]) == 12 && alltrue([for runner in local.build_host_runners : runner.group == "honua-trunk-full" && runner.labels == ["honua-trunk-full"] && !runner.light_overflow if runner.pool == "trunk-full"])
+    condition     = length([for runner in local.build_host_runners : runner if runner.pool == "trunk-full"]) == 12 && alltrue([for runner in local.build_host_runners : runner.group == "honua-trunk-full" && runner.labels == ["honua-trunk-full"] if runner.pool == "trunk-full"])
     error_message = "Twelve trunk full-run runners must join only their own group, with their own label and nothing generic that another job could match."
   }
   assert {
@@ -239,8 +239,8 @@ run "trunk_full_runners_can_be_turned_off" {
     trunk_full_runner_count = 0
   }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 10 && !contains([for runner in local.build_host_runners : runner.pool], "trunk-full")
-    error_message = "A count of zero must leave only the PR Gate and heavy runners."
+    condition     = local.gate_runner_host_config.runner_count == 18 && !contains([for runner in local.build_host_runners : runner.pool], "trunk-full")
+    error_message = "A count of zero must leave the other pools."
   }
 }
 
@@ -250,21 +250,47 @@ run "reject_more_trunk_full_runners_than_port_ranges" {
   expect_failures = [var.trunk_full_runner_count]
 }
 
-run "heavy_light_overflow_preserves_reserved_capacity" {
+run "short_job_runners_are_numbered_last_and_take_only_short_jobs" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = length([for runner in local.build_host_runners : runner if runner.pool == "heavy" && !runner.light_overflow]) == 2 && length([for runner in local.build_host_runners : runner if runner.light_overflow]) == 6 && local.gate_runner_host_config.overflow_repository == var.gate_runner_repository
-    error_message = "Two heavy-only runners must remain; the other six may offer light capacity after checking the repository queue."
+    condition     = [for runner in slice(local.build_host_runners, 22, 30) : runner.pool] == [for _ in range(8) : "short"]
+    error_message = "Short-job runners must follow every other pool, so a live convergence renumbers nothing."
   }
+  assert {
+    condition     = alltrue([for runner in local.build_host_runners : runner.labels == ["honua-short"] && runner.group == "honua-heavy" && runner.cpu_quota_percent == 400 && runner.memory_max_gib == 8 if runner.pool == "short"])
+    error_message = "Short-job runners must stay small and out of reach of jobs that ask for honua-heavy."
+  }
+  assert {
+    condition     = alltrue([for runner in local.build_host_runners : contains(runner.labels, "honua-short") == contains(["heavy", "short"], runner.pool)])
+    error_message = "Only the heavy and short-job runners may take short jobs."
+  }
+}
+
+run "short_job_runners_can_be_turned_off" {
+  command = apply
+  variables {
+    gate_runner_enabled = true
+    short_runner_count  = 0
+  }
+  assert {
+    condition     = local.gate_runner_host_config.runner_count == 22 && !contains([for runner in local.build_host_runners : runner.pool], "short")
+    error_message = "A count of zero must leave the other pools as they are."
+  }
+}
+
+run "reject_more_short_runners_than_port_ranges" {
+  command = plan
+  variables { short_runner_count = 9 }
+  expect_failures = [var.short_runner_count]
 }
 
 run "pr_gate_runners_never_start_service_containers" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = alltrue([for runner in local.build_host_runners : runner.service_containers == (runner.pool != "gate")])
-    error_message = "Only heavy and trunk full-run runners expose /proc/1/cgroup for service containers; PR Gate runners keep ProtectProc=invisible."
+    condition     = alltrue([for runner in local.build_host_runners : runner.service_containers == contains(["heavy", "trunk-full"], runner.pool)])
+    error_message = "Only heavy and trunk full-run runners expose /proc/1/cgroup for service containers; the others keep ProtectProc=invisible."
   }
 }
 
@@ -288,7 +314,7 @@ run "oversized_user_data_is_rejected_before_apply" {
   command = plan
   variables {
     gate_runner_enabled    = true
-    gate_runner_repository = "example/${sha512("a")}${sha512("b")}"
+    gate_runner_repository = "${join("", [for index in range(12) : sha512(index)])}/server"
   }
   expect_failures = [aws_launch_template.build]
 }

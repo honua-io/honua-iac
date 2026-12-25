@@ -46,7 +46,7 @@ run "shared_installer_receives_complete_light_runner_configuration" {
       runner.pool == "light" && runner.group == var.runner_group &&
       contains(runner.labels, "honua-light") && runner.service_containers &&
       runner.cpu_quota_percent == var.runner_cpu_quota_percent &&
-      runner.memory_max_gib == var.runner_memory_max_gib && !runner.light_overflow
+      runner.memory_max_gib == var.runner_memory_max_gib
     ]) && local.runner_host_config.min_free_disk_gib == 40
     error_message = "The shared installer needs a complete isolated service-container account per light runner."
   }

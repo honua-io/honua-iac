@@ -175,58 +175,6 @@ class RunnerRegistrationTests(unittest.TestCase):
         shutil.copyfile(INSTALLER.parent / "tests/fixtures/runner-registration-curl.py", curl)
         curl.chmod(0o755)
 
-    def overflow_registration(self, overflow_indices=(2,), **overrides):
-        config = json.loads(self.config.read_text())
-        config['overflow_repository'] = 'test-org/server'
-        config['runners'][1]['light_overflow'] = 2 in overflow_indices
-        self.config.write_text(json.dumps(config))
-        result, requests = self.run_script('register', '2', **overrides)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads((self.root / 'jit-request').read_text())['labels'], requests
-
-    def test_clear_queue_adds_light_to_single_job_registration(self):
-        labels, requests = self.overflow_registration()
-        self.assertEqual(labels, ['honua-heavy', 'honua-light'])
-        self.assertTrue(any('status=in_progress' in url for url in requests))
-
-    def test_reserved_heavy_runner_never_reads_queue_or_adds_light(self):
-        labels, requests = self.overflow_registration(overflow_indices=())
-        self.assertEqual(labels, ['honua-heavy'])
-        self.assertFalse(any('/actions/runs?' in url for url in requests))
-
-    def test_queued_heavy_job_keeps_runner_heavy_only(self):
-        labels, _ = self.overflow_registration(HEAVY_WAITING='1')
-        self.assertEqual(labels, ['honua-heavy'])
-
-    def test_running_heavy_job_does_not_block_light_overflow(self):
-        labels, _ = self.overflow_registration(HEAVY_WAITING='1', JOB_STATUS='in_progress')
-        self.assertIn('honua-light', labels)
-
-    def test_second_job_page_heavy_queue_is_not_missed(self):
-        labels, requests = self.overflow_registration(LATE_HEAVY='1')
-        self.assertEqual(labels, ['honua-heavy'])
-        self.assertTrue(any('/jobs?' in url and 'page=2' in url for url in requests))
-
-    def test_denied_queue_access_keeps_registration_heavy_only(self):
-        labels, _ = self.overflow_registration(QUEUE_DENIED='1')
-        self.assertEqual(labels, ['honua-heavy'])
-
-    def test_failed_queue_request_keeps_registration_heavy_only(self):
-        labels, _ = self.overflow_registration(QUEUE_FAILED='1')
-        self.assertEqual(labels, ['honua-heavy'])
-
-    def test_malformed_job_keeps_registration_heavy_only(self):
-        labels, _ = self.overflow_registration(BAD_JOB='1')
-        self.assertEqual(labels, ['honua-heavy'])
-
-    def test_missing_job_page_keeps_registration_heavy_only(self):
-        labels, _ = self.overflow_registration(EMPTY_JOBS='1')
-        self.assertEqual(labels, ['honua-heavy'])
-
-    def test_truncated_run_search_keeps_registration_heavy_only(self):
-        labels, _ = self.overflow_registration(RUN_COUNT='1000')
-        self.assertEqual(labels, ['honua-heavy'])
-
     def runner(self, number, **overrides):
         return dict(id=number, name=f"i-abc123-1-{number}", status="offline", busy=False, **overrides)
 

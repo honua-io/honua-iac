@@ -69,12 +69,13 @@ if [[ "$(/opt/actions-runner/bin/Runner.Listener --version 2>/dev/null)" != "$(g
   install_prerequisites
 fi
 
-cat > /usr/local/bin/honua-gate-dockerd <<'DOCKERD'
+# Replaced atomically, like the registration script below: between jobs a runner may be running it.
+cat > /usr/local/bin/honua-gate-dockerd.new <<'DOCKERD'
 #!/bin/bash
 set -euo pipefail
-pool_first=13856
+pool_first=7712
 ports_per_runner=768
-runner_limit=24
+runner_limit=32
 pool_last=$((pool_first + ports_per_runner * runner_limit - 1))
 if [[ "${1:-}" == --check-host ]]; then
   read -r first last < /proc/sys/net/ipv4/ip_local_port_range
@@ -85,8 +86,8 @@ if [[ "${1:-}" == --check-host ]]; then
   exit 0
 fi
 index="${HONUA_RUNNER_INDEX:-}"
-if [[ ! "$index" =~ ^([1-9]|1[0-9]|2[0-4])$ || "${_DOCKERD_ROOTLESS_CHILD:-}" != 1 ]]; then
-  echo 'Expected a rootless child and runner index 1-24.' >&2
+if [[ ! "$index" =~ ^([1-9]|[12][0-9]|3[0-2])$ || "${_DOCKERD_ROOTLESS_CHILD:-}" != 1 ]]; then
+  echo 'Expected a rootless child and runner index 1-32.' >&2
   exit 1
 fi
 # The kernel denies this unprivileged user namespace access to host network sysctls.
@@ -96,8 +97,9 @@ if [[ "${DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS:-}" != false ||
   echo 'Expected a rootless user mapping and attached child network namespace.' >&2
   exit 1
 fi
-# Runners 1-16 keep 20000-32287, the ranges their running daemons already use; 17-24 sit below them.
-first=$((pool_first + (index + 7) % runner_limit * ports_per_runner))
+# A runner's range never moves, because daemons on a running host already hold it: 1-16 have
+# 20000-32287, 17-24 the ports from 13856 and 25-32 those from 7712.
+first=$((pool_first + (index > 24 ? index - 25 : 8 + (index + 7) % 24) * ports_per_runner))
 last=$((first + ports_per_runner - 1))
 sysctl -q -w "net.ipv4.ip_local_port_range=${first} ${last}"
 read -r actual_first actual_last < /proc/sys/net/ipv4/ip_local_port_range
@@ -111,7 +113,8 @@ fi
 [[ "$(< /proc/self/cgroup)" != */trunkfull.slice/* ]] || set -- "$@" --exec-opt native.cgroupdriver=cgroupfs
 exec /usr/bin/dockerd "$@"
 DOCKERD
-chmod 0755 /usr/local/bin/honua-gate-dockerd
+chmod 0755 /usr/local/bin/honua-gate-dockerd.new
+mv -f /usr/local/bin/honua-gate-dockerd.new /usr/local/bin/honua-gate-dockerd
 /usr/local/bin/honua-gate-dockerd --check-host
 
 configure_rootless_ports() {
@@ -125,7 +128,7 @@ Environment="DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false"
 PORTS
 }
 
-cat > /usr/local/sbin/honua-gate-runner-registration <<'REGISTRATION'
+cat > /usr/local/sbin/honua-gate-runner-registration.new <<'REGISTRATION'
 #!/bin/bash
 set -euo pipefail
 umask 077
@@ -137,63 +140,10 @@ github() {
     -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "${@:2}"
 }
 cleanup_credentials() {
-  if [[ -f "${secrets}/queue-auth" ]]; then
-    github "${secrets}/queue-auth" -X DELETE https://api.github.com/installation/token > /dev/null || true
-  fi
   if [[ -f "${secrets}/runner-auth" ]]; then
     github "${secrets}/runner-auth" -X DELETE https://api.github.com/installation/token > /dev/null || true
   fi
   rm -rf "${secrets:?}"
-}
-# A job may be queued inside an in-progress workflow. Inspect every job page.
-run_has_no_waiting_heavy_jobs() {
-  local repository="$1" run="$2" page response count
-  for ((page=1; page<=10; page++)); do
-    response="$(github "${secrets}/queue-auth" \
-      "https://api.github.com/repos/${repository}/actions/runs/${run}/jobs?filter=latest&per_page=100&page=${page}")" || return 1
-    count="$(jq -er '.total_count | numbers | select(. >= 0 and . < 1000)' <<< "$response")" || return 1
-    jq -e --argjson count "$count" --argjson page "$page" '(.jobs | type == "array") and
-      (.jobs | length) == ([100, ($count - (($page - 1) * 100))] | min | if . < 0 then 0 else . end) and all(.jobs[];
-      (.status | type == "string") and (.labels | type == "array") and
-      all(.labels[]; type == "string"))' <<< "$response" > /dev/null || return 1
-    if jq -e '.jobs[] | select(.status != "completed" and .status != "in_progress") |
-      select(.labels | index("honua-heavy"))' <<< "$response" > /dev/null; then
-      return 1
-    fi
-    (( page * 100 < count )) || return 0
-  done
-  return 1
-}
-workflow_status_has_no_waiting_heavy_jobs() {
-  local repository="$1" status="$2" page response count run
-  for ((page=1; page<=10; page++)); do
-    response="$(github "${secrets}/queue-auth" \
-      "https://api.github.com/repos/${repository}/actions/runs?status=${status}&per_page=100&page=${page}")" || return 1
-    count="$(jq -er '.total_count | numbers | select(. >= 0 and . < 1000)' <<< "$response")" || return 1
-    jq -e --argjson count "$count" --argjson page "$page" '(.workflow_runs | type == "array") and
-      (.workflow_runs | length) == ([100, ($count - (($page - 1) * 100))] | min | if . < 0 then 0 else . end) and
-      all(.workflow_runs[]; (.id | type == "number"))' <<< "$response" > /dev/null || return 1
-    for run in $(jq -r '.workflow_runs[].id' <<< "$response"); do
-      [[ "$run" =~ ^[0-9]+$ ]] || return 1
-      run_has_no_waiting_heavy_jobs "$repository" "$run" || return 1
-    done
-    (( page * 100 < count )) || return 0
-  done
-  return 1
-}
-# Observation is advisory: two runners never offer light capacity. Missing Actions
-# permission, API errors or truncated search keep overflow registrations heavy-only.
-light_queue_clear() {
-  local repository status
-  repository="$(setting overflow_repository)"
-  [[ "$repository" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
-  github "${secrets}/app-auth" -X POST \
-    -d "$(jq -cn --arg repository "${repository#*/}" '{repositories:[$repository],permissions:{actions:"read"}}')" \
-    "https://api.github.com/app/installations/${installation}/access_tokens" |
-    jq -er '"Authorization: Bearer " + (.token | strings | select(length > 0))' > "${secrets}/queue-auth" || return 1
-  for status in queued in_progress waiting pending requested; do
-    workflow_status_has_no_waiting_heavy_jobs "$repository" "$status" || return 1
-  done
 }
 # An ephemeral runner may already have removed itself after its job.
 delete_runner() {
@@ -273,13 +223,6 @@ case "$mode" in
   register)
     user="gate-runner-${index}"
     runner="$(jq -c --argjson index "$index" '.runners[$index - 1]' "$config")"
-    if [[ "$(jq -r '.light_overflow // false' <<< "$runner")" == true ]]; then
-      if light_queue_clear; then
-        runner="$(jq '.labels |= (. + ["honua-light"] | unique)' <<< "$runner")"
-      else
-        echo "Heavy queue not proven clear; runner ${index} stays heavy-only." >&2
-      fi
-    fi
     group="$(jq -r .group <<< "$runner")"
     group_id="$(group_id_named "$group")"
     [[ -n "$group_id" ]] || { echo "Runner group ${group} does not exist." >&2; exit 1; }
@@ -300,7 +243,8 @@ case "$mode" in
     ;;
 esac
 REGISTRATION
-chmod 0700 /usr/local/sbin/honua-gate-runner-registration
+chmod 0700 /usr/local/sbin/honua-gate-runner-registration.new
+mv -f /usr/local/sbin/honua-gate-runner-registration.new /usr/local/sbin/honua-gate-runner-registration
 
 prepare_file="$(mktemp /usr/local/sbin/.honua-gate-runner-prepare.XXXXXX)"
 cat > "$prepare_file" <<'PREPARE'
@@ -516,7 +460,7 @@ pool_idle_count() {
 }
 heavy_idle_count() {
   jq -e '
-    .runners | select(type == "array") | map(select(.pool != "trunk-full")) | select(length <= 10) |
+    .runners | select(type == "array") | map(select(.pool | IN("trunk-full", "short") | not)) | select(length <= 10) |
     select(all(.[]; .pool == "gate" or .pool == "heavy")) |
     map(select(.pool == "heavy")) |
     select(length > 0 and length <= 8) |
@@ -734,7 +678,9 @@ for index in $(seq 1 "$(gate runner_count)"); do
   slice="$(runner_slice "$index")"
   # The runner and its rootless Docker share the account's slice, so one ceiling covers both.
   install -d "/etc/systemd/system/${slice}.d" "/etc/systemd/system/honua-gate-runner@${index}.service.d"
-  jq -r --argjson index "$index" ".runners[\$index - 1] | $limits" "$gate_config" \
+  # Short jobs yield to lane builds and the other runners on a contended host.
+  jq -r --argjson index "$index" \
+    ".runners[\$index - 1] | $limits + (if .pool == \"short\" then \"\nCPUWeight=25\" else \"\" end)" "$gate_config" \
     > "/etc/systemd/system/${slice}.d/50-gate-runner.conf"
   printf '[Service]\nSlice=%s\n' "$slice" > "/etc/systemd/system/honua-gate-runner@${index}.service.d/50-slice.conf"
   runner_resource_environment "$index" > "/etc/systemd/system/honua-gate-runner@${index}.service.d/55-codeql-resources.conf"

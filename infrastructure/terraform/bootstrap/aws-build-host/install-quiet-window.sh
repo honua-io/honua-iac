@@ -12,7 +12,7 @@ status=/run/honua-quiet-window
 hold=/run/honua-quiet-window.hold
 start="${HONUA_QUIET_START:-12:00}" end="${HONUA_QUIET_END:-13:15}"
 wait_seconds="${HONUA_QUIET_WAIT_SECONDS:-1200}" poll="${HONUA_QUIET_POLL_SECONDS:-10}"
-indices=($(jq -r '.runners | to_entries[] | select(.value.pool | IN("gate", "heavy", "trunk-full")) | .key + 1' "$config"))
+indices=($(jq -r '.runners | to_entries[] | select(.value.pool | IN("gate", "heavy", "trunk-full", "short")) | .key + 1' "$config"))
 busy() { pgrep -u "gate-runner-$1" -x Runner.Worker > /dev/null; }
 deregistered() { /usr/local/sbin/honua-gate-runner-registration remove "$1" > /dev/null 2>&1; }
 report() {
