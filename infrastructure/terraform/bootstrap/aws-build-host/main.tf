@@ -144,7 +144,13 @@ resource "aws_launch_template" "build" {
     tags          = local.tags
   }
   tags = local.tags
-  lifecycle { ignore_changes = [image_id] }
+  lifecycle {
+    ignore_changes = [image_id]
+    precondition {
+      condition     = local.user_data_bytes <= 16384
+      error_message = "EC2 accepts at most 16384 bytes of user data; this host renders ${local.user_data_bytes}."
+    }
+  }
 }
 
 resource "aws_autoscaling_group" "build" {

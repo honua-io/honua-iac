@@ -372,6 +372,14 @@ the heavy runners (`gate-runner-11` to `gate-runner-22` with the defaults).
   so these runners are not in its group and use GitHub artifacts instead.
 - **Heartbeat.** `trunk_full: {"version": 1, "idle": N}` counts idle runners of this pool.
   The `idle` and `heavy` fields do not change.
+- **Service containers.** Without root, Docker's systemd cgroup driver works only inside
+  `user-UID.slice`: Docker reads that slice's `cgroup.controllers`, and runc finds the
+  account's own systemd manager through the slice name. This pool runs in `trunkfull.slice`
+  instead, so its Docker uses `native.cgroupdriver=cgroupfs`. The runner and pool limits
+  cover its containers, but a container's own `--memory`, `--cpus` or `--pids-limit` is
+  accepted and not enforced. That includes the limits honua-server's `PostgresFixture` sets
+  for its bounded tests. A test that needs such a limit enforced must not run here. Each
+  runner's slice allows 2% of the kernel's tasks, so one runner cannot use up the pool's.
 - **Disk.** Twelve more job directories share the root volume. Each runner still waits
   while less than `runner_min_free_disk_gib` is free.
 
@@ -404,6 +412,46 @@ of `aws_launch_template.build` (user data) and `aws_autoscaling_group.build` poi
 it. Applying does not replace, stop or reboot the running host. Then run the live
 convergence above, which adds the twelve accounts without touching running jobs or lane
 builds. Stop if the plan replaces anything, or changes anything else.
+
+An idle pool runner keeps the Docker it started with. After the convergence, and outside
+11:55-13:20 UTC, restart the idle pool runners. The script reads the pool's runner numbers
+from the host, deregisters each runner first and restarts only those GitHub agrees to
+remove, which excludes a runner with a job. It names the ones it skipped or could not start
+and exits 1. Run it again when the skipped runners' jobs end:
+
+```bash
+cd infrastructure/terraform/bootstrap/aws-build-host
+ssh ubuntu@"$BUILD_HOST" 'sudo bash -s' < restart-idle-pool-runners.sh
+```
+
+**Host check.** Before a trunk run depends on the pool, and again after every Docker,
+containerd or runc upgrade on the host, start and remove a PostGIS service container as one
+pool account (here runner 22). It prints `OK:` or fails. Then restart that runner with the
+same guard, so that its next job starts without the check's image:
+
+```bash
+ssh ubuntu@"$BUILD_HOST" 'sudo bash -s 22' < check-service-container.sh
+ssh ubuntu@"$BUILD_HOST" 'sudo bash -s 22' < restart-idle-pool-runners.sh
+```
+
+**Task limit.** The first command must print about 38,000 (2% of the host's task limit), not
+`infinity`. After the first full run, the second must show `max 0`: no process was refused.
+
+```bash
+ssh ubuntu@"$BUILD_HOST" 'systemctl show -p TasksMax trunkfull-$(id -u gate-runner-22).slice'
+ssh ubuntu@"$BUILD_HOST" 'cat /sys/fs/cgroup/trunkfull.slice/trunkfull-$(id -u gate-runner-22).slice/pids.events'
+```
+
+**Rollback.**
+
+1. Unset honua-server's `HONUA_TRUNK_FULL_RUNNER` variable, and let a full run that already
+   uses the pool finish.
+2. Copy `restart-idle-pool-runners.sh` out of the checkout: step 4 needs it and the revert
+   removes it. Then revert the change and apply. The plan must again show only the launch template and the
+   autoscaling group.
+3. On the host, run `sudo rm -r /etc/systemd/system/trunkfull-.slice.d`, or the task limit
+   stays. Then rerun the live convergence.
+4. Restart the idle pool runners as above, with the copy.
 
 `aws-light-runners` embeds the same installer, so its next plan also shows new user data.
 Applying that root replaces the light host and cancels its running jobs: drain it first.

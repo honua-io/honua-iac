@@ -275,9 +275,22 @@ run "gate_runner_trust_follows_configured_repository" {
     gate_runner_repository = "example/another-server"
   }
   assert {
+    condition     = local.user_data_bytes <= 16384
+    error_message = "EC2 user data must stay within 16 KiB."
+  }
+  assert {
     condition     = toset(jsondecode(aws_iam_role.gate_runner_wake[0].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"]) == toset(["repo:example/another-server:pull_request", "repo:example/another-server:ref:refs/heads/trunk"])
     error_message = "Trust must contain only the configured repository's PR and exact trunk identities."
   }
+}
+
+run "oversized_user_data_is_rejected_before_apply" {
+  command = plan
+  variables {
+    gate_runner_enabled    = true
+    gate_runner_repository = "example/${sha512("a")}${sha512("b")}"
+  }
+  expect_failures = [aws_launch_template.build]
 }
 
 run "root_volume_allows_up_to_2000_gib" {
