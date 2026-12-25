@@ -957,8 +957,9 @@ service-linked role as the caller, so the role may create exactly
 
 The credential-rotation case stores the new application database password as
 this role: `secretsmanager:PutSecretValue` on
-`secret:ApplicationDatabaseCredentials-*` with the CloudFormation-owned
-`honua-gate-*` stack-name tag, and `kms:GenerateDataKey`/`kms:Decrypt` on
+`secret:ApplicationDatabaseCredenti*` (CloudFormation shortens the logical id in
+the name it generates) with the CloudFormation-owned `honua-gate-*` stack-name
+tag, and `kms:GenerateDataKey`/`kms:Decrypt` on
 `HonuaGate=true` keys only through Secrets Manager. Reading any secret stays
 explicitly denied, so the role can replace that password and never read it back.
 
@@ -1023,7 +1024,7 @@ It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
 | Action | Resource | Needed by |
 |---|---|---|
 | `cloudtrail:DeleteTrail` | `trail/honua-protection-*`, unless another stack owns the trail | `reap_gate_stacks.py`: a customer-package stack keeps its trail |
-| `s3:ListBucketVersions`, `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:DeleteBucket` | `honua-gate-*-protectiontrailbucket-*` | the same teardown, for the trail's bucket |
+| `s3:ListBucketVersions`, `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:DeleteBucket` | `honua-gate-*-protectiontrail*` | the same teardown, for the trail's bucket |
 | `cloudformation:CreateChangeSet`, `DescribeChangeSet`, `ExecuteChangeSet` | gate stacks; change sets named `upgrade-` or `rollback-` plus eight characters | `cfn_upgrade_dr_aws.py`, the image upgrade and its reversal |
 | `rds:DescribeDBInstances` | `db:honua-gate-*` | the drill's checks and waiters |
 | `rds:CreateDBSnapshot`, `rds:RestoreDBInstanceFromDBSnapshot` | from a gate-tagged database or snapshot to `*-snap-????????` and `*-rst-????????` names | the drill's restore |
@@ -1036,7 +1037,8 @@ It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
   trail and trail logs of a running gate stack, and an untagged `honua-protection-*`
   trail made by hand.
 - **Bucket name:** CloudFormation may shorten the `protectiontrailbucket` part for a
-  stack name longer than 28 characters. The lane is then refused that bucket.
+  stack name longer than 28 characters. The pattern allows that as long as
+  `protectiontrail` is left; if less is left, the lane is refused that bucket.
 - **Change sets** only update an existing `HonuaGate=true` stack through the gate
   service role. They cannot name resources to import. No condition key covers the
   `ImportExistingResources` option, which adopts resources with custom names; only

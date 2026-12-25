@@ -147,11 +147,12 @@ locals {
       },
       {
         # The rotation case stores a new application database password. Write-only: reading any secret stays denied.
-        # CloudFormation names the secret <logical id>-<suffix> and stamps the stack-name tag nobody can write.
+        # CloudFormation shortens the logical id in the name it generates (ApplicationDatabaseCredenti-<suffix>),
+        # and stamps the stack-name tag nobody can write.
         Sid       = "StoreGateDatabasePassword"
         Effect    = "Allow"
         Action    = "secretsmanager:PutSecretValue"
-        Resource  = "arn:aws:secretsmanager:us-east-1:${var.member_account_id}:secret:ApplicationDatabaseCredentials-*"
+        Resource  = "arn:aws:secretsmanager:us-east-1:${var.member_account_id}:secret:ApplicationDatabaseCredenti*"
         Condition = { StringLike = { "aws:ResourceTag/aws:cloudformation:stack-name" = "honua-gate-*" } }
       },
       {

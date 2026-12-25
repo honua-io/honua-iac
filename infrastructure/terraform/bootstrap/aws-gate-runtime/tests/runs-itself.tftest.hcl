@@ -347,7 +347,7 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
       },
       {
         Sid       = "StoreGateDatabasePassword", Effect = "Allow", Action = "secretsmanager:PutSecretValue"
-        Resource  = "arn:aws:secretsmanager:us-east-1:000000000002:secret:ApplicationDatabaseCredentials-*"
+        Resource  = "arn:aws:secretsmanager:us-east-1:000000000002:secret:ApplicationDatabaseCredenti*"
         Condition = { StringLike = { "aws:ResourceTag/aws:cloudformation:stack-name" = "honua-gate-*" } }
       },
       {
@@ -357,6 +357,20 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
       }
     ]
     error_message = "Secret, key and IAM grants must be exactly: pass the CloudFormation role, create the FIS service-linked role, and write (never read) a gate stack's application database password."
+  }
+  assert {
+    condition = alltrue([
+      for name, allowed in {
+        "ApplicationDatabaseCredenti-AbCdEfGhIjKl-MnOpQr" = true
+        "DatabaseCredentials-AbCdEfGhIjKl-MnOpQr"         = false
+        "AdminSecret-AbCdEfGhIjKl-MnOpQr"                 = false
+        } : allowed == anytrue([
+          for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement :
+          can(regex("^${replace(statement.Resource, "*", ".*")}$", "arn:aws:secretsmanager:us-east-1:000000000002:secret:${name}"))
+          if try(statement.Sid, "") == "StoreGateDatabasePassword"
+      ])
+    ])
+    error_message = "The password grant must match the name CloudFormation generates, which shortens the logical id, and no other secret."
   }
   assert {
     condition = (
