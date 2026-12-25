@@ -3,8 +3,9 @@
 # without the conditions.
 locals {
   protection_trail_arn = "arn:aws:cloudtrail:us-east-1:${var.member_account_id}:trail/honua-protection-*"
-  # CloudFormation names the bucket <stack>-protectiontrailbucket-<suffix>.
-  protection_trail_bucket_arn = "arn:aws:s3:::honua-gate-*-protectiontrailbucket-*"
+  # CloudFormation names the bucket <stack>-protectiontrailbucket-<suffix>, and shortens the middle part when the stack
+  # name is long.
+  protection_trail_bucket_arn = "arn:aws:s3:::honua-gate-*-protectiontrail*"
   # honua-release names a drill's change sets, snapshot and restored database with an eight-character stack hash.
   drill_change_set_names = ["upgrade-????????", "rollback-????????"]
   drill_snapshot_arn     = "arn:aws:rds:us-east-1:${var.member_account_id}:snapshot:honua-gate-*-snap-????????"

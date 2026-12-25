@@ -28,6 +28,8 @@ run "lane_recovery_calls_reach_only_gate_names" {
       { action = "cloudtrail:StopLogging", arn = "arn:aws:cloudtrail:us-east-1:000000000002:trail/honua-protection-0a1b2c3d", allowed = false },
       { action = "s3:ListBucketVersions", arn = "arn:aws:s3:::honua-gate-udr-1-protectiontrailbucket-abc", allowed = true },
       { action = "s3:DeleteBucket", arn = "arn:aws:s3:::honua-gate-udr-1-protectiontrailbucket-abc", allowed = true },
+      { action = "s3:DeleteBucket", arn = "arn:aws:s3:::honua-gate-udr-1-launchstack-1a2b3c-protectiontrailbuc-abc", allowed = true },
+      { action = "s3:DeleteBucket", arn = "arn:aws:s3:::honua-gate-udr-1-filesbucket-abc", allowed = false },
       { action = "s3:DeleteObject", arn = "arn:aws:s3:::honua-gate-udr-1-protectiontrailbucket-abc/AWSLogs/x", allowed = true },
       { action = "s3:DeleteObjectVersion", arn = "arn:aws:s3:::honua-gate-udr-1-protectiontrailbucket-abc/AWSLogs/x", allowed = true },
       { action = "s3:GetObject", arn = "arn:aws:s3:::honua-gate-udr-1-protectiontrailbucket-abc/AWSLogs/x", allowed = false },
@@ -113,13 +115,13 @@ run "lane_recovery_statements_are_exact" {
       DeleteRetainedTrailBucket = {
         Effect    = "Allow"
         Action    = ["s3:ListBucketVersions", "s3:DeleteBucket"]
-        Resource  = ["arn:aws:s3:::honua-gate-*-protectiontrailbucket-*"]
+        Resource  = ["arn:aws:s3:::honua-gate-*-protectiontrail*"]
         Condition = {}
       }
       EmptyRetainedTrailBucket = {
         Effect    = "Allow"
         Action    = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
-        Resource  = ["arn:aws:s3:::honua-gate-*-protectiontrailbucket-*/*"]
+        Resource  = ["arn:aws:s3:::honua-gate-*-protectiontrail*/*"]
         Condition = {}
       }
       CreateDrillChangeSets = {
@@ -202,7 +204,7 @@ run "lane_recovery_statements_are_exact" {
       ], jsonencode(statement))] == [jsonencode({
       Effect    = "Allow"
       Action    = sort(["cloudtrail:DeleteTrail", "s3:ListBucketVersions", "s3:DeleteBucket", "s3:DeleteObject", "s3:DeleteObjectVersion", "cloudformation:*ChangeSet", "rds:DescribeDBSnapshots", "rds:DescribeDBInstances", "rds:CreateDBSnapshot", "rds:DeleteDBSnapshot", "rds:RestoreDBInstanceFromDBSnapshot", "rds:DeleteDBInstance", "kms:DescribeKey", "kms:CreateGrant"])
-      Resource  = sort(["arn:aws:cloudtrail:us-east-1:000000000002:trail/honua-protection-*", "arn:aws:s3:::honua-gate-*-protectiontrailbucket-*", "arn:aws:cloudformation:us-east-1:000000000002:stack/honua-gate-*/*", "arn:aws:rds:us-east-1:000000000002:*:honua-gate-*", "arn:aws:rds:us-east-1:000000000002:?g:default*", "arn:aws:kms:us-east-1:000000000002:key/*"])
+      Resource  = sort(["arn:aws:cloudtrail:us-east-1:000000000002:trail/honua-protection-*", "arn:aws:s3:::honua-gate-*-protectiontrail*", "arn:aws:cloudformation:us-east-1:000000000002:stack/honua-gate-*/*", "arn:aws:rds:us-east-1:000000000002:*:honua-gate-*", "arn:aws:rds:us-east-1:000000000002:?g:default*", "arn:aws:kms:us-east-1:000000000002:key/*"])
       Condition = {}
     })]
     error_message = "The one boundary statement the lane policy does not repeat must be exactly the reviewed ceiling."
