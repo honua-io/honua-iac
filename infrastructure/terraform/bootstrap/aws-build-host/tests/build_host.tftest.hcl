@@ -314,7 +314,7 @@ run "oversized_user_data_is_rejected_before_apply" {
   command = plan
   variables {
     gate_runner_enabled    = true
-    gate_runner_repository = "example/${join("", [for index in range(12) : sha512(index)])}"
+    gate_runner_repository = "${join("", [for index in range(12) : sha512(index)])}/server"
   }
   expect_failures = [aws_launch_template.build]
 }
