@@ -718,11 +718,13 @@ runner_resource_environment() {
 
 limits='"[Slice]\nCPUQuota=\(.cpu_quota_percent)%\nMemoryMax=\(.memory_max_gib)G"'
 if jq -e .trunk_full_pool "$gate_config" > /dev/null; then
-  install -d /etc/systemd/system/trunkfull.slice.d
+  install -d /etc/systemd/system/trunkfull{,-}.slice.d
   # Half the CPU weight of user.slice, so lane builds and the other runners win a contended host.
   # The task limit is the one systemd gives every user slice.
   jq -r ".trunk_full_pool | $limits + \"\nCPUWeight=50\nTasksMax=33%\"" "$gate_config" \
     > /etc/systemd/system/trunkfull.slice.d/50-pool.conf
+  # Applies to each runner's slice, so one runner cannot use up the pool's tasks.
+  printf '[Slice]\nTasksMax=2%%\n' > /etc/systemd/system/trunkfull-.slice.d/50-pool.conf
 fi
 for index in $(seq 1 "$(gate runner_count)"); do
   user="gate-runner-${index}"

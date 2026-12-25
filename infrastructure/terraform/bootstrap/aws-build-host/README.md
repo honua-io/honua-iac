@@ -377,7 +377,9 @@ the heavy runners (`gate-runner-11` to `gate-runner-22` with the defaults).
   account's own systemd manager through the slice name. This pool runs in `trunkfull.slice`
   instead, so its Docker uses `native.cgroupdriver=cgroupfs`. The runner and pool limits
   cover its containers, but a container's own `--memory`, `--cpus` or `--pids-limit` is
-  accepted and not enforced. A test that needs such a limit enforced must not run here.
+  accepted and not enforced. That includes the limits honua-server's `PostgresFixture` sets
+  for its bounded tests. A test that needs such a limit enforced must not run here. Each
+  runner's slice allows 2% of the kernel's tasks, so one runner cannot use up the pool's.
 - **Disk.** Twelve more job directories share the root volume. Each runner still waits
   while less than `runner_min_free_disk_gib` is free.
 
@@ -411,20 +413,35 @@ it. Applying does not replace, stop or reboot the running host. Then run the liv
 convergence above, which adds the twelve accounts without touching running jobs or lane
 builds. Stop if the plan replaces anything, or changes anything else.
 
-An idle pool runner keeps the Docker it started with. While no full run uses the pool,
-and outside 11:55-13:20 UTC, restart its runners so that each starts Docker from the
-converged configuration:
+An idle pool runner keeps the Docker it started with. After the convergence, and outside
+11:55-13:20 UTC, restart the idle pool runners. The script reads the pool's runner numbers
+from the host, deregisters each runner first and restarts only those GitHub agrees to
+remove, which excludes a runner with a job. It names the ones it skipped and exits 1; run
+it again when their jobs end:
 
 ```bash
-ssh ubuntu@"$BUILD_HOST" 'sudo systemctl restart honua-gate-runner@{11..22}.service'
+cd infrastructure/terraform/bootstrap/aws-build-host
+ssh ubuntu@"$BUILD_HOST" 'sudo bash -s' < restart-idle-pool-runners.sh
 ```
 
-Before a trunk run depends on the pool, start and remove a PostGIS service container as
-one pool account (here runner 22). It prints `OK:` or fails:
+**Host check.** Before a trunk run depends on the pool, and again after every Docker,
+containerd or runc upgrade on the host, start and remove a PostGIS service container as one
+pool account (here runner 22). It prints `OK:` or fails. Then restart that runner with the
+same guard, so that its next job starts without the check's image:
 
 ```bash
-ssh ubuntu@"$BUILD_HOST" 'sudo bash -s 22' < infrastructure/terraform/bootstrap/aws-build-host/check-service-container.sh
+ssh ubuntu@"$BUILD_HOST" 'sudo bash -s 22' < check-service-container.sh
+ssh ubuntu@"$BUILD_HOST" 'sudo bash -s 22' < restart-idle-pool-runners.sh
 ```
+
+**Rollback.**
+
+1. Unset honua-server's `HONUA_TRUNK_FULL_RUNNER` variable, and let a full run that already
+   uses the pool finish.
+2. Revert the change and apply. The plan must again show only the launch template and the
+   autoscaling group.
+3. Rerun the live convergence.
+4. Restart the idle pool runners as above.
 
 `aws-light-runners` embeds the same installer, so its next plan also shows new user data.
 Applying that root replaces the light host and cancels its running jobs: drain it first.

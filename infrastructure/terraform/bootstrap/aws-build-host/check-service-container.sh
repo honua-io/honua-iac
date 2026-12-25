@@ -10,7 +10,7 @@ name="honua-service-container-check-$$"
 slice="$(systemctl show --value -p Slice "honua-gate-user@${index}.service")"
 
 runner_docker() {
-  setpriv --reuid "$uid" --regid "$(id -g "$user")" --init-groups \
+  timeout 300 setpriv --reuid "$uid" --regid "$(id -g "$user")" --init-groups \
     env HOME="/home/${user}" DOCKER_HOST="unix:///run/user/${uid}/docker.sock" docker "$@"
 }
 

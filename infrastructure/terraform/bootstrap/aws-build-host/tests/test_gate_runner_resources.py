@@ -74,6 +74,7 @@ class RunnerResourceTests(unittest.TestCase):
         runner_limits = "[Slice]\nCPUQuota=800%\nMemoryMax=16G\n"
         self.assertEqual(written, {
             "trunkfull.slice.d/50-pool.conf": "[Slice]\nCPUQuota=4800%\nMemoryMax=144G\nCPUWeight=50\nTasksMax=33%\n",
+            "trunkfull-.slice.d/50-pool.conf": "[Slice]\nTasksMax=2%\n",
             "user-1001.slice.d/50-gate-runner.conf": runner_limits,
             "trunkfull-1002.slice.d/50-gate-runner.conf": runner_limits,
             "trunkfull-1003.slice.d/50-gate-runner.conf": runner_limits})
