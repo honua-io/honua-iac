@@ -416,8 +416,8 @@ builds. Stop if the plan replaces anything, or changes anything else.
 An idle pool runner keeps the Docker it started with. After the convergence, and outside
 11:55-13:20 UTC, restart the idle pool runners. The script reads the pool's runner numbers
 from the host, deregisters each runner first and restarts only those GitHub agrees to
-remove, which excludes a runner with a job. It names the ones it skipped and exits 1; run
-it again when their jobs end:
+remove, which excludes a runner with a job. It names the ones it skipped or could not start
+and exits 1. Run it again when the skipped runners' jobs end:
 
 ```bash
 cd infrastructure/terraform/bootstrap/aws-build-host
@@ -434,14 +434,24 @@ ssh ubuntu@"$BUILD_HOST" 'sudo bash -s 22' < check-service-container.sh
 ssh ubuntu@"$BUILD_HOST" 'sudo bash -s 22' < restart-idle-pool-runners.sh
 ```
 
+**Task limit.** The first command must print about 38,000 (2% of the host's task limit), not
+`infinity`. After the first full run, the second must show `max 0`: no process was refused.
+
+```bash
+ssh ubuntu@"$BUILD_HOST" 'systemctl show -p TasksMax trunkfull-$(id -u gate-runner-22).slice'
+ssh ubuntu@"$BUILD_HOST" 'cat /sys/fs/cgroup/trunkfull.slice/trunkfull-$(id -u gate-runner-22).slice/pids.events'
+```
+
 **Rollback.**
 
 1. Unset honua-server's `HONUA_TRUNK_FULL_RUNNER` variable, and let a full run that already
    uses the pool finish.
-2. Revert the change and apply. The plan must again show only the launch template and the
+2. Copy `restart-idle-pool-runners.sh` out of the checkout: step 4 needs it and the revert
+   removes it. Then revert the change and apply. The plan must again show only the launch template and the
    autoscaling group.
-3. Rerun the live convergence.
-4. Restart the idle pool runners as above.
+3. On the host, run `sudo rm -r /etc/systemd/system/trunkfull-.slice.d`, or the task limit
+   stays. Then rerun the live convergence.
+4. Restart the idle pool runners as above, with the copy.
 
 `aws-light-runners` embeds the same installer, so its next plan also shows new user data.
 Applying that root replaces the light host and cancels its running jobs: drain it first.

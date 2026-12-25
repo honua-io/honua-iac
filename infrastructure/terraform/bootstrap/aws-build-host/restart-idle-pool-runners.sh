@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run as root on the build host: restarts the idle trunk full-run runners, or only those numbered in
-# the arguments. A runner that holds a job is left alone and makes the exit status 1.
+# the arguments. A runner that holds a job is left alone. Exits 1 if any was left alone or did not start.
 set -euo pipefail
 config=/etc/honua-gate-runner.json
 if [[ -e /run/honua-quiet-window.hold || -e /run/honua-gate-runner-draining ]]; then
@@ -15,19 +15,20 @@ for index in "${selected[@]}"; do
 done
 
 busy() { pgrep -u "gate-runner-$1" -x Runner.Worker > /dev/null; }
-# GitHub refuses to remove a runner that holds a job, so a removed one can no longer receive any.
+# GitHub refuses to remove a runner that holds a job, so a removed one has none.
 deregistered() { /usr/local/sbin/honua-gate-runner-registration remove "$1" > /dev/null 2>&1; }
 
-restarted=() skipped=()
+queued=() restarted=() skipped=() failed=()
 for index in "${selected[@]}"; do
   if ! busy "$index" && deregistered "$index"; then
-    systemctl restart --no-block "honua-gate-runner@${index}.service"
-    restarted+=("honua-gate-runner@${index}.service")
+    if systemctl restart --no-block "honua-gate-runner@${index}.service"; then queued+=("$index"); else failed+=("$index"); fi
   else
     skipped+=("$index")
   fi
 done
-# Joins the queued restarts and waits until the runners are up.
-(( ${#restarted[@]} == 0 )) || systemctl start "${restarted[@]}"
-echo "restarted=${#restarted[@]} skipped=${skipped[*]:-none}"
-(( ${#skipped[@]} == 0 ))
+for index in "${queued[@]}"; do
+  # Joins the queued restart and waits until the runner is up.
+  if systemctl start "honua-gate-runner@${index}.service"; then restarted+=("$index"); else failed+=("$index"); fi
+done
+echo "restarted=${restarted[*]:-none} skipped=${skipped[*]:-none} failed=${failed[*]:-none}"
+(( ${#skipped[@]} + ${#failed[@]} == 0 ))

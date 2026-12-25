@@ -21,7 +21,7 @@ class RestartIdlePoolRunnersTests(unittest.TestCase):
         self.hold = self.root / "hold"
         (self.root / "runners.json").write_text(json.dumps({"runners": [{"pool": pool} for pool in POOLS]}))
 
-    def restart(self, *arguments, working=(), refused=()):
+    def restart(self, *arguments, working=(), refused=(), failing=""):
         source = SCRIPT.read_text()
         for path, replacement in (
             ("/etc/honua-gate-runner.json", self.root / "runners.json"),
@@ -32,7 +32,7 @@ class RestartIdlePoolRunnersTests(unittest.TestCase):
             self.assertIn(path, source)
             source = source.replace(path, str(replacement))
         stubs = f"""
-systemctl() {{ echo "systemctl $*" >> "{self.calls}"; }}
+systemctl() {{ echo "systemctl $*" >> "{self.calls}"; [[ "$*" != "{failing}" ]]; }}
 registration() {{ echo "registration $*" >> "{self.calls}"; [[ " {' '.join(map(str, refused))} " != *" $2 "* ]]; }}
 pgrep() {{ [[ " {' '.join(map(str, working))} " == *" ${{2##*-}} "* ]]; }}
 """
@@ -49,13 +49,20 @@ pgrep() {{ [[ " {' '.join(map(str, working))} " == *" ${{2##*-}} "* ]]; }}
         self.assertEqual(self.recorded(), [
             call for index, unit in zip((3, 4, 5), units)
             for call in (f"registration remove {index}", f"systemctl restart --no-block {unit}")
-        ] + ["systemctl start " + " ".join(units)])
+        ] + [f"systemctl start {unit}" for unit in units])
 
     def test_a_runner_github_refuses_to_remove_is_not_restarted(self):
         result = self.restart(refused=[4])
         self.assertEqual(result.returncode, 1)
-        self.assertIn("restarted=2 skipped=4", result.stdout)
+        self.assertIn("restarted=3 5 skipped=4 failed=none", result.stdout)
         self.assertFalse([call for call in self.recorded() if "@4." in call])
+
+    def test_a_failed_start_is_reported_after_the_other_runners(self):
+        for command in ("restart --no-block", "start"):
+            with self.subTest(command=command):
+                result = self.restart(refused=[5], failing=f"{command} honua-gate-runner@3.service")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("restarted=4 skipped=5 failed=3", result.stdout)
 
     def test_a_runner_with_a_worker_is_left_registered(self):
         self.assertEqual(self.restart(working=[3, 4, 5]).returncode, 1)
