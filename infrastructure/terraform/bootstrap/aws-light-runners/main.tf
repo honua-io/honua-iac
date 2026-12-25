@@ -28,7 +28,6 @@ locals {
       cpu_quota_percent  = var.runner_cpu_quota_percent
       memory_max_gib     = var.runner_memory_max_gib
       service_containers = true
-      light_overflow     = false
     }]
     runner_count        = var.runner_count
     cpu_quota_percent   = var.runner_cpu_quota_percent
