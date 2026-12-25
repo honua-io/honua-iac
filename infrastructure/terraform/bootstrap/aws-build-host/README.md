@@ -328,14 +328,20 @@ jobs, so their throughput depends on the number of runners. With `gate_runner_en
   is needed. The heavy runners carry `honua-short` too: sixteen runners serve it. A job that
   asks for `honua-heavy` expects 8 vCPUs and 16 GiB and never lands on a short-job runner.
 - **Limits.** 4 vCPUs and 8 GiB each. All eight add 32 vCPUs and 64 GiB to the ceilings,
-  which are not reservations.
+  which are not reservations. Each slice has a quarter of the default CPU weight, so short
+  jobs yield to lane builds and the other runners when the host is busy.
 - **No service containers.** They hide other accounts' processes, like the PR Gate runners.
 - **Numbering.** They come last (`gate-runner-23` to `gate-runner-30` with the defaults), so
   adding them renumbers no running runner. Changing the count of an earlier pool shifts
   every pool after it: on a running host, stop all later runners first, as for a drain.
 - **Heartbeat.** They are not counted in `idle`, `heavy` or `trunk_full`.
-- **Routing.** honua-server sends its control jobs to `HONUA_LIGHT_RUNNER`. Set it only after
-  the convergence, when the runners list `honua-short`:
+- **Routing.** honua-server sends its control jobs to `HONUA_LIGHT_RUNNER`. Do not set it to
+  `honua-short` until both of these are true:
+
+  1. honua-server's `server-tests-light` job (`ci.yml`) no longer uses `HONUA_LIGHT_RUNNER`
+     but a variable of its own. That job starts PostgreSQL as a service container, which
+     fails on a short-job runner.
+  2. The convergence is done and the runners list `honua-short`.
 
   ```bash
   gh variable set HONUA_LIGHT_RUNNER -R honua-io/honua-server \
@@ -343,15 +349,15 @@ jobs, so their throughput depends on the number of runners. With `gate_runner_en
   ```
 
   Jobs already queued keep asking for `honua-heavy`, which the heavy runners still serve. To
-  go back, set the label to `honua-heavy` again. The full run's light server shards use the
-  same variable and need service containers: point it back at the light pool before starting
-  a light host.
+  go back, set the label to `honua-heavy` again.
 
 **Rollout.** The plan must show 0 to add, 2 to change, 0 to destroy, as for the pool below.
 Then run the live convergence above, outside 11:55-13:20 UTC. It creates the eight accounts
 and starts their runners. It restarts no running runner; each takes its new labels when it
 next registers. A runner between jobs may fail one start while files are replaced and
-retries after 15 seconds.
+retries after 15 seconds. If the trunk full-run pool has not been restarted and checked since
+its service-container fix, the same convergence delivers that fix: continue with the steps
+from "An idle pool runner keeps the Docker it started with" to "Task limit" in the next section.
 
 **Rollback.** Set the variable back first and let queued `honua-short` jobs finish. Revert,
 apply, rerun the convergence, then stop the runners that are no longer configured, each only

@@ -55,18 +55,18 @@ class RunnerResourceTests(unittest.TestCase):
             INSTALLER.read_text(),
         )
 
-    def test_trunk_full_runners_share_one_capped_parent_slice(self):
+    def test_pool_slices_have_their_limits_and_weight(self):
         pool = {"pool": "trunk-full", "memory_max_gib": 16, "cpu_quota_percent": 800}
         self.config.write_text(json.dumps({
-            "runners": [{**pool, "pool": "heavy"}, pool, pool],
+            "runners": [{**pool, "pool": "heavy"}, pool, pool, {**pool, "pool": "short"}],
             "trunk_full_pool": {"cpu_quota_percent": 4800, "memory_max_gib": 144}}))
         source = INSTALLER.read_text()
         slice_name = re.search(r"runner_slice\(\) \{\n.*?\n\}", source, re.S).group(0)
         limits = source[source.index("limits='"):source.index('\nfor index in $(seq 1 "$(gate runner_count)")')]
         limits = limits.replace("/etc/systemd/system", str(self.root))
-        loop_limits = re.search(r'  jq -r --argjson index "\$index" "\.runners.*?50-gate-runner\.conf"\n', source, re.S).group(0)
+        loop_limits = re.search(r'  jq -r --argjson index "\$index" \\\n    "\.runners.*?50-gate-runner\.conf"\n', source, re.S).group(0)
         script = ('set -euo pipefail\nid() { echo "100${2##*-}"; }\n' + slice_name + "\n" + limits +
-                  '\nfor index in 1 2 3; do slice="$(runner_slice "$index")"; install -d "$ROOT/$slice.d"\n' +
+                  '\nfor index in 1 2 3 4; do slice="$(runner_slice "$index")"; install -d "$ROOT/$slice.d"\n' +
                   loop_limits.replace("/etc/systemd/system", str(self.root)) + "done\n")
         subprocess.run(["/bin/bash", "-c", script], check=True, timeout=5,
                        env=dict(os.environ, gate_config=str(self.config), ROOT=str(self.root)))
@@ -77,7 +77,8 @@ class RunnerResourceTests(unittest.TestCase):
             "trunkfull-.slice.d/50-pool.conf": "[Slice]\nTasksMax=2%\n",
             "user-1001.slice.d/50-gate-runner.conf": runner_limits,
             "trunkfull-1002.slice.d/50-gate-runner.conf": runner_limits,
-            "trunkfull-1003.slice.d/50-gate-runner.conf": runner_limits})
+            "trunkfull-1003.slice.d/50-gate-runner.conf": runner_limits,
+            "user-1004.slice.d/50-gate-runner.conf": runner_limits + "CPUWeight=25\n"})
 
     def test_runner_and_its_docker_manager_join_the_same_slice(self):
         source = INSTALLER.read_text()

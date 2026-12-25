@@ -678,7 +678,9 @@ for index in $(seq 1 "$(gate runner_count)"); do
   slice="$(runner_slice "$index")"
   # The runner and its rootless Docker share the account's slice, so one ceiling covers both.
   install -d "/etc/systemd/system/${slice}.d" "/etc/systemd/system/honua-gate-runner@${index}.service.d"
-  jq -r --argjson index "$index" ".runners[\$index - 1] | $limits" "$gate_config" \
+  # Short jobs yield to lane builds and the other runners on a contended host.
+  jq -r --argjson index "$index" \
+    ".runners[\$index - 1] | $limits + (if .pool == \"short\" then \"\nCPUWeight=25\" else \"\" end)" "$gate_config" \
     > "/etc/systemd/system/${slice}.d/50-gate-runner.conf"
   printf '[Service]\nSlice=%s\n' "$slice" > "/etc/systemd/system/honua-gate-runner@${index}.service.d/50-slice.conf"
   runner_resource_environment "$index" > "/etc/systemd/system/honua-gate-runner@${index}.service.d/55-codeql-resources.conf"
