@@ -172,8 +172,18 @@ run "defaults_bound_every_event_function" {
       for kind, schedule in aws_scheduler_schedule.control_plane_tick :
       schedule.target[0].retry_policy[0].maximum_retry_attempts == 10 &&
       schedule.target[0].retry_policy[0].maximum_event_age_in_seconds == 900
-    ]) && length(aws_scheduler_schedule.control_plane_tick) == 9
+    ]) && length(aws_scheduler_schedule.control_plane_tick) == 10
     error_message = "Every tick schedule must retry failed deliveries (10 attempts within 900 seconds)."
+  }
+
+  assert {
+    condition = (
+      aws_scheduler_schedule.control_plane_tick["JobStoreRetention"].name == "${local.name}-cp-tick-jobstoreretention" &&
+      aws_scheduler_schedule.control_plane_tick["JobStoreRetention"].schedule_expression == "rate(10 minutes)" &&
+      jsondecode(aws_scheduler_schedule.control_plane_tick["JobStoreRetention"].target[0].input).kind == "JobStoreRetention" &&
+      aws_scheduler_schedule.control_plane_tick["JobStoreRetention"].target[0].arn == aws_lambda_function.control_plane_tick[0].arn
+    )
+    error_message = "Job store retention must invoke the existing scheduled-tick Lambda every 10 minutes with kind JobStoreRetention."
   }
 
   assert {
