@@ -1025,7 +1025,7 @@ service.
 
 ## Container health probes
 
-The default retains the Bash readiness probe for existing images. For a shell-free
+The default retains the Bash liveness probe (`/healthz/live`) for existing images, matching the ALB target group default so a dependency outage does not replace healthy tasks. For a shell-free
 image that includes `/app/honua-healthcheck`, select its executable explicitly:
 
 ```hcl

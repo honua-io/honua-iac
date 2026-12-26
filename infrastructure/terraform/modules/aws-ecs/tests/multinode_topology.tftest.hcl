@@ -205,8 +205,8 @@ run "single_instance_reports_not_multi_node_ready_with_expected_limits" {
   }
 
   assert {
-    condition     = output.alb_health_check.path == "/healthz/ready"
-    error_message = "ALB health check path must match the module default health_check_path."
+    condition     = output.alb_health_check.path == "/healthz/live"
+    error_message = "ALB health check path must match the module default health_check_path (/healthz/live)."
   }
 
   assert {

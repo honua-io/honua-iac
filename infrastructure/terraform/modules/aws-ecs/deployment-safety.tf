@@ -171,7 +171,7 @@ output "deployment_safety" {
       "telemetry.connection"                             = var.deployment_safety.telemetry_connection_id
       "telemetry.policy"                                 = "aws-alb-canary"
       "telemetry.prometheus.canary_job"                  = var.deployment_safety.prometheus_canary_job
-      "telemetry.healthz.url"                            = "${local.service_scheme}://${local.service_host}${var.health_check_path}"
+      "telemetry.healthz.url"                            = "${local.service_scheme}://${local.service_host}/healthz/ready"
       "telemetry.golden_query.url"                       = var.deployment_safety.functional_probe_url
       "telemetry.golden_query.expected_sha256"           = var.deployment_safety.functional_expected_sha256
       "telemetry.warmup_seconds"                         = tostring(var.deployment_safety.warmup_seconds)
