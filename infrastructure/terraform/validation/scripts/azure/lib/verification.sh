@@ -182,6 +182,10 @@ extract_json_number_field() {
   printf '%s' "$compact" | sed -n "s/.*\"$field\":\\([0-9][0-9]*\\).*/\\1/p" | head -1
 }
 
+sql_escape() {
+  printf '%s' "${1//\'/\'\'}"
+}
+
 run_db_sql() {
   local db_host="$1"
   local sql="$2"
@@ -193,9 +197,10 @@ run_db_sql() {
   if [[ "$USE_DOCKER_PG_TOOLS" == "true" ]]; then
     docker run --rm \
       -e PGPASSWORD="$DB_PASSWORD_EFFECTIVE" \
+      -e PG_CONN="$(pg_conn "$db_host" "honua")" \
       -v "$sql_file:/tmp/smoke.sql:ro" \
       postgres:16-alpine \
-      sh -c "psql '$(pg_conn "$db_host" "honua")' -v ON_ERROR_STOP=1 -f /tmp/smoke.sql" >/dev/null
+      sh -c 'psql "$PG_CONN" -v ON_ERROR_STOP=1 -f /tmp/smoke.sql' >/dev/null
   else
     PGPASSWORD="$DB_PASSWORD_EFFECTIVE" \
       psql "$(pg_conn "$db_host" "honua")" -v ON_ERROR_STOP=1 -f "$sql_file" >/dev/null
@@ -257,7 +262,7 @@ run_admin_api_crud_smoke() {
         " || true
       fi
 
-      run_db_sql "$cleanup_db_host" "DELETE FROM honua.services WHERE service_name = '$(json_escape "$cleanup_service_name")';" || true
+      run_db_sql "$cleanup_db_host" "DELETE FROM honua.services WHERE service_name = '$(sql_escape "$cleanup_service_name")';" || true
 
       if [[ -n "$cleanup_connection_id" ]]; then
         curl -sS --max-time 20 -X DELETE \

@@ -164,7 +164,7 @@ detect_cluster_endpoint_public_access_cidr() {
   fi
 
   local ip
-  ip="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')"
+  ip="$(curl -fsS --connect-timeout 10 --max-time 20 https://checkip.amazonaws.com | tr -d '[:space:]')"
   if [[ -z "$ip" ]]; then
     log_error "Failed to detect public IP for EKS API endpoint access"
     exit 1

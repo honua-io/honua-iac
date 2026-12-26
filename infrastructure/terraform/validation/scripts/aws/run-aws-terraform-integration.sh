@@ -672,7 +672,7 @@ detect_db_ingress_cidr() {
   fi
 
   local ip
-  ip="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')"
+  ip="$(curl -fsS --connect-timeout 10 --max-time 20 https://checkip.amazonaws.com | tr -d '[:space:]')"
   if [[ -z "$ip" ]]; then
     log_error "Failed to detect public IP for db ingress"
     exit 1
@@ -690,7 +690,7 @@ detect_http_ingress_cidr() {
   if [[ -n "$DB_INGRESS_CIDR" ]]; then
     ip="${DB_INGRESS_CIDR%/32}"
   else
-    ip="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')"
+    ip="$(curl -fsS --connect-timeout 10 --max-time 20 https://checkip.amazonaws.com | tr -d '[:space:]')"
   fi
 
   if [[ -z "$ip" ]]; then
@@ -1278,6 +1278,10 @@ extract_json_number_field() {
   printf '%s' "$compact" | sed -n "s/.*\"$field\":\\([0-9][0-9]*\\).*/\\1/p" | head -1
 }
 
+sql_escape() {
+  printf '%s' "${1//\'/\'\'}"
+}
+
 run_db_sql() {
   local db_host="$1"
   local sql="$2"
@@ -1289,9 +1293,10 @@ run_db_sql() {
   if [[ "$USE_DOCKER_PG_TOOLS" == "true" ]]; then
     docker run --rm \
       -e PGPASSWORD="$DB_PASSWORD_EFFECTIVE" \
+      -e PG_CONN="$(pg_conn "$db_host" "honua")" \
       -v "$sql_file:/tmp/smoke.sql:ro" \
       postgres:16-alpine \
-      sh -c "psql '$(pg_conn "$db_host" "honua")' -v ON_ERROR_STOP=1 -f /tmp/smoke.sql" >/dev/null
+      sh -c 'psql "$PG_CONN" -v ON_ERROR_STOP=1 -f /tmp/smoke.sql' >/dev/null
   else
     PGPASSWORD="$DB_PASSWORD_EFFECTIVE" \
       psql "$(pg_conn "$db_host" "honua")" -v ON_ERROR_STOP=1 -f "$sql_file" >/dev/null
@@ -1354,10 +1359,10 @@ run_admin_api_crud_smoke() {
         " || true
       fi
 
-      run_db_sql "$cleanup_db_host" "DELETE FROM honua.services WHERE service_name = '$(json_escape "$cleanup_service_name")';" || true
+      run_db_sql "$cleanup_db_host" "DELETE FROM honua.services WHERE service_name = '$(sql_escape "$cleanup_service_name")';" || true
 
       if [[ -n "$cleanup_connection_id" ]]; then
-        curl -sSL --max-time 20 -X DELETE \
+        curl -sS --max-time 20 -X DELETE \
           -H "X-API-Key: $HONUA_ADMIN_PASSWORD" \
           "${cleanup_normalized}/api/v1/admin/connections/${cleanup_connection_id}" >/dev/null || true
       fi
@@ -1386,7 +1391,7 @@ run_admin_api_crud_smoke() {
 JSON
 )"
 
-  create_connection_response="$(curl -fsSL --max-time 20 -X POST \
+  create_connection_response="$(curl -fsS --max-time 20 -X POST \
     -H "Content-Type: application/json" \
     -H "X-API-Key: $HONUA_ADMIN_PASSWORD" \
     -d "$create_connection_payload" \
@@ -1403,7 +1408,7 @@ JSON
 JSON
 )"
 
-  publish_layer_response="$(curl -fsSL --max-time 20 -X POST \
+  publish_layer_response="$(curl -fsS --max-time 20 -X POST \
     -H "Content-Type: application/json" \
     -H "X-API-Key: $HONUA_ADMIN_PASSWORD" \
     -d "$publish_layer_payload" \
@@ -1425,7 +1430,7 @@ JSON
   "
 
   query_url="${normalized}/rest/services/${service_name}/FeatureServer/${layer_id}/query?where=1%3D1&outFields=id,name,population&f=pjson"
-  query_response="$(curl -fsSL --max-time 20 \
+  query_response="$(curl -fsS --max-time 20 \
     -H "X-API-Key: $HONUA_ADMIN_PASSWORD" \
     "$query_url")"
 
@@ -1493,38 +1498,46 @@ verify_db_backup_restore() {
   run_restore_drill_docker() {
     docker run --rm \
       -e PGPASSWORD="$DB_PASSWORD_EFFECTIVE" \
+      -e PG_CONN_HONUA="$(pg_conn "$db_endpoint" "honua")" \
+      -e PG_CONN_POSTGRES="$(pg_conn "$db_endpoint" "postgres")" \
+      -e PG_CONN_RESTORE="$(pg_conn "$db_endpoint" "honua_restore_check")" \
       -v "$dump_file:/tmp/honua.dump" \
       postgres:16-alpine \
-      sh -c "set -e; \
-        pg_dump '$(pg_conn "$db_endpoint" "honua")' -Fc -f /tmp/honua.dump; \
-        psql '$(pg_conn "$db_endpoint" "postgres")' -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS honua_restore_check'; \
-        psql '$(pg_conn "$db_endpoint" "postgres")' -v ON_ERROR_STOP=1 -c 'CREATE DATABASE honua_restore_check'; \
-        pg_restore --no-owner --no-privileges -d '$(pg_conn "$db_endpoint" "honua_restore_check")' /tmp/honua.dump >/dev/null;" >/dev/null
+      sh -c 'set -e;
+        pg_dump "$PG_CONN_HONUA" -Fc -f /tmp/honua.dump;
+        psql "$PG_CONN_POSTGRES" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS honua_restore_check";
+        psql "$PG_CONN_POSTGRES" -v ON_ERROR_STOP=1 -c "CREATE DATABASE honua_restore_check";
+        pg_restore --no-owner --no-privileges -d "$PG_CONN_RESTORE" /tmp/honua.dump >/dev/null;' >/dev/null
 
     restored_table_count="$(docker run --rm \
       -e PGPASSWORD="$DB_PASSWORD_EFFECTIVE" \
+      -e PG_CONN="$(pg_conn "$db_endpoint" "honua_restore_check")" \
       postgres:16-alpine \
-      sh -c "psql '$(pg_conn "$db_endpoint" "honua_restore_check")' -tA -c \"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema IN ('public','honua') AND table_type='BASE TABLE';\"" | tr -d '[:space:]')"
+      sh -c 'psql "$PG_CONN" -tA -c "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema IN ('\''public'\'','\''honua'\'') AND table_type='\''BASE TABLE'\'';"' | tr -d '[:space:]')"
 
     extensions_count="$(docker run --rm \
       -e PGPASSWORD="$DB_PASSWORD_EFFECTIVE" \
+      -e PG_CONN="$(pg_conn "$db_endpoint" "honua_restore_check")" \
       postgres:16-alpine \
-      sh -c "psql '$(pg_conn "$db_endpoint" "honua_restore_check")' -tA -c \"SELECT COUNT(*) FROM pg_extension WHERE extname IN ('postgis','postgis_raster');\"" | tr -d '[:space:]')"
+      sh -c 'psql "$PG_CONN" -tA -c "SELECT COUNT(*) FROM pg_extension WHERE extname IN ('\''postgis'\'','\''postgis_raster'\'');"' | tr -d '[:space:]')"
     if [[ "$extensions_count" != "2" ]]; then
       docker run --rm \
         -e PGPASSWORD="$DB_PASSWORD_EFFECTIVE" \
+        -e PG_CONN="$(pg_conn "$db_endpoint" "honua_restore_check")" \
         postgres:16-alpine \
-        sh -c "psql '$(pg_conn "$db_endpoint" "honua_restore_check")' -v ON_ERROR_STOP=1 -c \"CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS postgis_raster;\"" >/dev/null
+        sh -c 'psql "$PG_CONN" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS postgis_raster;"' >/dev/null
       extensions_count="$(docker run --rm \
         -e PGPASSWORD="$DB_PASSWORD_EFFECTIVE" \
+        -e PG_CONN="$(pg_conn "$db_endpoint" "honua_restore_check")" \
         postgres:16-alpine \
-        sh -c "psql '$(pg_conn "$db_endpoint" "honua_restore_check")' -tA -c \"SELECT COUNT(*) FROM pg_extension WHERE extname IN ('postgis','postgis_raster');\"" | tr -d '[:space:]')"
+        sh -c 'psql "$PG_CONN" -tA -c "SELECT COUNT(*) FROM pg_extension WHERE extname IN ('\''postgis'\'','\''postgis_raster'\'');"' | tr -d '[:space:]')"
     fi
 
     docker run --rm \
       -e PGPASSWORD="$DB_PASSWORD_EFFECTIVE" \
+      -e PG_CONN="$(pg_conn "$db_endpoint" "postgres")" \
       postgres:16-alpine \
-      sh -c "psql '$(pg_conn "$db_endpoint" "postgres")' -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS honua_restore_check'" >/dev/null
+      sh -c 'psql "$PG_CONN" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS honua_restore_check"' >/dev/null
   }
 
   if [[ "$USE_DOCKER_PG_TOOLS" == "true" ]]; then
