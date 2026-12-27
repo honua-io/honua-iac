@@ -387,3 +387,23 @@ run "protection_trail_cleanup_explicit_opt_in" {
     error_message = "Main must be able to opt in to retained protection-trail deletion."
   }
 }
+
+run "reaper_cannot_delete_templates" {
+  command = plan
+  assert {
+    condition = [for statement in jsondecode(aws_iam_role_policy.reaper.policy).Statement : statement
+      if statement.Effect == "Deny" && contains(flatten([statement.Resource]), "arn:aws:s3:::honua-gate-templates-000000000002")] == [{
+        Effect = "Deny"
+        Action = ["s3:DeleteBucket", "s3:DeleteObject", "s3:DeleteObjectVersion"]
+        Resource = [
+          "arn:aws:s3:::honua-gate-templates-000000000002",
+          "arn:aws:s3:::honua-gate-templates-000000000002/*"
+        ]
+    }]
+    error_message = "The reaper may delete honua-gate-* buckets, but never the template bucket or its objects."
+  }
+  assert {
+    condition     = length(aws_iam_role_policy.reaper.policy) <= 10240
+    error_message = "The inline policies of a role together may have at most 10,240 characters."
+  }
+}

@@ -39,5 +39,5 @@ resource "aws_iam_role_policy" "release_actions" {
 output "release_actions_role_arn" {
   value       = aws_iam_role.release_actions.arn
   sensitive   = true
-  description = "Authenticated release producer entry point; may only assume the gate lane role."
+  description = "Authenticated release producer entry point; may only assume the gate lane role and the leftover list role."
 }

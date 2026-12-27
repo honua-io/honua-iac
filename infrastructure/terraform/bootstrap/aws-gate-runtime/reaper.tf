@@ -72,6 +72,10 @@ resource "aws_iam_role_policy" "reaper" {
         "arn:aws:s3:::honua-audit-*", "arn:aws:s3:::honua-audit-*/*"
       ]
       }, {
+      # The template bucket has the gate prefix but belongs to this root, not to a gate stack.
+      Effect   = "Deny", Action = ["s3:DeleteBucket", "s3:DeleteObject", "s3:DeleteObjectVersion"]
+      Resource = [local.template_bucket_arn, "${local.template_bucket_arn}/*"]
+      }, {
       Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.reaper.arn}:*"
       }, {
       Effect = "Allow", Action = "acm:ListCertificates", Resource = "*"

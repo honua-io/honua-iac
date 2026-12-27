@@ -196,7 +196,7 @@ Actions: `sqs:ReceiveMessage`.
 ## Remaining allowed families
 
 - [Application Auto Scaling](https://docs.aws.amazon.com/service-authorization/latest/reference/list_application-autoscaling.html): read/list/describe APIs expose scaling metadata and forecasts; no stored payload or credential read was identified.
-- [IAM](https://docs.aws.amazon.com/service-authorization/latest/reference/list_iam.html): service-role reads are already limited to gate role names; workload IAM permissions remain restricted to PassRole. There is no account-wide credential or policy-content read Allow.
+- [IAM](https://docs.aws.amazon.com/service-authorization/latest/reference/list_iam.html): service-role reads are already limited to gate role names; workload IAM permissions remain restricted to PassRole. Neither policy has an account-wide credential or policy-content read Allow. `HonuaGateLeftoverList` is outside these denies (README, Leftover list role).
 - S3 content is already restricted to the gate bucket prefix, with explicit protected-state denial. SSM is explicitly denied in full. No new exception is added for either.
 
 The mocked tests assert foreign/missing-tag secret denial and preservation of

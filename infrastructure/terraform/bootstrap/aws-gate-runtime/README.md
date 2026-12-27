@@ -870,13 +870,14 @@ does not keep its credentials. To restore a gate snapshot, restore within the
 recovery window (`aws secretsmanager restore-secret`) or pass the secret to the
 new stack as a parameter before the next nightly run.
 
-The same invocation also plans retained `honua-protection-<stack guid>` trails whose log bucket name starts with `honua-gate-`, whose home region is the gate region, and which no live stack still owns or references. It then empties and deletes that bucket, including a leftover `honua-gate-*-protectiontrailbucket-*` bucket after its stack is gone. `honua-audit` trails and buckets are denied. Trails in another region, with any other name, or logging to any other bucket are left alone. The ownership check reads only live `honua-gate-*` stacks, which is the set this role can list. More than 50 of those fails the invocation before any deletion. A bucket still used by a trail that is not deleted is left in place. This pass follows `protection_trail_cleanup_dry_run` (default true). Main sets it to false and applies before invoking the reaper. Lanes do not apply. The CloudFormation service-role rollback of a trail that was never created is a separate fence.
+The same invocation also plans retained `honua-protection-<stack guid>` trails whose log bucket name starts with `honua-gate-`, whose home region is the gate region, and which no live stack still owns or references. It then empties and deletes that bucket, including a leftover `honua-gate-*-protectiontrailbucket-*` bucket after its stack is gone. `honua-audit` trails and buckets are denied, and so are deletes in the Launch Stack template bucket. Trails in another region, with any other name, or logging to any other bucket are left alone. The ownership check reads only live `honua-gate-*` stacks, which is the set this role can list. More than 50 of those fails the invocation before any deletion. A bucket still used by a trail that is not deleted is left in place. This pass follows `protection_trail_cleanup_dry_run` (default true). Main sets it to false and applies before invoking the reaper. Lanes do not apply. The CloudFormation service-role rollback of a trail that was never created is a separate fence.
 
 ## Authenticated release producers
 
 `release_actions_role_arn` is the sensitive GitHub Actions entry point. Its only
-permission is `sts:AssumeRole` for `HonuaGateLane`; producer jobs first assume
-this entry role with OIDC, then assume the lane role. Main applies this root.
+permission is `sts:AssumeRole` for `HonuaGateLane` and the read-only
+`HonuaGateLeftoverList` (below); jobs first assume this entry role with OIDC, then
+one of those two. Main applies this root.
 The existing account GitHub OIDC provider must already trust audience
 `sts.amazonaws.com`; this root looks it up rather than creating another provider.
 
@@ -899,6 +900,39 @@ repository or environment, a subject without an environment, or a custom subject
 with appended claims fails the IAM match. AWS checks the signed subject; GitHub
 enforces environment deployment restrictions. A lane shell run does not provide
 an authenticated producer receipt.
+
+### Leftover list role
+
+`leftover_list_role_arn` (`HonuaGateLeftoverList`, `leftover-list.tf`) is for list mode
+of `clean-gate-leftovers.yml` in honua-release. That workflow lists what deleted gate
+stacks kept, for a person to approve. The role only reads; this root has no role for the
+workflow's delete mode. Only the release producer role may assume it, so it is reachable
+from the `gate` environment on `trunk` and not from a lane host. A session lasts at most
+one hour.
+
+**Template bodies are readable.** `cloudformation:GetTemplate` covers every stack of the
+gate account in `us-east-1`, not only `honua-gate-*` stacks, so a trunk workflow in the
+`gate` environment can read all of their template bodies, including any literal value
+written into one. The list needs them: a leftover that is named only in the template of a
+live stack must stay. In December 2026 the account held only gate stacks, one
+qualification install and the template hosting stack. Do not put secret values in a
+template there. The tool keeps template text in memory and writes none of it to its log
+or its files.
+
+The role also sees metadata of the whole account: the parameters (`NoEcho` values
+masked), outputs and resources of stacks, role trust policies, the settings of databases,
+user pools, trails and the Config recorder, the names, tags and dates of snapshots,
+backups, buckets, SSM parameters, secrets, keys and log groups, and the ARN and tags of
+every tagged resource in the region. It cannot read the values of secrets or SSM
+parameters, objects or log events.
+
+It sees object names only in `honua-gate-*` buckets. If a deleted stack without that
+prefix kept a bucket with another name, the tool cannot measure it. It then keeps the
+bucket, reports it as unreadable and ends the run as incomplete.
+
+To use it, put the output in the `gate` environment secret
+`HONUA_GATE_LEFTOVER_LIST_ROLE_ARN`. The workflow also needs the secrets
+`HONUA_GATE_LEFTOVER_PASSPHRASE` and `HONUA_GATE_LEFTOVER_PROTECTED`.
 
 ### Runs-Itself qualification role
 
