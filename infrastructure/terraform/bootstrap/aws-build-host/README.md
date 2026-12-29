@@ -394,6 +394,25 @@ starts every runner, also in the middle of a drain or convergence. The convergen
    its marker line differs.
 6. `sudo honua-quiet-window resume`. The daily 12:00 UTC drain is back.
 
+### Growing the running host's disk
+
+An apply changes the disk only for the next host. `grow-root-volume.sh` brings the running host's volume to the size, IOPS
+and throughput of the applied launch template, without a restart, and then grows the partition and the filesystem:
+
+```bash
+cd infrastructure/terraform/bootstrap/aws-build-host
+BUILD_REGION=... BUILD_HOST=... ./grow-root-volume.sh           # reports only
+BUILD_REGION=... BUILD_HOST=... ./grow-root-volume.sh --apply
+```
+
+- **It refuses** when the group does not have exactly one instance in service, a modification is in progress, the filesystem is
+  not clean, the template declares less than the volume has, or a trunk full-run job is running.
+- **It cannot be undone.** A volume cannot shrink; only a new host gets a smaller disk.
+- **One change at a time.** AWS normally accepts the next change to a volume only after six hours.
+- **The disk may be slower** while AWS optimises the volume, which can take hours. Data stays available.
+- **After an interruption,** run it again. It finishes the partition and filesystem steps.
+- **Check:** it prints the volume's values and the filesystem size. `df -h /` on the host must show the new size.
+
 ## Short-job runners
 
 Every honua-server workflow run starts with control jobs of 10 to 60 seconds (hygiene, clean
