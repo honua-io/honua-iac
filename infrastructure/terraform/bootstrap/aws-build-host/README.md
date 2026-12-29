@@ -406,10 +406,13 @@ BUILD_REGION=... BUILD_HOST=... ./grow-root-volume.sh --apply
 ```
 
 - **It refuses** when the group does not have exactly one instance in service, a modification is in progress, the filesystem is
-  not clean, the template declares less than the volume has, or a trunk full-run job is running.
+  not clean, the template declares less than the volume has, the AWS identity may not modify the volume, or a trunk full-run
+  job is running or cannot be ruled out. The report also counts other CI jobs, which do not stop it.
 - **It cannot be undone.** A volume cannot shrink; only a new host gets a smaller disk.
-- **One change at a time.** AWS normally accepts the next change to a volume only after six hours.
-- **The disk may be slower** while AWS optimises the volume, which can take hours. Data stays available.
+- **One change at a time.** AWS accepts the next change only when the previous one is `completed`, and at most four in
+  24 hours.
+- **The new size** is usable within seconds to minutes. The new IOPS and throughput can take hours, sometimes more than a
+  day; until then the disk is at least as fast as before.
 - **After an interruption,** run it again. It finishes the partition and filesystem steps.
 - **Check:** it prints the volume's values and the filesystem size. `df -h /` on the host must show the new size.
 
