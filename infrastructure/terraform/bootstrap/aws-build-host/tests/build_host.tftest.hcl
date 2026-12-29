@@ -100,6 +100,18 @@ run "nightly_stop_when_enabled" {
   }
 }
 
+run "quiet_window_when_enabled" {
+  command = apply
+  variables {
+    gate_runner_enabled  = true
+    quiet_window_enabled = true
+  }
+  assert {
+    condition     = local.gate_runner_host_config.quiet_window_enabled == true && local.user_data_bytes <= 16384
+    error_message = "Enabling quiet_window_enabled must turn on the quiet-window timers within the 16 KiB user-data limit."
+  }
+}
+
 run "reject_world_ssh" {
   command = plan
   variables { allowed_ssh_cidrs = ["0.0.0.0/0"] }
@@ -155,6 +167,10 @@ run "gate_runner_enabled" {
   assert {
     condition     = aws_launch_template.build.user_data == base64gzip(local.build_host_bootstrap) && startswith(aws_launch_template.build.user_data, "H4sI") && endswith(local.build_host_bootstrap, local.gated_build_bootstrap) && local.gated_build_bootstrap == join("\n", [local.bootstrap_scripts["install-idle-stop.sh"], local.bootstrap_scripts["../shared/install-docker.sh"], local.sdk_installer_bootstrap, local.bootstrap_scripts["install-build-tools.sh"], local.gate_runner_bootstrap, local.bootstrap_scripts["install-nuget-fallback.sh"], local.bootstrap_scripts["install-managed-artifact-store.sh"], local.bootstrap_scripts["install-quiet-window.sh"]]) && strcontains(local.bootstrap_scripts["install-quiet-window.sh"], "ConditionPathExists=!/run/honua-quiet-window.hold") && strcontains(local.bootstrap_scripts["install-managed-artifact-store.sh"], "unit=honua-managed-artifact-prune") && strcontains(local.gate_runner_bootstrap, jsonencode(local.gate_runner_host_config)) && endswith(local.gate_runner_bootstrap, local.bootstrap_scripts["install-gate-runner.sh"]) && !strcontains(local.build_host_bootstrap, "\n# ") && strcontains(local.bootstrap_scripts["install-gate-runner.sh"], "honua-gate-user@") && local.bootstrap_scripts["install-gate-runner.sh"] != file("install-gate-runner.sh")
     error_message = "The enabled host must install the runner services with their configuration."
+  }
+  assert {
+    condition     = local.gate_runner_host_config.quiet_window_enabled == false && strcontains(local.bootstrap_scripts["install-quiet-window.sh"], "jq -e '.quiet_window_enabled == true'")
+    error_message = "The benchmark quiet window timers must be disabled by default."
   }
   assert {
     condition     = local.user_data_bytes <= 16384

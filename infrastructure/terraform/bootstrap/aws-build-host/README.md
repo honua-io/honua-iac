@@ -153,8 +153,14 @@ group `honua-server-gate`, which only `gate_runner_repository` can use.
 - **Idle stop.** A running job (`Runner.Worker`) counts as build activity. Idle
   runners waiting for work do not, so the host still stops after
   `idle_stop_minutes` without jobs.
-- **Benchmark quiet window (12:00-13:15 UTC, 02:00-03:15 HST).** The gate, heavy,
-  trunk full-run and short-job runners take no jobs, so benchmarks measure the code and not the CI load.
+- **Benchmark quiet window (12:00-13:15 UTC, 02:00-03:15 HST; off by default).**
+  Controlled by `quiet_window_enabled` (default `false`). When `false`, the drain/resume
+  timers and boot unit are disabled (and any stale `/run/honua-quiet-window.hold` is
+  removed) so runners are not drained when no EC2 benchmark is scheduled;
+  `/usr/local/sbin/honua-quiet-window` stays installed for manual use and `needrestart`
+  still protects all `honua-*` services. When `quiet_window_enabled = true`, the gate,
+  heavy, trunk full-run and short-job runners take no jobs during the window so
+  benchmarks measure the code and not the CI load.
   - At 12:00 `honua-quiet-window-drain.timer` creates `/run/honua-quiet-window.hold`.
     A runner unit does not start while the hold exists, so a runner whose job ends
     stays down.

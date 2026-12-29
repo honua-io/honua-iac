@@ -133,6 +133,31 @@ class QuietWindowTests(unittest.TestCase):
         self.assertIn(f'\nConflicts={drains}\nAfter={drains}\n', units['resume.service'])
         self.assertIn('\nConflicts=\nAfter=\n', units['drain.service'])
 
+    def test_timers_stay_disabled_and_clear_stale_hold_unless_enabled(self):
+        tail = INSTALLER[INSTALLER.index("if jq -e '.quiet_window_enabled == true'"):]
+        for config_body, expected_action, expect_hold in (
+            ({'runners': []}, 'disable', False),
+            ({'quiet_window_enabled': False, 'runners': []}, 'disable', False),
+            ({'quiet_window_enabled': True, 'runners': []}, 'enable', True),
+        ):
+            with self.subTest(config=config_body), tempfile.TemporaryDirectory() as directory:
+                state = Path(directory)
+                config = state / 'config.json'
+                hold = state / 'window.hold'
+                config.write_text(json.dumps(config_body))
+                hold.touch()
+                log = state / 'systemctl.log'
+                stub = state / 'systemctl'
+                stub.write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >> "{log}"\n')
+                stub.chmod(0o755)
+                snippet = tail.replace('/etc/honua-gate-runner.json', str(config)).replace(
+                    '/run/honua-quiet-window.hold', str(hold))
+                subprocess.run(['bash', '-euc', snippet], check=True, timeout=10,
+                               env=dict(os.environ, PATH=f'{state}:{os.environ["PATH"]}'))
+                lines = log.read_text().splitlines()
+                self.assertTrue(any(line.startswith(f'{expected_action} --now ') for line in lines), lines)
+                self.assertEqual(hold.exists(), expect_hold)
+
 
 class IdleStopGuardTests(unittest.TestCase):
     def guard(self, text):

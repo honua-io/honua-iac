@@ -44,6 +44,12 @@ variable "idle_stop_minutes" {
   }
 }
 
+variable "quiet_window_enabled" {
+  description = "Enable the daily 12:00-13:15 UTC benchmark quiet window timers that drain and stop all build-host runners. Off by default when no EC2 benchmark is scheduled."
+  type        = bool
+  default     = false
+}
+
 variable "nightly_stop_enabled" {
   description = "Stop the host unconditionally every night. Off by default: lanes build overnight, and a scheduled stop interrupts running builds. The idle stop already ends billing when the host is unused."
   type        = bool

@@ -53,6 +53,7 @@ locals {
       memory_max_gib    = var.trunk_full_pool_memory_max_gib
     }
     runner_count             = length(local.build_host_runners)
+    quiet_window_enabled     = var.quiet_window_enabled
     min_free_disk_gib        = var.runner_min_free_disk_gib
     artifact_max_gib         = var.managed_artifact_store_max_gib
     artifact_retention_hours = var.managed_artifact_store_retention_hours

@@ -121,5 +121,10 @@ RandomizedDelaySec=0
 DROPIN
 systemctl daemon-reload
 systemctl restart apt-daily-upgrade.timer
-systemctl enable --now honua-quiet-window-drain.timer honua-quiet-window-resume.timer
-systemctl enable --now --no-block honua-quiet-window-boot.service
+if jq -e '.quiet_window_enabled == true' /etc/honua-gate-runner.json > /dev/null 2>&1; then
+  systemctl enable --now honua-quiet-window-drain.timer honua-quiet-window-resume.timer
+  systemctl enable --now --no-block honua-quiet-window-boot.service
+else
+  systemctl disable --now honua-quiet-window-drain.timer honua-quiet-window-resume.timer honua-quiet-window-boot.service 2>/dev/null || true
+  rm -f /run/honua-quiet-window.hold
+fi
