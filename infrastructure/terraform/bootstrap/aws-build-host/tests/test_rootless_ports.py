@@ -12,6 +12,7 @@ import unittest
 
 INSTALLER = Path(__file__).resolve().parents[1] / "install-gate-runner.sh"
 PORT_RANGE = Path("/proc/sys/net/ipv4/ip_local_port_range")
+TIME_WAIT_REUSE = Path("/proc/sys/net/ipv4/tcp_tw_reuse")
 
 
 class RootlessPortTests(unittest.TestCase):
@@ -24,6 +25,7 @@ class RootlessPortTests(unittest.TestCase):
         recorder.write_text(
             "import json, pathlib, sys\n"
             "print(json.dumps({'ports': pathlib.Path('/proc/sys/net/ipv4/ip_local_port_range').read_text(), "
+            "'reuse': pathlib.Path('/proc/sys/net/ipv4/tcp_tw_reuse').read_text().strip(), "
             "'args': sys.argv[1:]}))\n"
         )
         self.body = self.body.replace(
@@ -49,6 +51,25 @@ class RootlessPortTests(unittest.TestCase):
         )
         if result.returncode:
             self.skipTest(f"Unprivileged namespaces unavailable: {result.stderr.strip()}")
+
+    def test_closed_connections_give_their_port_back(self):
+        self.require_user_namespace()
+        host = TIME_WAIT_REUSE.read_text()
+        result = self.run_wrapper(namespace=["--net"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["reuse"], "1")
+        self.assertEqual(TIME_WAIT_REUSE.read_text(), host)
+
+    def test_docker_does_not_start_without_port_reuse(self):
+        self.require_user_namespace()
+        for sysctl, message in (("return 1", ""), ("return 0", "reuse was not applied")):
+            with self.subTest(sysctl=sysctl):
+                self.script.write_text(
+                    'sysctl() { [[ "$*" != *tcp_tw_reuse* ]] || { ' + sysctl + '; }; command sysctl "$@"; }\n' + self.body)
+                result = self.run_wrapper(namespace=["--net"])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(result.stdout, "")
 
     def test_generated_wrapper_parses(self):
         result = subprocess.run(["/bin/bash", "-n", str(self.script)], capture_output=True, text=True)
