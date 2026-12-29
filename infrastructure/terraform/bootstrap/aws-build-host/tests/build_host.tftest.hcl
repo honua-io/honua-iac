@@ -38,12 +38,12 @@ run "spot_host_that_stops_itself" {
     error_message = "The group must support zero or one build host."
   }
   assert {
-    condition     = one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_percentage_above_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).spot_allocation_strategy == "capacity-optimized"
-    error_message = "Only capacity-optimized Spot capacity is allowed."
+    condition     = one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_percentage_above_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).spot_allocation_strategy == "price-capacity-optimized"
+    error_message = "Only price-capacity-optimized Spot capacity is allowed."
   }
   assert {
-    condition     = toset([for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type]) == toset(["c7i.48xlarge", "m7i.48xlarge", "r7i.48xlarge", "c6a.48xlarge", "m6a.48xlarge", "r6a.48xlarge", "c7a.48xlarge", "m7a.48xlarge", "r7a.48xlarge", "c6i.32xlarge", "m6i.32xlarge", "r6i.32xlarge", "c6in.32xlarge"])
-    error_message = "All thirteen 128- and 192-vCPU replacement types must be offered."
+    condition     = toset([for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type]) == toset(["m8a.24xlarge", "m8a.48xlarge", "c7a.32xlarge", "m7a.32xlarge", "r7a.32xlarge", "c7a.48xlarge", "m7a.48xlarge", "r7a.48xlarge"])
+    error_message = "Only types whose vCPUs are whole physical cores may be offered."
   }
   assert {
     condition     = length(aws_subnet.build) == 3 && toset([for subnet in aws_subnet.build : subnet.availability_zone]) == toset(data.aws_availability_zones.build.names) && toset(aws_autoscaling_group.build.vpc_zone_identifier) == toset([for subnet in aws_subnet.build : subnet.id])

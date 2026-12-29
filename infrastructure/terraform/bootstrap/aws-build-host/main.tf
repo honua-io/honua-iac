@@ -135,8 +135,8 @@ resource "aws_launch_template" "build" {
       delete_on_termination = true
       volume_type           = "gp3"
       volume_size           = var.root_volume_gib
-      iops                  = 12000
-      throughput            = 1000
+      iops                  = 16000
+      throughput            = 1500
     }
   }
   tag_specifications {
@@ -169,15 +169,17 @@ resource "aws_autoscaling_group" "build" {
     instances_distribution {
       on_demand_base_capacity                  = 0
       on_demand_percentage_above_base_capacity = 0
-      spot_allocation_strategy                 = "capacity-optimized"
+      spot_allocation_strategy                 = "price-capacity-optimized"
     }
     launch_template {
       launch_template_specification {
         launch_template_id = aws_launch_template.build.id
         version            = aws_launch_template.build.latest_version
       }
+      # On these types a vCPU is a whole physical core. Test shards run on one thread, which slows to
+      # about half when a busy neighbour shares its core.
       dynamic "override" {
-        for_each = toset(["c7i.48xlarge", "m7i.48xlarge", "r7i.48xlarge", "c6a.48xlarge", "m6a.48xlarge", "r6a.48xlarge", "c7a.48xlarge", "m7a.48xlarge", "r7a.48xlarge", "c6i.32xlarge", "m6i.32xlarge", "r6i.32xlarge", "c6in.32xlarge"])
+        for_each = toset(["m8a.24xlarge", "m8a.48xlarge", "c7a.32xlarge", "m7a.32xlarge", "r7a.32xlarge", "c7a.48xlarge", "m7a.48xlarge", "r7a.48xlarge"])
         content { instance_type = override.value }
       }
     }

@@ -2,9 +2,9 @@
 
 One Ubuntu 24.04 build host for agent lanes whose local disk cannot sustain
 .NET server builds. A Spot-only Auto Scaling group has minimum zero, maximum one,
-and initial desired capacity one. It offers nine 192-vCPU (`*.48xlarge`) and four 128-vCPU (`*.32xlarge`) c, m and r instance types
+and initial desired capacity one. It offers eight c, m and r instance types with 96 to 192 vCPUs, each vCPU a whole physical core,
 across one public subnet per available regional availability zone, all amd64 with at
-least 192 GiB RAM, on a gp3 root volume (`root_volume_gib`, 100–2000 GiB) at 12,000 IOPS and 1,000 MiB/s. The `price-capacity-optimized` strategy selects a pool by price
+least 256 GiB RAM, on a gp3 root volume (`root_volume_gib`, 100–2000 GiB) at 16,000 IOPS and 1,500 MiB/s. The `price-capacity-optimized` strategy selects a pool by price
 and available capacity; there is no On-Demand fallback or capacity rebalance surge.
 
 Choose `region` by current Spot prices before deployment and set it explicitly.
@@ -21,6 +21,10 @@ Cost controls:
   host up. Failed activity inspection leaves capacity unchanged. The instance
   role can only set desired capacity on this group. Scaling to zero terminates the
   instance; simply shutting down EC2 would cause an immediate replacement.
+- **Abandoned lane commands:** the same timer stops a command that the lane tool `remote-run`
+  started once its SSH connection is gone, or after six hours. Without a terminal, sshd leaves such
+  a command running, and it would also keep the host up. See
+  `journalctl -u honua-build-host-idle-stop | grep 'stopping lane command'`.
 - **Nightly stop (off by default):** `nightly_stop_enabled = true` scales the group
   to zero unconditionally at 03:00 America/Los_Angeles, including during builds.
 - **Cost alerts:** an AWS Budget on EC2 compute cost emails `budget_alert_email` at
@@ -266,7 +270,7 @@ labelled `self-hosted, linux, x64, honua-heavy`, join the organization runner gr
 and are numbered after the gate runners (`gate-runner-4` to `gate-runner-23` with three gate
 runners). Each runner slice is capped at `heavy_runner_cpu_quota_percent` (default
 800) and `heavy_runner_memory_max_gib` (default 16, a hosted runner's memory); twenty
-runners at the defaults are ceilings, not reservations, on the 128- to 192-vCPU host. The heartbeat's existing `idle` field counts only gate runners, so heavy jobs
+runners at the defaults are ceilings, not reservations, on the host. The heartbeat's existing `idle` field counts only gate runners, so heavy jobs
 never change the two-producer admission threshold. Its additive
 `heavy: {"version": 1, "idle": N}` field independently counts configured heavy
 runners with the `honua-heavy` label, an active runner service, a Listener and no
@@ -281,7 +285,11 @@ At most 48 runners total fit the host's 512-port ranges (defaults: 3 gate + 20 h
 **Sizing (measured 26-29 December 2026 on a 128-vCPU, 247 GiB host).** A busy heavy runner used
 3.1 vCPUs and at most 7 GiB of unreclaimable memory, a trunk full-run runner 1.4 vCPUs and at most
 10 GiB, a short-job runner 0.7 vCPUs, and lane builds 25 vCPUs on average. With every runner busy
-that is about 62 + 17 + 6 + 25 = 110 vCPUs. The limits are ceilings for single runaway jobs, so
+that is about 62 + 17 + 6 + 25 = 110 busy threads. That host has 64 physical cores of two threads,
+and a thread runs at about half speed while its core's other thread is busy. With 110 of 128 threads
+busy a test shard would take about 1.4 times as long as with 51, the measured median. The default
+counts therefore need the instance types above, which have a whole core per vCPU; on a host with
+64 two-thread cores, set `heavy_runner_count = 12`. The limits are ceilings for single runaway jobs, so
 they may add up to more than the host. Lane builds share one slice limited to
 `lane_build_memory_max_gib` (default 112) with four times a runner's CPU weight: the host has no
 swap, and an unlimited lane build once took 240 GiB.
