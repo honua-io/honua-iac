@@ -7,13 +7,12 @@
 
 # After a library upgrade needrestart restarts every service that uses the library. Ours would lose
 # their jobs, and each runner starts anew after its job anyway. A Docker restart stops the host's
-# containers and builds, so it waits until Docker is idle and, where the quiet window is on, for the
-# window. Ubuntu's own rule for ^docker never restarts it; the same key replaces that rule.
+# containers and builds, so it waits until Docker is idle. Ubuntu's own rule for ^docker never restarts it; the same key replaces that rule.
 # Written before this script installs any package.
 install -d /etc/needrestart/conf.d
 cat > /etc/needrestart/conf.d/honua.conf <<'NEEDRESTART'
 $nrconf{override_rc}{qr(^honua-)} = 0;
-$nrconf{override_rc}{$_} = (-e '/run/honua-quiet-window.hold' || !-e '/etc/systemd/system/timers.target.wants/honua-quiet-window-drain.timer') && !qx(timeout 10 docker ps -q || echo busy; pgrep -x "docker|docker-buildx|docker-compose") for qr(^docker), qr(^containerd);
+$nrconf{override_rc}{$_} = !qx(timeout 10 docker ps -q || echo busy; pgrep -x "docker|docker-buildx|docker-compose") for qr(^docker), qr(^containerd);
 NEEDRESTART
 
 gate_config=/etc/honua-gate-runner.json
@@ -321,7 +320,8 @@ restore_pristine_home
 block_instance_metadata
 check_prerequisites
 [[ ! -e /run/honua-gate-runner-draining ]] || exit 1
-/usr/local/sbin/honua-gate-runner-registration register "$index"
+# Every start costs GitHub API calls, so a failed registration must not repeat at the restart interval.
+/usr/local/sbin/honua-gate-runner-registration register "$index" || { sleep $((60 + RANDOM % 120)); exit 1; }
 PREPARE
 chmod 0700 "$prepare_file"
 mv -f "$prepare_file" /usr/local/sbin/honua-gate-runner-prepare
@@ -678,11 +678,17 @@ if jq -e .trunk_full_pool "$gate_config" > /dev/null; then
   # Applies to each runner's slice, so one runner cannot use up the pool's tasks.
   printf '[Slice]\nTasksMax=2%%\n' > /etc/systemd/system/trunkfull-.slice.d/50-pool.conf
 fi
-# Lane builds share one slice. A runaway build must meet its own memory limit before it takes the runners'.
-if jq -e .lane_builds "$gate_config" > /dev/null; then
-  lane_slice="/etc/systemd/system/user-$(id -u ubuntu).slice.d"
-  install -d "$lane_slice"
-  jq -r '.lane_builds | "[Slice]\nMemoryMax=\(.memory_max_gib)G\nCPUWeight=\(.cpu_weight)"' "$gate_config" > "$lane_slice/50-lane-builds.conf"
+# Memory limits for everything that is not trunk full-run work: user.slice holds the PR runners and the
+# lane sessions, whose own limit is inside it. Lane containers belong to the host's Docker, outside both.
+if jq -e .memory "$gate_config" > /dev/null; then
+  lane_uid="$(id -u ubuntu)"
+  install -d /etc/systemd/system/{user,"user-$lane_uid",lanedocker}.slice.d
+  printf '[Slice]\nMemoryMax=%sG\n' "$(gate memory.user_slice_gib)" > /etc/systemd/system/user.slice.d/50-build-host.conf
+  printf '[Slice]\nMemoryMax=%sG\nCPUWeight=400\n' "$(gate memory.lane_sessions_gib)" > "/etc/systemd/system/user-$lane_uid.slice.d/50-build-host.conf"
+  printf '[Slice]\nMemoryMax=%sG\nCPUWeight=50\n' "$(gate memory.lane_containers_gib)" > /etc/systemd/system/lanedocker.slice.d/50-build-host.conf
+  echo '{"cgroup-parent":"lanedocker.slice"}' > /etc/docker/daemon.json
+  # Docker reads it only when it starts, and a start stops running containers.
+  [[ -n "$(docker ps -q)" ]] || systemctl restart docker
 fi
 for index in $(seq 1 "$(gate runner_count)"); do
   user="gate-runner-${index}"

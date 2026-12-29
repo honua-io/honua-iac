@@ -52,12 +52,12 @@ locals {
       cpu_quota_percent = var.trunk_full_pool_cpu_quota_percent
       memory_max_gib    = var.trunk_full_pool_memory_max_gib
     }
-    lane_builds = {
-      memory_max_gib = var.lane_build_memory_max_gib
-      cpu_weight     = 400
+    memory = {
+      user_slice_gib      = var.user_slice_memory_max_gib
+      lane_sessions_gib   = var.lane_build_memory_max_gib
+      lane_containers_gib = var.lane_container_memory_max_gib
     }
     runner_count             = length(local.build_host_runners)
-    quiet_window_enabled     = var.quiet_window_enabled
     min_free_disk_gib        = var.runner_min_free_disk_gib
     artifact_max_gib         = var.managed_artifact_store_max_gib
     artifact_retention_hours = var.managed_artifact_store_retention_hours

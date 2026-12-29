@@ -100,18 +100,6 @@ run "nightly_stop_when_enabled" {
   }
 }
 
-run "quiet_window_when_enabled" {
-  command = apply
-  variables {
-    gate_runner_enabled  = true
-    quiet_window_enabled = true
-  }
-  assert {
-    condition     = local.gate_runner_host_config.quiet_window_enabled == true && local.user_data_bytes <= 16384
-    error_message = "Enabling quiet_window_enabled must turn on the quiet-window timers within the 16 KiB user-data limit."
-  }
-}
-
 run "reject_world_ssh" {
   command = plan
   variables { allowed_ssh_cidrs = ["0.0.0.0/0"] }
@@ -169,8 +157,8 @@ run "gate_runner_enabled" {
     error_message = "The enabled host must install the runner services with their configuration."
   }
   assert {
-    condition     = local.gate_runner_host_config.quiet_window_enabled == false && strcontains(local.bootstrap_scripts["install-quiet-window.sh"], "jq -e '.quiet_window_enabled == true'")
-    error_message = "The benchmark quiet window timers must be disabled by default."
+    condition     = local.gate_runner_host_config.memory == { user_slice_gib = 147, lane_sessions_gib = 72, lane_containers_gib = 24 } && local.gate_runner_host_config.min_free_disk_gib == 150
+    error_message = "The memory limits must fit a 247 GiB host and the disk floor must cover many concurrent jobs."
   }
   assert {
     condition     = local.user_data_bytes <= 16384
@@ -211,6 +199,12 @@ run "maximum_runner_pool_fits_user_data" {
     condition     = local.gate_runner_host_config.runner_count == 48 && local.user_data_bytes <= 16384
     error_message = "The maximum supported runner pool must fit EC2's 16 KiB user-data limit."
   }
+}
+
+run "reject_memory_limits_that_do_not_fit_the_host" {
+  command = plan
+  variables { user_slice_memory_max_gib = 148 }
+  expect_failures = [aws_launch_template.build]
 }
 
 run "reject_more_than_48_total_runners" {
@@ -260,8 +254,8 @@ run "trunk_full_runners_have_their_own_pool" {
     error_message = "No other runner may take trunk full-run work."
   }
   assert {
-    condition     = local.gate_runner_host_config.trunk_full_pool == { cpu_quota_percent = 4800, memory_max_gib = 96 }
-    error_message = "The pool must stay within 48 vCPUs and 96 GiB, leaving 80 vCPUs and about 151 GiB of a 128-vCPU, 247 GiB host."
+    condition     = local.gate_runner_host_config.trunk_full_pool == { cpu_quota_percent = 4800, memory_max_gib = 64 }
+    error_message = "The pool must stay within 48 vCPUs and 64 GiB, leaving 80 vCPUs and about 183 GiB of a 128-vCPU, 247 GiB host."
   }
 }
 

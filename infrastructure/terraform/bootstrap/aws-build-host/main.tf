@@ -151,6 +151,10 @@ resource "aws_launch_template" "build" {
       error_message = "EC2 accepts at most 16384 bytes of user data; this host renders ${local.user_data_bytes}."
     }
     precondition {
+      condition     = var.user_slice_memory_max_gib + var.trunk_full_pool_memory_max_gib + var.lane_container_memory_max_gib <= 235 && var.lane_build_memory_max_gib < var.user_slice_memory_max_gib
+      error_message = "The memory limits must leave 12 GiB of the smallest host's 247 GiB to the system, and the lane limit must be below the user slice's."
+    }
+    precondition {
       condition     = !var.gate_runner_enabled || length(local.build_host_runners) <= 48
       error_message = "At most 48 runners fit the host's 512-port ranges; configured ${length(local.build_host_runners)}."
     }

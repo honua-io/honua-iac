@@ -75,7 +75,7 @@ active jobs drain. Terraform does not start a rolling refresh during builds.
 
 ## PR Gate runners (off by default)
 
-`gate_runner_enabled = true` adds `gate_runner_count` (default 2) ephemeral GitHub
+`gate_runner_enabled = true` adds `gate_runner_count` (default 3) ephemeral GitHub
 Actions runners for the honua-server PR Gate. They are labelled
 `self-hosted, linux, x64, honua-build` and registered in the organization runner
 group `honua-server-gate`, which only `gate_runner_repository` can use.
@@ -156,35 +156,19 @@ group `honua-server-gate`, which only `gate_runner_repository` can use.
 - **Idle stop.** A running job (`Runner.Worker`) counts as build activity. Idle
   runners waiting for work do not, so the host still stops after
   `idle_stop_minutes` without jobs.
-- **Benchmark quiet window (12:00-13:15 UTC, 02:00-03:15 HST; off by default).**
-  Controlled by `quiet_window_enabled` (default `false`). When `false`, the drain/resume
-  timers and boot unit are disabled (and any stale `/run/honua-quiet-window.hold` is
-  removed) so runners are not drained when no EC2 benchmark is scheduled;
-  `/usr/local/sbin/honua-quiet-window` stays installed for manual use and `needrestart`
-  still protects all `honua-*` services. When `quiet_window_enabled = true`, the gate,
-  heavy, trunk full-run and short-job runners take no jobs during the window so
-  benchmarks measure the code and not the CI load.
-  - At 12:00 `honua-quiet-window-drain.timer` creates `/run/honua-quiet-window.hold`.
-    A runner unit does not start while the hold exists, so a runner whose job ends
-    stays down.
-  - Each idle runner is deregistered first, then stopped. GitHub refuses to delete
-    a runner that holds a job, so a job a listener has just accepted is never
-    killed. A busy runner is waited for. After 20 minutes the drain stops waiting,
-    and a runner still busy then finishes its job and stays down. `drained=` counts
-    the runners stopped at the drain's last check.
-  - Resume, or the end of the window, ends a drain that is still waiting, so it
-    never stops a restarted runner.
-  - At 13:15 `honua-quiet-window-resume.timer` removes the hold and starts every
-    runner.
-  - A host launched inside the window drains about a minute after boot.
-  - Pools other than `gate`, `heavy`, `trunk-full` and `short` are not touched. With no idle runner, the
-    heartbeat sends PR Gate to hosted runners, as it does for a stopped host.
+- **Drain and resume.** `sudo honua-quiet-window drain` stops the runners without ending a job, for
+  maintenance or a benchmark. There is no daily drain.
+  - It creates `/run/honua-quiet-window.hold`. A runner unit does not start while the hold
+    exists, so a runner whose job ends stays down.
+  - Each idle runner is deregistered first, then stopped. GitHub refuses to delete a runner that
+    holds a job, so a job a listener has just accepted is never killed. A busy runner is waited
+    for. After two hours the drain ends; run it again if `busy` is not 0.
+  - With no idle runner, the heartbeat sends PR Gate to hosted runners.
   - Status is one line in `/run/honua-quiet-window`, for example
-    `open until=<epoch> busy=0 drained=30/30 load=1.20 at=<UTC>` or
-    `closed drained=0/30 load=... at=...`.
-  - Until `until`, the idle stop treats the host as active and does not scale it
-    to zero. A stale `open` line expires at its own end.
-  - Run by hand as `sudo honua-quiet-window drain` and `sudo honua-quiet-window resume`.
+    `open until=<epoch> busy=0 drained=43/43 load=1.20 at=<UTC>`. Until `until`, the idle stop
+    treats the host as active.
+  - `sudo honua-quiet-window resume` starts every runner; `resume 1 2 3` starts only those.
+    **Nothing resumes the runners for you.**
 
 - **Security upgrades (13:05 UTC, 03:05 HST).** Ubuntu's `unattended-upgrades` stays on. After
   a library upgrade, `needrestart` restarts the services that use the library; on
@@ -194,12 +178,12 @@ group `honua-server-gate`, which only `gate_runner_repository` can use.
     current job.
   - The host's Docker and containerd, which serve lane builds and benchmarks, are restarted only
     while no container or Docker client is running (a Docker that does not answer counts as
-    busy) and, when `quiet_window_enabled = true`, only inside the window. The runners use their own rootless Docker.
-  - `apt-daily-upgrade.timer` runs at 13:05 UTC. With the quiet window on, that is inside it:
-    benchmarks must finish by then, although the window's status still says `open` until 13:15.
-    A missed run is made up when the timer next starts.
-  - When Docker was busy, or an enabled window was closed, it keeps the old library until a later upgrade.
+    busy). The runners use their own rootless Docker.
+  - `apt-daily-upgrade.timer` runs at 13:05 UTC. A missed run is made up when the timer next starts.
+  - When Docker was busy, it keeps the old library until a later upgrade.
     Check with `sudo needrestart -r l`.
+  - A new kernel needs a reboot, which nothing schedules yet (#680). Until then, reboot by hand
+    during a drain.
 
 One-time setup before enabling:
 
@@ -289,10 +273,25 @@ that is about 62 + 17 + 6 + 25 = 110 busy threads. That host has 64 physical cor
 and a thread runs at about half speed while its core's other thread is busy. With 110 of 128 threads
 busy a test shard would take about 1.4 times as long as with 51, the measured median. The default
 counts therefore need the instance types above, which have a whole core per vCPU; on a host with
-64 two-thread cores, set `heavy_runner_count = 12`. The limits are ceilings for single runaway jobs, so
-they may add up to more than the host. Lane builds share one slice limited to
-`lane_build_memory_max_gib` (default 112) with four times a runner's CPU weight: the host has no
-swap, and an unlimited lane build once took 240 GiB.
+64 two-thread cores, run only twelve heavy runners. The limits are ceilings for single runaway jobs, so
+they may add up to more than the host. The three gate runners add about 7 threads (2.4 each, without
+their containers).
+
+**Memory limits (GiB, for the smallest host's 247 and no swap).** Groups are limited, not only single runners:
+
+| Group | Limit | Measured |
+|---|---:|---|
+| `user.slice`: gate, heavy and short-job runners, plus lane sessions | 147 (`user_slice_memory_max_gib`) | 8 busy heavy runners 19 |
+| of which lane sessions, `user-<ubuntu>.slice` | 72 (`lane_build_memory_max_gib`) | 9; one runaway build took 240 |
+| `trunkfull.slice` | 64 (`trunk_full_pool_memory_max_gib`) | 38 with all twelve running |
+| `lanedocker.slice`: containers and image builds of the host's Docker | 24 (`lane_container_memory_max_gib`) | 1 |
+| System, not limited | 12 | 2 |
+| **Total** | **247** | |
+
+At least 75 GiB is left to the PR runners when lanes are at their limit, about 2.4 GiB for each of 31.
+At a limit the kernel ends a process inside that group. A runner's containers count against its own
+slice, because its Docker is rootless. The host's Docker reads its limit group only when it starts:
+the installer restarts it if no container is running; otherwise restart it yourself during a drain.
 
 Heavy jobs start PostGIS as a service container. The Actions runner reads
 `/proc/1/cgroup` before it starts one, so heavy runners use `ProtectProc=default`:
@@ -306,7 +305,10 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
   Docker and empties its home, including `runner/_work`, images and volumes. The
   next start restores the pristine home before registering again.
 - **Disk guard.** Lane builds share the root volume. A runner registers for its next
-  job only while at least `runner_min_free_disk_gib` (default 40) is free, and
+  job only while at least `runner_min_free_disk_gib` (default 150) is free, because all runners can
+  pass the check together and one job has used 43 GiB. Each runner's home, with its work directory
+  and Docker layers, is emptied after its job. `remote-run` removes build output of idle lane
+  checkouts below 150 GiB until 200 GiB is free. A runner
   retries every few seconds otherwise.
 - **Routing.** honua-server sends part of its shard matrix to these runners when the
   repository variable `HONUA_HEAVY_RUNNER` holds the runner JSON
@@ -339,7 +341,43 @@ aws ec2 describe-launch-template-versions --region "$BUILD_REGION" \
 ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -euo pipefail; source /dev/stdin"' < runner-bootstrap.sh
 ```
 
-With `quiet_window_enabled = true`, do not run it between 11:55 and 13:20 UTC: the quiet window owns the runner services then.
+### Rollout of the 43-runner layout
+
+1. **Plan and apply.** `root_volume_gib` must match the volume the launch template already has (2000), or
+   the next host gets a smaller disk. Expect 0 to add, 5 to change, 0 to destroy: launch template,
+   Auto Scaling group, security group, and two role policies that render unchanged. Apply the saved plan.
+2. **Check first.** The one SSH address must be the operator's current address, or the apply locks you
+   out. Lane memory that cannot be reclaimed must be far below 72 GiB:
+   `grep -E '^(anon|shmem) ' /sys/fs/cgroup/user.slice/user-1000.slice/memory.stat`.
+3. **Drain.** Pause lane builds, wait for any trunk full run to end, then run
+   `sudo honua-quiet-window drain` until `busy=0`.
+4. **Converge** with the command above. It removes the hold and starts no runner. The command skips the
+   idle-stop script, which also stops abandoned lane commands. Install it from the same user data:
+   `sed -n '/^cat > \/usr\/local\/sbin\/honua-build-host-idle-stop/,/^systemctl enable --now honua-build-host-idle-stop.timer/p'`.
+5. **Docker.** If containers kept it running, `sudo systemctl restart docker`, which ends them. Then
+   `docker info` must work and a new container's `/proc/<pid>/cgroup` must name `lanedocker.slice`.
+6. **Start 12 heavy runners:** `sudo honua-quiet-window resume {1..15} {24..43}`. Watch shard
+   durations, free memory and I/O wait for one PR Gate cycle.
+7. **Add the rest** with `sudo honua-quiet-window resume {16..23}`, only on a host whose vCPUs are whole
+   cores (see Sizing). On a host with 64 two-thread cores stay at step 6. A reboot starts all 43.
+8. Run the host check below with a trunk full-run runner, 24 to 35.
+
+**Rollback.** The previous installer does not refuse to renumber running runners, so the drain is required:
+
+1. Revert the workflow change that sends more shards to this host, if it has merged.
+2. `sudo honua-quiet-window drain` until `busy=0`.
+3. `sudo systemctl disable honua-gate-runner@{31..43}.service`. Otherwise they retry registration for ever.
+4. Remove the limits that the previous installer does not know:
+
+   ```bash
+   sudo rm -f /etc/systemd/system/{user,user-1000,lanedocker}.slice.d/50-build-host.conf /etc/docker/daemon.json
+   sudo systemctl daemon-reload
+   ```
+
+   Then restart Docker once its containers may end.
+5. Revert, plan with the same `root_volume_gib`, apply, and converge with the reverted README's command;
+   its marker line differs.
+6. `sudo honua-quiet-window resume`. The daily 12:00 UTC drain is back.
 
 ## Short-job runners
 
@@ -375,27 +413,8 @@ jobs, so their throughput depends on the number of runners. With `gate_runner_en
   Jobs already queued keep asking for `honua-heavy`, which the heavy runners still serve. To
   go back, set the label to `honua-heavy` again.
 
-**Rollout.** The plan must show 0 to add, 2 to change, 0 to destroy, as for the pool below.
-Then run the live convergence above. It creates the missing accounts
-and starts their runners. It restarts no running runner; each takes its new labels when it
-next registers. A runner between jobs may fail one start while files are replaced and
-retries after five seconds. If the trunk full-run pool has not been restarted and checked since
-its service-container fix, the same convergence delivers that fix: continue with the steps
-from "An idle pool runner keeps the Docker it started with" to "Task limit" in the next section.
-
-**Rollback.** Set the variable back first and let queued `honua-short` jobs finish. Revert,
-apply, rerun the convergence, then stop the runners that are no longer configured, each only
-after it deregisters:
-
-```bash
-ssh ubuntu@"$BUILD_HOST" 'sudo bash -s' <<'STOP'
-for index in {36..43}; do
-  ! pgrep -u "gate-runner-$index" -x Runner.Worker > /dev/null &&
-    /usr/local/sbin/honua-gate-runner-registration remove "$index" &&
-    systemctl disable --now "honua-gate-runner@${index}.service" || echo "runner $index is busy; repeat later"
-done
-STOP
-```
+Rollout and rollback follow "Rollout of the 43-runner layout". To send short jobs elsewhere, set the
+variable back first and let queued `honua-short` jobs finish.
 
 ## Trunk full-run runners
 
@@ -414,10 +433,10 @@ the heavy runners (`gate-runner-24` to `gate-runner-35` with the defaults).
   before a job is even assigned.
 - **Fixed limits for the pool.** All twelve run under `trunkfull.slice`, capped at
   `trunk_full_pool_cpu_quota_percent` (default 4800, 48 vCPUs) and
-  `trunk_full_pool_memory_max_gib` (default 96). On a 128-vCPU, 247 GiB host that leaves
-  80 vCPUs and about 151 GiB. Within it, one runner may use up to 8 vCPUs and 16 GiB, a
+  `trunk_full_pool_memory_max_gib` (default 64). On a 128-vCPU, 247 GiB host that leaves
+  80 vCPUs and about 183 GiB. Within it, one runner may use up to 8 vCPUs and 16 GiB, a
   hosted runner's memory. All twelve at 16 GiB would need 192 GiB, so the pool limit
-  assumes an average of 8 GiB (measured: 3 GiB, at most 10 GiB in one runner); at the limit the kernel ends a process in this pool, not
+  assumes an average of 5 GiB (measured: 3 GiB, at most 10 GiB in one runner); at the limit the kernel ends a process in this pool, not
   a lane build. The pool has half the CPU weight of the other runners and lane sessions
   together, so it yields first when the host is busy, and systemd's per-user task limit. With the gate, heavy and short-job caps (210 vCPUs, 432 GiB) the ceilings total 258
   vCPUs and 528 GiB, more than a 128-vCPU host has: they are not reservations, and with every pool at its cap lane builds
@@ -438,7 +457,7 @@ the heavy runners (`gate-runner-24` to `gate-runner-35` with the defaults).
   while less than `runner_min_free_disk_gib` is free.
 
 **Create the runner group before the live convergence.** Without it all twelve runners
-retry every 15 seconds, take no jobs and spend the App's API quota that the other runners
+retry every one to three minutes, take no jobs and spend the App's API quota that the other runners
 need:
 
 ```bash
@@ -461,14 +480,7 @@ first step, at the cost of that one registration.
 
 Once the runners register, check that each lists only the label `honua-trunk-full`.
 
-**Rollout.** `terraform plan` must show 0 to add, 2 to change, 0 to destroy: a new version
-of `aws_launch_template.build` (user data) and `aws_autoscaling_group.build` pointing at
-it. Applying does not replace, stop or reboot the running host. Then run the live
-convergence above, which adds the twelve accounts without touching running jobs or lane
-builds. Stop if the plan replaces anything, or changes anything else.
-
-An idle pool runner keeps the Docker it started with. After the convergence, and outside
-11:55-13:20 UTC, restart the idle pool runners. The script reads the pool's runner numbers
+An idle pool runner keeps the Docker it started with. After a convergence without a drain, restart the idle pool runners. The script reads the pool's runner numbers
 from the host, deregisters each runner first and restarts only those GitHub agrees to
 remove, which excludes a runner with a job. It names the ones it skipped or could not start
 and exits 1. Run it again when the skipped runners' jobs end:
@@ -480,32 +492,24 @@ ssh ubuntu@"$BUILD_HOST" 'sudo bash -s' < restart-idle-pool-runners.sh
 
 **Host check.** Before a trunk run depends on the pool, and again after every Docker,
 containerd or runc upgrade on the host, start and remove a PostGIS service container as one
-pool account (here runner 22). It prints `OK:` or fails. Then restart that runner with the
+pool account (here runner 24). It prints `OK:` or fails. Then restart that runner with the
 same guard, so that its next job starts without the check's image:
 
 ```bash
-ssh ubuntu@"$BUILD_HOST" 'sudo bash -s 22' < check-service-container.sh
-ssh ubuntu@"$BUILD_HOST" 'sudo bash -s 22' < restart-idle-pool-runners.sh
+ssh ubuntu@"$BUILD_HOST" 'sudo bash -s 24' < check-service-container.sh
+ssh ubuntu@"$BUILD_HOST" 'sudo bash -s 24' < restart-idle-pool-runners.sh
 ```
 
 **Task limit.** The first command must print about 38,000 (2% of the host's task limit), not
 `infinity`. After the first full run, the second must show `max 0`: no process was refused.
 
 ```bash
-ssh ubuntu@"$BUILD_HOST" 'systemctl show -p TasksMax trunkfull-$(id -u gate-runner-22).slice'
-ssh ubuntu@"$BUILD_HOST" 'cat /sys/fs/cgroup/trunkfull.slice/trunkfull-$(id -u gate-runner-22).slice/pids.events'
+ssh ubuntu@"$BUILD_HOST" 'systemctl show -p TasksMax trunkfull-$(id -u gate-runner-24).slice'
+ssh ubuntu@"$BUILD_HOST" 'cat /sys/fs/cgroup/trunkfull.slice/trunkfull-$(id -u gate-runner-24).slice/pids.events'
 ```
 
-**Rollback.**
-
-1. Unset honua-server's `HONUA_TRUNK_FULL_RUNNER` variable, and let a full run that already
-   uses the pool finish.
-2. Copy `restart-idle-pool-runners.sh` out of the checkout: step 4 needs it and the revert
-   removes it. Then revert the change and apply. The plan must again show only the launch template and the
-   autoscaling group.
-3. On the host, run `sudo rm -r /etc/systemd/system/trunkfull-.slice.d`, or the task limit
-   stays. Then rerun the live convergence.
-4. Restart the idle pool runners as above, with the copy.
+To take the pool out of use, unset honua-server's `HONUA_TRUNK_FULL_RUNNER` variable and let a full run that
+already uses it finish.
 
 `aws-light-runners` embeds the same installer, so its next plan also shows new user data.
 Applying that root replaces the light host and cancels its running jobs: drain it first.
