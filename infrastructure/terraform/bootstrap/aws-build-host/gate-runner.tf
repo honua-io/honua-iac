@@ -77,6 +77,7 @@ locals {
     "(umask 077 && cat > /etc/honua-gate-runner.json.new) <<'CONFIG'",
     jsonencode(local.gate_runner_host_config),
     "CONFIG",
+    local.bootstrap_scripts["install-job-file-trash.sh"],
     local.bootstrap_scripts["install-gate-runner.sh"]
   ])
   gated_build_bootstrap = join("\n", [
@@ -85,11 +86,22 @@ locals {
     local.sdk_installer_bootstrap,
     local.bootstrap_scripts["install-build-tools.sh"],
     local.gate_runner_bootstrap,
+    local.fetch_installers
+  ])
+  # User data is limited to 16 KiB, so the last installers come from a parameter named after their content.
+  fetch_installers = join("\n", [
+    "installers=\"$(mktemp)\"",
+    "/snap/bin/aws ssm get-parameter --region ${var.region} --name ${local.installers_parameter} --query Parameter.Value --output text | base64 -d | gunzip > \"$installers\"",
+    "echo \"${sha256(local.installers)}  $installers\" | sha256sum --check --strict",
+    ". \"$installers\""
+  ])
+  installers = join("\n", [
     local.bootstrap_scripts["install-nuget-fallback.sh"],
     local.bootstrap_scripts["install-managed-artifact-store.sh"],
     local.bootstrap_scripts["install-quiet-window.sh"]
   ])
-  github_oidc_host = "token.actions.githubusercontent.com"
+  installers_parameter = "/${local.name}/gate-runner/installers-${substr(sha256(local.installers), 0, 16)}"
+  github_oidc_host     = "token.actions.githubusercontent.com"
 }
 
 # The founder writes {"app_id": ..., "private_key": ...} here; Terraform never holds the value.
@@ -101,6 +113,18 @@ resource "aws_ssm_parameter" "gate_runner_app" {
   value       = "unset"
   tags        = local.tags
   lifecycle { ignore_changes = [value] }
+}
+
+# A changed script gets a new parameter before the launch template names it.
+resource "aws_ssm_parameter" "installers" {
+  count          = local.gate_runner_count
+  name           = local.installers_parameter
+  description    = "Installers that the build host runs at boot; the launch template pins their checksum."
+  type           = "String"
+  tier           = "Advanced"
+  insecure_value = base64gzip(local.installers)
+  tags           = local.tags
+  lifecycle { create_before_destroy = true }
 }
 
 # The host reports its instance and idle runner count; the PR Gate reads it to choose compute.
@@ -122,6 +146,7 @@ resource "aws_iam_role_policy" "gate_runner_host" {
     Version = "2012-10-17"
     Statement = [
       { Effect = "Allow", Action = "ssm:GetParameter", Resource = aws_ssm_parameter.gate_runner_app[0].arn },
+      { Effect = "Allow", Action = "ssm:GetParameter", Resource = "arn:aws:ssm:*:*:parameter/${local.name}/gate-runner/installers-*" },
       { Effect = "Allow", Action = "ssm:PutParameter", Resource = aws_ssm_parameter.gate_runner_heartbeat[0].arn }
     ]
   })

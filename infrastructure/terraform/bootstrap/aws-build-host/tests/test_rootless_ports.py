@@ -52,6 +52,11 @@ class RootlessPortTests(unittest.TestCase):
         if result.returncode:
             self.skipTest(f"Unprivileged namespaces unavailable: {result.stderr.strip()}")
 
+    def test_the_wrapper_sets_and_checks_port_reuse(self):
+        daemon = self.body.index("exec /usr/bin/python3")
+        self.assertLess(self.body.index("net.ipv4.tcp_tw_reuse=1"), self.body.index('"$(< /proc/sys/net/ipv4/tcp_tw_reuse)" != 1'))
+        self.assertLess(self.body.index('"$(< /proc/sys/net/ipv4/tcp_tw_reuse)" != 1'), daemon)
+
     def test_closed_connections_give_their_port_back(self):
         self.require_user_namespace()
         host = TIME_WAIT_REUSE.read_text()

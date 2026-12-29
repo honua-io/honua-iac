@@ -126,12 +126,12 @@ group `honua-server-gate`, which only `gate_runner_repository` can use.
   overlaps this pool; the host sysctl is never changed. Explicit fixed port
   publications and other host listeners still require separate coordination.
   The assignment lives in both the new account and its pristine reset template.
-- **Port reuse.** Docker's proxy opens a connection from the runner's 512 ports for every client of a published port, and
-  a closed one would hold its port for 60 seconds. Shards open up to 480 database connections a minute, so each runner's
-  namespace sets `net.ipv4.tcp_tw_reuse=1` (loopback and bridge), and its Docker does not start without it.
   Updating the bootstrap source does not change existing hosts: activation needs
   a separately approved maintenance rollout and a concurrent two-runner service
   container canary before retrying blocked jobs.
+- **Port reuse.** Docker's proxy opens a connection from the runner's 512 ports for every client of a published port, and
+  a closed one would hold its port for 60 seconds. Shards open up to 480 database connections a minute, so each runner's
+  namespace sets `net.ipv4.tcp_tw_reuse=1` (loopback and bridge), and its Docker does not start without it.
 - **Resources.** Each runner and its containers share one slice capped at
   `gate_runner_cpu_quota_percent` (default 600, six vCPUs) and
   `gate_runner_memory_max_gib` (default 16). Three gate jobs at the cap consume up to eighteen vCPUs and 48 GiB, before
@@ -314,9 +314,20 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
 - **Workspace cleanup.** When a job ends, the service stops the account's rootless
   Docker and empties its home, including `runner/_work`, images and volumes. The
   next start restores the pristine home before registering again.
+  - Emptying renames the home into `/home/.gate-runner-trash` in one step. `honua-gate-runner-trash.path` starts
+    the deleter while homes wait, also after a crash or reboot. Ten jobs that end together
+    once kept their runners away for up to eleven minutes, because all deleted at the same time.
+  - One deleter runs at a time. Measured on the busy host, it deletes a 12 GiB home in 5 to 6 seconds; 386 jobs
+    ended in the busiest hour. The disk has no I/O scheduler, so an I/O priority would have no effect.
+  - Below the disk floor a runner deletes its own home before it goes on, so waiting homes cannot fill the disk.
+  - The deleter logs every home, and a warning above 12 waiting ones: `journalctl -u honua-gate-runner-trash`. The
+    heartbeat reports them as `homes_waiting`. Nothing sends an alert on either yet.
+- **Runner package.** Root owns it, in `/opt/honua-actions-runner/<version>`, installed from the checksum-verified archive.
+  Jobs link to its `externals` (600 of 683 MB) and copy the rest. A new version gets its own directory, so
+  running jobs keep theirs; delete the old one after the last such job.
 - **Disk guard.** Lane builds share the root volume. A runner registers for its next
   job only while at least `runner_min_free_disk_gib` (default 150) is free, because all runners can
-  pass the check together and one job has used 43 GiB. Each runner's home, with its work directory
+  pass the check together and one job has used 43 GiB. Homes waiting for deletion count as used. Each runner's home, with its work directory
   and Docker layers, is emptied after its job. `remote-run` removes build output of idle lane
   checkouts below 150 GiB until 200 GiB is free. A runner
   retries every few seconds otherwise.
@@ -333,7 +344,10 @@ running jobs. When a change gives a running runner's number to another pool, the
 refuses until the runners are drained: run `sudo honua-quiet-window drain` (running jobs finish;
 no new ones start), wait for `busy=0` in `/run/honua-quiet-window`, converge, then run
 `sudo honua-quiet-window resume`. Runner-enabled user data uses cloud-init’s native gzip decoding for Docker,
-build tools, and runner setup together to stay below EC2's 16 KiB limit (16,375 of 16,384 bytes in the largest tested configuration); full-line `# `
+build tools, and runner setup together to stay below EC2's 16 KiB limit (13,866 of 16,384 bytes in the largest tested
+configuration; the tests refuse more than 15,360). The NuGet, artifact store and quiet-window installers come from the SSM parameter
+`gate-runner/installers-<hash>`, whose checksum the user data pins. An apply that changes them deletes the previous
+parameter, so an older launch template version no longer boots. Full-line `# `
 comments, unit descriptions, line continuations and, except in the two scripts that embed Python, indentation
 are also dropped from the embedded scripts (the files keep them), so do not add
 indentation-sensitive text to the others. Extract only the runner section
@@ -353,10 +367,6 @@ ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -e
 
 ### Rollout of the 43-runner layout
 
-**Do steps 3 to 6 entirely outside 11:55-13:20 UTC until the host has converged once.** The previous
-installer left a daily timer on the host: it drains at 12:00 UTC, and at 13:15 UTC it removes the hold and
-starts every runner, also in the middle of a drain or convergence. The convergence removes that timer.
-
 1. **Plan and apply.** `root_volume_gib` must match the volume the launch template already has (2000), or
    the next host gets a smaller disk. Expect 0 to add, 5 to change, 0 to destroy: launch template,
    Auto Scaling group, security group, and two role policies that render unchanged. Apply the saved plan.
@@ -364,7 +374,7 @@ starts every runner, also in the middle of a drain or convergence. The convergen
    out. Lane memory that cannot be reclaimed must be far below 72 GiB:
    `grep -E '^(anon|shmem) ' /sys/fs/cgroup/user.slice/user-1000.slice/memory.stat`.
 3. **Drain.** Pause lane builds, wait for any trunk full run to end, then run
-   `sudo honua-quiet-window drain` until `busy=0`. The previous installer's drain waits only 20 minutes: repeat it.
+   `sudo honua-quiet-window drain` until `busy=0`.
 4. **Converge** with the command above. It removes the hold and starts no runner. The command skips the
    idle-stop script, which also stops abandoned lane commands. Install it from the same user data:
    `sed -n '/^cat > \/usr\/local\/sbin\/honua-build-host-idle-stop/,/^systemctl enable --now honua-build-host-idle-stop.timer/p'`.
