@@ -126,12 +126,12 @@ group `honua-server-gate`, which only `gate_runner_repository` can use.
   overlaps this pool; the host sysctl is never changed. Explicit fixed port
   publications and other host listeners still require separate coordination.
   The assignment lives in both the new account and its pristine reset template.
-- **Port reuse.** Docker's proxy opens a connection from the runner's 512 ports for every client of a published port, and
-  a closed one would hold its port for 60 seconds. Shards open up to 480 database connections a minute, so each runner's
-  namespace sets `net.ipv4.tcp_tw_reuse=1` (loopback and bridge), and its Docker does not start without it.
   Updating the bootstrap source does not change existing hosts: activation needs
   a separately approved maintenance rollout and a concurrent two-runner service
   container canary before retrying blocked jobs.
+- **Port reuse.** Docker's proxy opens a connection from the runner's 512 ports for every client of a published port, and
+  a closed one would hold its port for 60 seconds. Shards open up to 480 database connections a minute, so each runner's
+  namespace sets `net.ipv4.tcp_tw_reuse=1` (loopback and bridge), and its Docker does not start without it.
 - **Resources.** Each runner and its containers share one slice capped at
   `gate_runner_cpu_quota_percent` (default 600, six vCPUs) and
   `gate_runner_memory_max_gib` (default 16). Three gate jobs at the cap consume up to eighteen vCPUs and 48 GiB, before
