@@ -254,24 +254,26 @@ changes runner configuration, resource limits and services.
 
 ## Heavy test-shard runners
 
-With `gate_runner_enabled`, `heavy_runner_count` (default 8, at most 8) adds runners for honua-server's server
+With `gate_runner_enabled`, `heavy_runner_count` (default 12, at most 12) adds runners for honua-server's server
 test shards with the same machinery and isolation as the PR Gate runners. They are
 labelled `self-hosted, linux, x64, honua-heavy`, join the organization runner group
 `honua-heavy` (create it like `honua-server-gate` above, limited to honua-server),
-and are numbered after the gate runners (`gate-runner-3` onwards with two gate
+and are numbered after the gate runners (`gate-runner-3` to `gate-runner-14` with two gate
 runners). Each runner slice is capped at `heavy_runner_cpu_quota_percent` (default
-800) and `heavy_runner_memory_max_gib` (default 16, a hosted runner's memory); eight
+800) and `heavy_runner_memory_max_gib` (default 16, a hosted runner's memory); twelve
 runners at the defaults are ceilings, not reservations, on the 128- to 192-vCPU host. The heartbeat's existing `idle` field counts only gate runners, so heavy jobs
 never change the two-producer admission threshold. Its additive
 `heavy: {"version": 1, "idle": N}` field independently counts configured heavy
 runners with the `honua-heavy` label, an active runner service, a Listener and no
-Worker. Invalid pool definitions, more than eight heavy runners or more than ten
+Worker, capped at `8` because honua-server rejects higher values as invalid proof.
+Invalid pool definitions, more than twelve heavy runners or more than sixteen
 gate and heavy runners publish zero heavy availability. Consumers must validate the outer
 current instance and timestamp (at most 90 seconds old, never in the future),
 version 1 and an integer idle count from 1 through 8 before routing heavy work.
 Missing or rejected proof selects GitHub-hosted compute. This is availability
 observation, not slot reservation; concurrent runs can still queue.
 Heavy runners also carry the label `honua-short` and take the short jobs described below.
+At most 32 runners total fit the host's 768-port ranges (defaults: 2 gate + 12 heavy + 12 trunk-full + 6 short = 32); `terraform plan` rejects larger totals.
 
 Heavy jobs start PostGIS as a service container. The Actions runner reads
 `/proc/1/cgroup` before it starts one, so heavy runners use `ProtectProc=default`:
@@ -322,18 +324,18 @@ Do not run it between 11:55 and 13:20 UTC: the quiet window owns the runner serv
 Every honua-server workflow run starts with control jobs of 10 to 60 seconds (hygiene, clean
 code, runner selection, the PR Gate summary). A runner needs about 45 seconds between two
 jobs, so their throughput depends on the number of runners. With `gate_runner_enabled`,
-`short_runner_count` (default 8, at most 8) adds small runners for them.
+`short_runner_count` (default 6, at most 8) adds small runners for them.
 
 - **Label.** They carry only `honua-short` and join the group `honua-heavy`, so no new group
-  is needed. The heavy runners carry `honua-short` too: sixteen runners serve it. A job that
+  is needed. The heavy runners carry `honua-short` too: eighteen runners serve it by default. A job that
   asks for `honua-heavy` expects 8 vCPUs and 16 GiB and never lands on a short-job runner.
-- **Limits.** 4 vCPUs and 8 GiB each. All eight add 32 vCPUs and 64 GiB to the ceilings,
+- **Limits.** 4 vCPUs and 8 GiB each. Six add 24 vCPUs and 48 GiB to the ceilings,
   which are not reservations. Each slice has a quarter of the default CPU weight, so short
   jobs yield to lane builds and the other runners when the host is busy.
 - **No service containers.** They hide other accounts' processes, like the PR Gate runners.
-- **Numbering.** They come last (`gate-runner-23` to `gate-runner-30` with the defaults), so
+- **Numbering.** They come last (`gate-runner-27` to `gate-runner-32` with the defaults), so
   adding them renumbers no running runner. Changing the count of an earlier pool shifts
-  every pool after it: on a running host, stop all later runners first, as for a drain.
+  every pool after it: prefer scaling the ASG 0 to 1 (or stop all later runners first, as for a drain).
 - **Heartbeat.** They are not counted in `idle`, `heavy` or `trunk_full`.
 - **Routing.** honua-server sends its control jobs to `HONUA_LIGHT_RUNNER`. Do not set it to
   `honua-short` until both of these are true:
@@ -378,7 +380,7 @@ STOP
 With `gate_runner_enabled`, `trunk_full_runner_count` (default 12, at most 12) adds
 ephemeral runners that take only honua-server's trunk full CI run, with the same
 one-job registration, wipe and isolation as the runners above. They are numbered after
-the heavy runners (`gate-runner-11` to `gate-runner-22` with the defaults).
+the heavy runners (`gate-runner-15` to `gate-runner-26` with the defaults).
 
 - **Own label.** They carry only `honua-trunk-full`, without `self-hosted`, `linux` or
   `x64`, so no other job can match them.
@@ -395,8 +397,8 @@ the heavy runners (`gate-runner-11` to `gate-runner-22` with the defaults).
   hosted runner's memory. All twelve at 16 GiB would need 192 GiB, so the pool limit
   assumes an average of 12 GiB; at the limit the kernel ends a process in this pool, not
   a lane build. The pool has half the CPU weight of the other runners and lane sessions
-  together, so it yields first when the host is busy, and systemd's per-user task limit. With the gate, heavy and short-job caps (108 vCPUs, 224 GiB) the ceilings total 156
-  vCPUs and 368 GiB, more than the host has: they are not reservations, and with every pool at its cap lane builds
+  together, so it yields first when the host is busy, and systemd's per-user task limit. With the gate, heavy and short-job caps (132 vCPUs, 272 GiB) the ceilings total 180
+  vCPUs and 416 GiB, more than a 128-vCPU host has: they are not reservations, and with every pool at its cap lane builds
   would compete for the host.
 - **No shared artifact store.** Pull request jobs write `/var/lib/honua-managed-artifacts`,
   so these runners are not in its group and use GitHub artifacts instead.

@@ -125,15 +125,15 @@ variable "gate_runner_memory_max_gib" {
 variable "heavy_runner_count" {
   description = "Ephemeral runners for honua-server heavy test shards (label honua-heavy, runner group honua-heavy), added only when gate_runner_enabled is true. Requires the runner group described in the README."
   type        = number
-  default     = 8
+  default     = 12
   validation {
-    condition     = var.heavy_runner_count >= 0 && var.heavy_runner_count <= 8
-    error_message = "heavy_runner_count must be between 0 and 8."
+    condition     = var.heavy_runner_count >= 0 && var.heavy_runner_count <= 12 && floor(var.heavy_runner_count) == var.heavy_runner_count
+    error_message = "heavy_runner_count must be an integer between 0 and 12."
   }
 }
 
 variable "heavy_runner_cpu_quota_percent" {
-  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Eight runners at the default are ceilings, not reservations on the 128- to 192-vCPU host."
+  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Twelve runners at the default are ceilings, not reservations on the 128- to 192-vCPU host."
   type        = number
   default     = 800
   validation {
@@ -155,7 +155,7 @@ variable "heavy_runner_memory_max_gib" {
 variable "short_runner_count" {
   description = "Ephemeral runners for honua-server's short control jobs (label honua-short, runner group honua-heavy), each capped at 4 vCPUs and 8 GiB, added only when gate_runner_enabled is true."
   type        = number
-  default     = 8
+  default     = 6
   validation {
     condition     = var.short_runner_count >= 0 && var.short_runner_count <= 8 && floor(var.short_runner_count) == var.short_runner_count
     error_message = "short_runner_count must be an integer between 0 and 8."

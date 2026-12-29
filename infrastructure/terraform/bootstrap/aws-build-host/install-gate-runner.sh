@@ -459,14 +459,17 @@ pool_idle_count() {
   echo "$count"
 }
 heavy_idle_count() {
+  local count
   jq -e '
-    .runners | select(type == "array") | map(select(.pool | IN("trunk-full", "short") | not)) | select(length <= 10) |
+    .runners | select(type == "array") | map(select(.pool | IN("trunk-full", "short") | not)) | select(length <= 16) |
     select(all(.[]; .pool == "gate" or .pool == "heavy")) |
     map(select(.pool == "heavy")) |
-    select(length > 0 and length <= 8) |
+    select(length > 0 and length <= 12) |
     select(all(.[]; (.labels | type) == "array" and (.labels | index("honua-heavy")) != null))
     | true' "$config" > /dev/null || { echo 0; return; }
-  pool_idle_count heavy
+  count="$(pool_idle_count heavy)"
+  # honua-server rejects heartbeats reporting more than eight idle heavy runners as invalid proof.
+  echo "$((count > 8 ? 8 : count))"
 }
 heavy_idle="$(heavy_idle_count)"
 /snap/bin/aws ssm put-parameter --region "$(setting region)" --name "$(setting heartbeat_parameter)" \
