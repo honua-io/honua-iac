@@ -33,7 +33,8 @@ def reap_lane_commands():
     # Without a terminal, sshd leaves a command running when its client disappears; init then adopts it.
     listing = subprocess.run(["ps", "-u", "ubuntu", "-o", "pid=,ppid=,etimes=,args="], capture_output=True, text=True)
     for line in listing.stdout.splitlines():
-        pid, parent, age, args = line.split(None, 3)
+        # A process can have an empty command line.
+        pid, parent, age, args = (line.split(None, 3) + [""] * 4)[:4]
         if args.startswith(LANE_COMMAND) and (parent == "1" or int(age) > LANE_COMMAND_LIMIT_SECONDS):
             print(f"stopping lane command {pid}, parent {parent}, after {age} s: {args[len(LANE_COMMAND):].split('/')[0]}")
             subprocess.run(["pkill", "-KILL", "-s", pid])

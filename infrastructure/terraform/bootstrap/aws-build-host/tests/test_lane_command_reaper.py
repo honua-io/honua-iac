@@ -39,6 +39,9 @@ class LaneCommandReaperTests(unittest.TestCase):
             "107 1 90000 bash -c source /etc/profile.d/dotnet.sh; cd /srv/other && run",
             "108 101 90000 dotnet test"), [])
 
+    def test_a_process_without_a_command_line_does_not_stop_the_check(self):
+        self.assertEqual(self.stopped_sessions("109 1 30 ", f"110 1 30 {LANE}"), ["110"])
+
 
 if __name__ == "__main__":
     unittest.main()
