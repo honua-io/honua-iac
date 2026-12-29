@@ -111,10 +111,9 @@ group `honua-server-gate`, which only `gate_runner_repository` can use.
   job's `Set up runner` step logs that a job started hook is configured. To try the
   hook by hand, run it from a throwaway shell (`bash -c 'bash <hook>; echo admitted'`),
   because a refusal ends the calling process.
-- **Published ports.** The shared installer assigns each runner a disjoint 768-port
-  dynamic range within `7712-32287` (up to 32 runners; runners 1-16 use
-  `20000-32287`, 17-24 the ports from 13856 and 25-32 those from 7712, where a lane service on a
-  fixed port such as 8080 or 18080 can collide). Rootless Docker stays in
+- **Published ports.** The shared installer assigns each runner a disjoint 512-port
+  dynamic range within `7712-32287`, in runner order (up to 48 runners). A lane service on a
+  fixed port in that range, such as 8080 or 18080, can collide. Rootless Docker stays in
   RootlessKit's attached child network namespace so its allocator reads that
   runner's range. This prevents separate daemons from selecting the same dynamic
   host port for service containers. Startup fails if the host ephemeral range
@@ -126,7 +125,7 @@ group `honua-server-gate`, which only `gate_runner_repository` can use.
   container canary before retrying blocked jobs.
 - **Resources.** Each runner and its containers share one slice capped at
   `gate_runner_cpu_quota_percent` (default 600, six vCPUs) and
-  `gate_runner_memory_max_gib` (default 16). Two gate jobs at the cap consume up to twelve vCPUs and 32 GiB, before
+  `gate_runner_memory_max_gib` (default 16). Three gate jobs at the cap consume up to eighteen vCPUs and 48 GiB, before
   lane builds and OS overhead. These are shared ceilings, not dedicated capacity reservations.
 - **Registration credential.** The `/honua-lane-build-host/gate-runner/github-app`
   SecureString holds `{"app_id": "...", "private_key": "..."}` for a GitHub App with
@@ -190,12 +189,12 @@ group `honua-server-gate`, which only `gate_runner_repository` can use.
     this host and the light host. A runner loads the new library when it starts after its
     current job.
   - The host's Docker and containerd, which serve lane builds and benchmarks, are restarted only
-    inside the quiet window and only while no container or Docker client is running (a Docker
-    that does not answer counts as busy). The runners use their own rootless Docker.
-  - `apt-daily-upgrade.timer` runs at 13:05 UTC, inside the quiet window. Benchmarks must finish
-    by then, although the window's status still says `open` until 13:15. A missed run is made up
-    when the timer next starts; outside the window it leaves Docker alone.
-  - When Docker was busy or the window closed, it keeps the old library until a later upgrade.
+    while no container or Docker client is running (a Docker that does not answer counts as
+    busy) and, when `quiet_window_enabled = true`, only inside the window. The runners use their own rootless Docker.
+  - `apt-daily-upgrade.timer` runs at 13:05 UTC. With the quiet window on, that is inside it:
+    benchmarks must finish by then, although the window's status still says `open` until 13:15.
+    A missed run is made up when the timer next starts.
+  - When Docker was busy, or an enabled window was closed, it keeps the old library until a later upgrade.
     Check with `sudo needrestart -r l`.
 
 One-time setup before enabling:
@@ -260,26 +259,32 @@ changes runner configuration, resource limits and services.
 
 ## Heavy test-shard runners
 
-With `gate_runner_enabled`, `heavy_runner_count` (default 12, at most 12) adds runners for honua-server's server
+With `gate_runner_enabled`, `heavy_runner_count` (default 20, at most 24) adds runners for honua-server's server
 test shards with the same machinery and isolation as the PR Gate runners. They are
 labelled `self-hosted, linux, x64, honua-heavy`, join the organization runner group
 `honua-heavy` (create it like `honua-server-gate` above, limited to honua-server),
-and are numbered after the gate runners (`gate-runner-3` to `gate-runner-14` with two gate
+and are numbered after the gate runners (`gate-runner-4` to `gate-runner-23` with three gate
 runners). Each runner slice is capped at `heavy_runner_cpu_quota_percent` (default
-800) and `heavy_runner_memory_max_gib` (default 16, a hosted runner's memory); twelve
+800) and `heavy_runner_memory_max_gib` (default 16, a hosted runner's memory); twenty
 runners at the defaults are ceilings, not reservations, on the 128- to 192-vCPU host. The heartbeat's existing `idle` field counts only gate runners, so heavy jobs
 never change the two-producer admission threshold. Its additive
 `heavy: {"version": 1, "idle": N}` field independently counts configured heavy
 runners with the `honua-heavy` label, an active runner service, a Listener and no
-Worker, capped at `8` because honua-server rejects higher values as invalid proof.
-Invalid pool definitions, more than twelve heavy runners or more than sixteen
-gate and heavy runners publish zero heavy availability. Consumers must validate the outer
+Worker. Invalid pool definitions publish zero heavy availability. Consumers must validate the outer
 current instance and timestamp (at most 90 seconds old, never in the future),
-version 1 and an integer idle count from 1 through 8 before routing heavy work.
+version 1 and an integer idle count of at least 1 before routing heavy work.
 Missing or rejected proof selects GitHub-hosted compute. This is availability
 observation, not slot reservation; concurrent runs can still queue.
 Heavy runners also carry the label `honua-short` and take the short jobs described below.
-At most 32 runners total fit the host's 768-port ranges (defaults: 2 gate + 12 heavy + 12 trunk-full + 6 short = 32); `terraform plan` rejects larger totals.
+At most 48 runners total fit the host's 512-port ranges (defaults: 3 gate + 20 heavy + 12 trunk-full + 8 short = 43); `terraform plan` rejects larger totals.
+
+**Sizing (measured 26-29 December 2026 on a 128-vCPU, 247 GiB host).** A busy heavy runner used
+3.1 vCPUs and at most 7 GiB of unreclaimable memory, a trunk full-run runner 1.4 vCPUs and at most
+10 GiB, a short-job runner 0.7 vCPUs, and lane builds 25 vCPUs on average. With every runner busy
+that is about 62 + 17 + 6 + 25 = 110 vCPUs. The limits are ceilings for single runaway jobs, so
+they may add up to more than the host. Lane builds share one slice limited to
+`lane_build_memory_max_gib` (default 112) with four times a runner's CPU weight: the host has no
+swap, and an unlimited lane build once took 240 GiB.
 
 Heavy jobs start PostGIS as a service container. The Actions runner reads
 `/proc/1/cgroup` before it starts one, so heavy runners use `ProtectProc=default`:
@@ -294,7 +299,7 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
   next start restores the pristine home before registering again.
 - **Disk guard.** Lane builds share the root volume. A runner registers for its next
   job only while at least `runner_min_free_disk_gib` (default 40) is free, and
-  retries every 15 seconds otherwise.
+  retries every few seconds otherwise.
 - **Routing.** honua-server sends part of its shard matrix to these runners when the
   repository variable `HONUA_HEAVY_RUNNER` holds the runner JSON
   (`{"group":"honua-heavy","labels":["honua-heavy"]}`); unset, every shard runs
@@ -304,7 +309,10 @@ Rolling these runners out does not need a new host. The installer is idempotent:
 it skips prerequisites already installed for the pinned runner version, provisions
 only missing accounts and rewrites every runner's limits, so rerunning the applied
 launch template's runner bootstrap converges the running host without touching
-running jobs. Runner-enabled user data uses cloud-init’s native gzip decoding for Docker,
+running jobs. When a change gives a running runner's number to another pool, the installer
+refuses until the runners are drained: run `sudo honua-quiet-window drain` (running jobs finish;
+no new ones start), wait for `busy=0` in `/run/honua-quiet-window`, converge, then run
+`sudo honua-quiet-window resume`. Runner-enabled user data uses cloud-init’s native gzip decoding for Docker,
 build tools, and runner setup together to stay below EC2's 16 KiB limit; full-line `# `
 comments, unit descriptions, line continuations and, except in the two scripts that embed Python, indentation
 are also dropped from the embedded scripts (the files keep them), so do not add
@@ -319,29 +327,29 @@ aws ec2 describe-launch-template-versions --region "$BUILD_REGION" \
     --query 'AutoScalingGroups[0].MixedInstancesPolicy.LaunchTemplate.LaunchTemplateSpecification.LaunchTemplateName' --output text)" \
   --versions '$Latest' --query 'LaunchTemplateVersions[0].LaunchTemplateData.UserData' --output text |
   base64 -d | gunzip |
-  sed -n '/^(umask 077 && cat > \/etc\/honua-gate-runner.json)/,$p' > runner-bootstrap.sh
+  sed -n '/^(umask 077 && cat > \/etc\/honua-gate-runner.json.new)/,$p' > runner-bootstrap.sh
 ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -euo pipefail; source /dev/stdin"' < runner-bootstrap.sh
 ```
 
-Do not run it between 11:55 and 13:20 UTC: the quiet window owns the runner services then.
+With `quiet_window_enabled = true`, do not run it between 11:55 and 13:20 UTC: the quiet window owns the runner services then.
 
 ## Short-job runners
 
 Every honua-server workflow run starts with control jobs of 10 to 60 seconds (hygiene, clean
-code, runner selection, the PR Gate summary). A runner needs about 45 seconds between two
+code, runner selection, the PR Gate summary). A runner needs about 35 seconds between two
 jobs, so their throughput depends on the number of runners. With `gate_runner_enabled`,
-`short_runner_count` (default 6, at most 8) adds small runners for them.
+`short_runner_count` (default 8, at most 12) adds small runners for them.
 
 - **Label.** They carry only `honua-short` and join the group `honua-heavy`, so no new group
-  is needed. The heavy runners carry `honua-short` too: eighteen runners serve it by default. A job that
+  is needed. The heavy runners carry `honua-short` too: twenty-eight runners serve it by default. A job that
   asks for `honua-heavy` expects 8 vCPUs and 16 GiB and never lands on a short-job runner.
-- **Limits.** 4 vCPUs and 8 GiB each. Six add 24 vCPUs and 48 GiB to the ceilings,
+- **Limits.** 4 vCPUs and 8 GiB each. Eight add 32 vCPUs and 64 GiB to the ceilings,
   which are not reservations. Each slice has a quarter of the default CPU weight, so short
   jobs yield to lane builds and the other runners when the host is busy.
 - **No service containers.** They hide other accounts' processes, like the PR Gate runners.
-- **Numbering.** They come last (`gate-runner-27` to `gate-runner-32` with the defaults), so
+- **Numbering.** They come last (`gate-runner-36` to `gate-runner-43` with the defaults), so
   adding them renumbers no running runner. Changing the count of an earlier pool shifts
-  every pool after it: prefer scaling the ASG 0 to 1 (or stop all later runners first, as for a drain).
+  every pool after it and needs the drain described above.
 - **Heartbeat.** They are not counted in `idle`, `heavy` or `trunk_full`.
 - **Routing.** honua-server sends its control jobs to `HONUA_LIGHT_RUNNER`. Do not set it to
   `honua-short` until both of these are true:
@@ -360,10 +368,10 @@ jobs, so their throughput depends on the number of runners. With `gate_runner_en
   go back, set the label to `honua-heavy` again.
 
 **Rollout.** The plan must show 0 to add, 2 to change, 0 to destroy, as for the pool below.
-Then run the live convergence above, outside 11:55-13:20 UTC. It creates the eight accounts
+Then run the live convergence above. It creates the missing accounts
 and starts their runners. It restarts no running runner; each takes its new labels when it
 next registers. A runner between jobs may fail one start while files are replaced and
-retries after 15 seconds. If the trunk full-run pool has not been restarted and checked since
+retries after five seconds. If the trunk full-run pool has not been restarted and checked since
 its service-container fix, the same convergence delivers that fix: continue with the steps
 from "An idle pool runner keeps the Docker it started with" to "Task limit" in the next section.
 
@@ -373,7 +381,7 @@ after it deregisters:
 
 ```bash
 ssh ubuntu@"$BUILD_HOST" 'sudo bash -s' <<'STOP'
-for index in {23..30}; do
+for index in {36..43}; do
   ! pgrep -u "gate-runner-$index" -x Runner.Worker > /dev/null &&
     /usr/local/sbin/honua-gate-runner-registration remove "$index" &&
     systemctl disable --now "honua-gate-runner@${index}.service" || echo "runner $index is busy; repeat later"
@@ -386,7 +394,7 @@ STOP
 With `gate_runner_enabled`, `trunk_full_runner_count` (default 12, at most 12) adds
 ephemeral runners that take only honua-server's trunk full CI run, with the same
 one-job registration, wipe and isolation as the runners above. They are numbered after
-the heavy runners (`gate-runner-15` to `gate-runner-26` with the defaults).
+the heavy runners (`gate-runner-24` to `gate-runner-35` with the defaults).
 
 - **Own label.** They carry only `honua-trunk-full`, without `self-hosted`, `linux` or
   `x64`, so no other job can match them.
@@ -398,13 +406,13 @@ the heavy runners (`gate-runner-15` to `gate-runner-26` with the defaults).
   before a job is even assigned.
 - **Fixed limits for the pool.** All twelve run under `trunkfull.slice`, capped at
   `trunk_full_pool_cpu_quota_percent` (default 4800, 48 vCPUs) and
-  `trunk_full_pool_memory_max_gib` (default 144). On a 128-vCPU, 247 GiB host that leaves
-  80 vCPUs and about 103 GiB. Within it, one runner may use up to 8 vCPUs and 16 GiB, a
+  `trunk_full_pool_memory_max_gib` (default 96). On a 128-vCPU, 247 GiB host that leaves
+  80 vCPUs and about 151 GiB. Within it, one runner may use up to 8 vCPUs and 16 GiB, a
   hosted runner's memory. All twelve at 16 GiB would need 192 GiB, so the pool limit
-  assumes an average of 12 GiB; at the limit the kernel ends a process in this pool, not
+  assumes an average of 8 GiB (measured: 3 GiB, at most 10 GiB in one runner); at the limit the kernel ends a process in this pool, not
   a lane build. The pool has half the CPU weight of the other runners and lane sessions
-  together, so it yields first when the host is busy, and systemd's per-user task limit. With the gate, heavy and short-job caps (132 vCPUs, 272 GiB) the ceilings total 180
-  vCPUs and 416 GiB, more than a 128-vCPU host has: they are not reservations, and with every pool at its cap lane builds
+  together, so it yields first when the host is busy, and systemd's per-user task limit. With the gate, heavy and short-job caps (210 vCPUs, 432 GiB) the ceilings total 258
+  vCPUs and 528 GiB, more than a 128-vCPU host has: they are not reservations, and with every pool at its cap lane builds
   would compete for the host.
 - **No shared artifact store.** Pull request jobs write `/var/lib/honua-managed-artifacts`,
   so these runners are not in its group and use GitHub artifacts instead.
@@ -506,10 +514,8 @@ process.
 
 To stop using the pool, delete honua-server's `HONUA_TRUNK_FULL_RUNNER` variable: idle
 runners cost nothing. Removing it from a running host gives its first numbers to the
-short-job runners: let its full run finish, stop runners 11-30 with the loop under
-"Short-job runners" (change its range), apply `trunk_full_runner_count = 0`, then run the
-live convergence, which starts 11-18 as short-job runners. Stopping the services without the
-convergence is not enough: the daily quiet window starts them again.
+short-job runners: apply `trunk_full_runner_count = 0`, then drain, converge and resume as
+described under "Heavy test-shard runners".
 
 ### Runner process cleanup and running-host convergence
 
@@ -688,11 +694,8 @@ a running job. The honua-server full-CI shutdown observer requests one retry of
 those failed jobs after the attempt completes. Successful jobs are retained;
 product failures and second interruptions remain failures.
 
-The default eight heavy ceilings total 64 vCPUs (8 × 800%); the two gate ceilings
-add 12 vCPUs (2 × 600%). These independent ceilings permit 76 vCPUs of demand on
-the host (128 vCPUs at the smallest offered size), leaving 52 vCPUs or more before OS overhead when all ten runners hit
-their caps (still shared with lane builds, not dedicated reservations). During a trunk
-full run its pool may use up to 48 of those 52. The short-job runners may use 32 more.
+The runner ceilings add up to more than the host has; "Sizing" above gives the measured
+demand they are based on.
 Do not infer a reserved CPU budget from an idle heartbeat. Changing the ceilings
 requires Terraform configuration and the documented bootstrap rollout; this
 change does not apply infrastructure or silently change active job limits.

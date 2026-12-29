@@ -4,8 +4,8 @@
 locals {
   gate_runner_count = var.gate_runner_enabled ? 1 : 0
   # Runner N is element N-1: PR Gate runners first, then heavy test-shard runners,
-  # then trunk full-run runners, then short-job runners. A new pool goes last: a live convergence
-  # must not give a running runner's number to another pool.
+  # then trunk full-run runners, then short-job runners. Changing a count renumbers the pools after it,
+  # so drain the runners before a live convergence.
   build_host_runners = concat(
     [for _ in range(var.gate_runner_count) : {
       pool               = "gate"
@@ -52,6 +52,10 @@ locals {
       cpu_quota_percent = var.trunk_full_pool_cpu_quota_percent
       memory_max_gib    = var.trunk_full_pool_memory_max_gib
     }
+    lane_builds = {
+      memory_max_gib = var.lane_build_memory_max_gib
+      cpu_weight     = 400
+    }
     runner_count             = length(local.build_host_runners)
     quiet_window_enabled     = var.quiet_window_enabled
     min_free_disk_gib        = var.runner_min_free_disk_gib
@@ -64,7 +68,7 @@ locals {
   }
   # Rerunning this on a provisioned host converges it without a replacement (see the README).
   gate_runner_bootstrap = join("\n", [
-    "(umask 077 && cat > /etc/honua-gate-runner.json) <<'CONFIG'",
+    "(umask 077 && cat > /etc/honua-gate-runner.json.new) <<'CONFIG'",
     jsonencode(local.gate_runner_host_config),
     "CONFIG",
     local.bootstrap_scripts["install-gate-runner.sh"]

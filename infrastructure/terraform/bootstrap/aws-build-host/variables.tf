@@ -101,7 +101,7 @@ variable "gate_runner_repository" {
 variable "gate_runner_count" {
   description = "Concurrent gate jobs on the host, each in its own unprivileged account and resource slice."
   type        = number
-  default     = 2
+  default     = 3
   validation {
     condition     = var.gate_runner_count >= 1 && var.gate_runner_count <= 4
     error_message = "gate_runner_count must be between 1 and 4."
@@ -109,7 +109,7 @@ variable "gate_runner_count" {
 }
 
 variable "gate_runner_cpu_quota_percent" {
-  description = "CPU ceiling per gate runner, including its Docker containers (100 = one vCPU). Two default gate runners have a combined twelve-vCPU ceiling; account for the heavy pool and lane builds separately."
+  description = "CPU ceiling per gate runner, including its Docker containers (100 = one vCPU). Three default gate runners have a combined eighteen-vCPU ceiling; account for the heavy pool and lane builds separately."
   type        = number
   default     = 600
   validation {
@@ -131,15 +131,15 @@ variable "gate_runner_memory_max_gib" {
 variable "heavy_runner_count" {
   description = "Ephemeral runners for honua-server heavy test shards (label honua-heavy, runner group honua-heavy), added only when gate_runner_enabled is true. Requires the runner group described in the README."
   type        = number
-  default     = 12
+  default     = 20
   validation {
-    condition     = var.heavy_runner_count >= 0 && var.heavy_runner_count <= 12 && floor(var.heavy_runner_count) == var.heavy_runner_count
-    error_message = "heavy_runner_count must be an integer between 0 and 12."
+    condition     = var.heavy_runner_count >= 0 && var.heavy_runner_count <= 24 && floor(var.heavy_runner_count) == var.heavy_runner_count
+    error_message = "heavy_runner_count must be an integer between 0 and 24."
   }
 }
 
 variable "heavy_runner_cpu_quota_percent" {
-  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Twelve runners at the default are ceilings, not reservations on the 128- to 192-vCPU host."
+  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Twenty runners at the default are ceilings, not reservations on the 128- to 192-vCPU host."
   type        = number
   default     = 800
   validation {
@@ -161,10 +161,10 @@ variable "heavy_runner_memory_max_gib" {
 variable "short_runner_count" {
   description = "Ephemeral runners for honua-server's short control jobs (label honua-short, runner group honua-heavy), each capped at 4 vCPUs and 8 GiB, added only when gate_runner_enabled is true."
   type        = number
-  default     = 6
+  default     = 8
   validation {
-    condition     = var.short_runner_count >= 0 && var.short_runner_count <= 8 && floor(var.short_runner_count) == var.short_runner_count
-    error_message = "short_runner_count must be an integer between 0 and 8."
+    condition     = var.short_runner_count >= 0 && var.short_runner_count <= 12 && floor(var.short_runner_count) == var.short_runner_count
+    error_message = "short_runner_count must be an integer between 0 and 12."
   }
 }
 
@@ -209,12 +209,22 @@ variable "trunk_full_pool_cpu_quota_percent" {
 }
 
 variable "trunk_full_pool_memory_max_gib" {
-  description = "Memory ceiling for all trunk full-run runners together. The default leaves about 103 GiB of a 247 GiB host to lane builds and the other runners."
+  description = "Memory ceiling for all trunk full-run runners together. The default leaves about 151 GiB of a 247 GiB host to lane builds and the other runners."
   type        = number
-  default     = 144
+  default     = 96
   validation {
     condition     = var.trunk_full_pool_memory_max_gib >= 16 && var.trunk_full_pool_memory_max_gib <= 192
     error_message = "trunk_full_pool_memory_max_gib must be between 16 and 192."
+  }
+}
+
+variable "lane_build_memory_max_gib" {
+  description = "Memory ceiling for all lane builds and sessions of the ubuntu account together. The host has no swap: without this limit one runaway build can take the memory of every runner."
+  type        = number
+  default     = 112
+  validation {
+    condition     = var.lane_build_memory_max_gib >= 32 && var.lane_build_memory_max_gib <= 192
+    error_message = "lane_build_memory_max_gib must be between 32 and 192."
   }
 }
 

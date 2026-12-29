@@ -7,16 +7,25 @@
 
 # After a library upgrade needrestart restarts every service that uses the library. Ours would lose
 # their jobs, and each runner starts anew after its job anyway. A Docker restart stops the host's
-# containers and builds, so it waits until Docker is idle in the quiet window, when unattended
-# upgrades run. Ubuntu's own rule for ^docker never restarts it; the same key replaces that rule.
+# containers and builds, so it waits until Docker is idle and, where the quiet window is on, for the
+# window. Ubuntu's own rule for ^docker never restarts it; the same key replaces that rule.
 # Written before this script installs any package.
 install -d /etc/needrestart/conf.d
 cat > /etc/needrestart/conf.d/honua.conf <<'NEEDRESTART'
 $nrconf{override_rc}{qr(^honua-)} = 0;
-$nrconf{override_rc}{$_} = -e '/run/honua-quiet-window.hold' && !qx(timeout 10 docker ps -q || echo busy; pgrep -x "docker|docker-buildx|docker-compose") for qr(^docker), qr(^containerd);
+$nrconf{override_rc}{$_} = (-e '/run/honua-quiet-window.hold' || !-e '/etc/systemd/system/timers.target.wants/honua-quiet-window-drain.timer') && !qx(timeout 10 docker ps -q || echo busy; pgrep -x "docker|docker-buildx|docker-compose") for qr(^docker), qr(^containerd);
 NEEDRESTART
 
 gate_config=/etc/honua-gate-runner.json
+# A runner that is up keeps the account limits and port range of its number, so a number may change pool
+# only while no runner is up. New runners at the end renumber nothing.
+if [[ -f "$gate_config" ]] && systemctl is-active --quiet 'honua-gate-runner@*.service' &&
+  ! jq -e -s '(.[0].runners | map(.pool)) as $old | (.[1].runners | map(.pool))[:$old | length] == $old' \
+    "$gate_config" "$gate_config.new" > /dev/null; then
+  echo 'This configuration renumbers the runners: run "honua-quiet-window drain" first.' >&2
+  exit 1
+fi
+mv -f "$gate_config.new" "$gate_config"
 gate() { jq -r ".$1" "$gate_config"; }
 
 install_prerequisites() {
@@ -74,8 +83,8 @@ cat > /usr/local/bin/honua-gate-dockerd.new <<'DOCKERD'
 #!/bin/bash
 set -euo pipefail
 pool_first=7712
-ports_per_runner=768
-runner_limit=32
+ports_per_runner=512
+runner_limit=48
 pool_last=$((pool_first + ports_per_runner * runner_limit - 1))
 if [[ "${1:-}" == --check-host ]]; then
   read -r first last < /proc/sys/net/ipv4/ip_local_port_range
@@ -86,8 +95,8 @@ if [[ "${1:-}" == --check-host ]]; then
   exit 0
 fi
 index="${HONUA_RUNNER_INDEX:-}"
-if [[ ! "$index" =~ ^([1-9]|[12][0-9]|3[0-2])$ || "${_DOCKERD_ROOTLESS_CHILD:-}" != 1 ]]; then
-  echo 'Expected a rootless child and runner index 1-32.' >&2
+if [[ ! "$index" =~ ^([1-9]|[123][0-9]|4[0-8])$ || "${_DOCKERD_ROOTLESS_CHILD:-}" != 1 ]]; then
+  echo 'Expected a rootless child and runner index 1-48.' >&2
   exit 1
 fi
 # The kernel denies this unprivileged user namespace access to host network sysctls.
@@ -97,9 +106,8 @@ if [[ "${DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS:-}" != false ||
   echo 'Expected a rootless user mapping and attached child network namespace.' >&2
   exit 1
 fi
-# A runner's range never moves, because daemons on a running host already hold it: 1-16 have
-# 20000-32287, 17-24 the ports from 13856 and 25-32 those from 7712.
-first=$((pool_first + (index > 24 ? index - 25 : 8 + (index + 7) % 24) * ports_per_runner))
+# A daemon keeps the range it started with: change this layout only on drained runners.
+first=$((pool_first + (index - 1) * ports_per_runner))
 last=$((first + ports_per_runner - 1))
 sysctl -q -w "net.ipv4.ip_local_port_range=${first} ${last}"
 read -r actual_first actual_last < /proc/sys/net/ipv4/ip_local_port_range
@@ -459,17 +467,14 @@ pool_idle_count() {
   echo "$count"
 }
 heavy_idle_count() {
-  local count
   jq -e '
-    .runners | select(type == "array") | map(select(.pool | IN("trunk-full", "short") | not)) | select(length <= 16) |
+    .runners | select(type == "array") | map(select(.pool | IN("trunk-full", "short") | not)) |
     select(all(.[]; .pool == "gate" or .pool == "heavy")) |
     map(select(.pool == "heavy")) |
-    select(length > 0 and length <= 12) |
+    select(length > 0) |
     select(all(.[]; (.labels | type) == "array" and (.labels | index("honua-heavy")) != null))
     | true' "$config" > /dev/null || { echo 0; return; }
-  count="$(pool_idle_count heavy)"
-  # honua-server rejects heartbeats reporting more than eight idle heavy runners as invalid proof.
-  echo "$((count > 8 ? 8 : count))"
+  pool_idle_count heavy
 }
 heavy_idle="$(heavy_idle_count)"
 /snap/bin/aws ssm put-parameter --region "$(setting region)" --name "$(setting heartbeat_parameter)" \
@@ -499,7 +504,7 @@ ExecStopPost=+/usr/local/sbin/honua-gate-runner-registration remove %i
 ExecStopPost=+/usr/local/sbin/honua-gate-runner-prepare %i --clean
 TimeoutStopSec=45
 Restart=always
-RestartSec=15
+RestartSec=5
 TimeoutStartSec=5min
 KillMode=control-group
 LimitNOFILE=65536:524288
@@ -672,6 +677,12 @@ if jq -e .trunk_full_pool "$gate_config" > /dev/null; then
     > /etc/systemd/system/trunkfull.slice.d/50-pool.conf
   # Applies to each runner's slice, so one runner cannot use up the pool's tasks.
   printf '[Slice]\nTasksMax=2%%\n' > /etc/systemd/system/trunkfull-.slice.d/50-pool.conf
+fi
+# Lane builds share one slice. A runaway build must meet its own memory limit before it takes the runners'.
+if jq -e .lane_builds "$gate_config" > /dev/null; then
+  lane_slice="/etc/systemd/system/user-$(id -u ubuntu).slice.d"
+  install -d "$lane_slice"
+  jq -r '.lane_builds | "[Slice]\nMemoryMax=\(.memory_max_gib)G\nCPUWeight=\(.cpu_weight)"' "$gate_config" > "$lane_slice/50-lane-builds.conf"
 fi
 for index in $(seq 1 "$(gate runner_count)"); do
   user="gate-runner-${index}"

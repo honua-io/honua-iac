@@ -151,8 +151,8 @@ resource "aws_launch_template" "build" {
       error_message = "EC2 accepts at most 16384 bytes of user data; this host renders ${local.user_data_bytes}."
     }
     precondition {
-      condition     = !var.gate_runner_enabled || length(local.build_host_runners) <= 32
-      error_message = "At most 32 runners fit the host's 768-port ranges; configured ${length(local.build_host_runners)}."
+      condition     = !var.gate_runner_enabled || length(local.build_host_runners) <= 48
+      error_message = "At most 48 runners fit the host's 512-port ranges; configured ${length(local.build_host_runners)}."
     }
   }
 }

@@ -202,43 +202,40 @@ run "maximum_runner_pool_fits_user_data" {
   command = apply
   variables {
     gate_runner_enabled     = true
-    gate_runner_count       = 2
-    heavy_runner_count      = 12
+    gate_runner_count       = 4
+    heavy_runner_count      = 24
     trunk_full_runner_count = 12
-    short_runner_count      = 6
+    short_runner_count      = 8
   }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 32 && local.user_data_bytes <= 16384
+    condition     = local.gate_runner_host_config.runner_count == 48 && local.user_data_bytes <= 16384
     error_message = "The maximum supported runner pool must fit EC2's 16 KiB user-data limit."
   }
 }
 
-run "reject_more_than_32_total_runners" {
+run "reject_more_than_48_total_runners" {
   command = plan
   variables {
     gate_runner_enabled     = true
     gate_runner_count       = 4
-    heavy_runner_count      = 12
+    heavy_runner_count      = 24
     trunk_full_runner_count = 12
-    short_runner_count      = 8
+    short_runner_count      = 9
   }
   expect_failures = [aws_launch_template.build]
 }
 
 run "reject_more_heavy_runners_than_supported" {
   command = plan
-  variables { heavy_runner_count = 13 }
+  variables { heavy_runner_count = 25 }
   expect_failures = [var.heavy_runner_count]
 }
 
 run "heavy_runners_follow_the_gate_runners" {
   command = apply
-  variables {
-    gate_runner_enabled = true
-    heavy_runner_count  = 12
-  }
+  variables { gate_runner_enabled = true }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 32 && [for runner in local.build_host_runners : runner.pool] == concat(["gate", "gate"], [for _ in range(12) : "heavy"], [for _ in range(12) : "trunk-full"], [for _ in range(6) : "short"])
+    condition     = local.gate_runner_host_config.runner_count == 43 && [for runner in local.build_host_runners : runner.pool] == concat(["gate", "gate", "gate"], [for _ in range(20) : "heavy"], [for _ in range(12) : "trunk-full"], [for _ in range(8) : "short"])
     error_message = "Runner N is element N-1: the PR Gate runners first, then the heavy, trunk full-run and short-job runners."
   }
   assert {
@@ -263,8 +260,8 @@ run "trunk_full_runners_have_their_own_pool" {
     error_message = "No other runner may take trunk full-run work."
   }
   assert {
-    condition     = local.gate_runner_host_config.trunk_full_pool == { cpu_quota_percent = 4800, memory_max_gib = 144 }
-    error_message = "The pool must stay within 48 vCPUs and 144 GiB, leaving 80 vCPUs and about 103 GiB of a 128-vCPU, 247 GiB host."
+    condition     = local.gate_runner_host_config.trunk_full_pool == { cpu_quota_percent = 4800, memory_max_gib = 96 }
+    error_message = "The pool must stay within 48 vCPUs and 96 GiB, leaving 80 vCPUs and about 151 GiB of a 128-vCPU, 247 GiB host."
   }
 }
 
@@ -275,7 +272,7 @@ run "trunk_full_runners_can_be_turned_off" {
     trunk_full_runner_count = 0
   }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 20 && !contains([for runner in local.build_host_runners : runner.pool], "trunk-full")
+    condition     = local.gate_runner_host_config.runner_count == 31 && !contains([for runner in local.build_host_runners : runner.pool], "trunk-full")
     error_message = "A count of zero must leave the other pools."
   }
 }
@@ -290,7 +287,7 @@ run "short_job_runners_are_numbered_last_and_take_only_short_jobs" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = [for runner in slice(local.build_host_runners, 26, 32) : runner.pool] == [for _ in range(6) : "short"]
+    condition     = [for runner in slice(local.build_host_runners, 35, 43) : runner.pool] == [for _ in range(8) : "short"]
     error_message = "Short-job runners must follow every other pool, so a live convergence renumbers nothing."
   }
   assert {
@@ -310,14 +307,14 @@ run "short_job_runners_can_be_turned_off" {
     short_runner_count  = 0
   }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 26 && !contains([for runner in local.build_host_runners : runner.pool], "short")
+    condition     = local.gate_runner_host_config.runner_count == 35 && !contains([for runner in local.build_host_runners : runner.pool], "short")
     error_message = "A count of zero must leave the other pools as they are."
   }
 }
 
 run "reject_more_short_runners_than_port_ranges" {
   command = plan
-  variables { short_runner_count = 9 }
+  variables { short_runner_count = 13 }
   expect_failures = [var.short_runner_count]
 }
 

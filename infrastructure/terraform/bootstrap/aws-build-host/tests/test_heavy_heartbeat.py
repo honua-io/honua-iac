@@ -63,7 +63,7 @@ class HeavyHeartbeatTests(unittest.TestCase):
             ({'runners': runners + [{'labels': []}]}, 2, 0),
             ({'runners': runners[:2]}, 2, 0),
             ({'runners': runners[:2] + [{'pool': 'heavy', 'labels': ['honua-build']}]}, 2, 0),
-            ({'runners': runners[:2] + runners[2:] * 7}, 2, 0),
+            ({'runners': runners[:2] + runners[2:] * 7}, 2, 2),
             ({'runners': runners + [{'pool': 'heavy', 'labels': None}]}, 2, 0),
             ({'runners': runners + [{'pool': 'heavy', 'labels': 'honua-heavy'}]}, 2, 0),
         ]
@@ -92,28 +92,20 @@ class HeavyHeartbeatTests(unittest.TestCase):
                 self.assertEqual(payload['heavy'], {'version': 1, 'idle': heavy_idle})
                 self.assertEqual(payload['trunk_full'], {'version': 1, 'idle': trunk_full_idle})
 
-    def test_twelve_heavy_runners_caps_reported_idle_at_eight_and_rejects_thirteen(self):
-        runners = [{'pool': 'gate', 'labels': ['honua-build']}] * 2 + [
-            {'pool': 'heavy', 'labels': ['honua-heavy', 'honua-short']}] * 12 + [
+    def test_every_idle_heavy_runner_of_the_default_layout_is_reported(self):
+        runners = [{'pool': 'gate', 'labels': ['honua-build']}] * 3 + [
+            {'pool': 'heavy', 'labels': ['honua-heavy', 'honua-short']}] * 20 + [
             {'pool': 'trunk-full', 'labels': ['honua-trunk-full']}] * 12 + [
-            {'pool': 'short', 'labels': ['honua-short']}] * 6
-        everyone = ' '.join(str(index) for index in range(1, 33))
-        busy_eight = ' '.join(str(index) for index in range(3, 11))
-        cases = [
-            ({}, 2, 8, 12),
-            ({'workers': '3 4'}, 2, 8, 12),
-            ({'workers': busy_eight}, 2, 4, 12),
-            ({'workers': '15 16'}, 2, 8, 10),
-        ]
+            {'pool': 'short', 'labels': ['honua-short']}] * 8
+        everyone = ' '.join(str(index) for index in range(1, 44))
+        busy_eight = ' '.join(str(index) for index in range(4, 12))
+        cases = [({}, 3, 20, 12), ({'workers': busy_eight}, 3, 12, 12), ({'workers': '24 25'}, 3, 20, 10)]
         for overrides, gate_idle, heavy_idle, trunk_full_idle in cases:
             with self.subTest(overrides=overrides):
                 payload = self.publish({'runners': runners, 'listeners': everyone, **overrides})
                 self.assertEqual(payload['idle'], gate_idle)
                 self.assertEqual(payload['heavy'], {'version': 1, 'idle': heavy_idle})
                 self.assertEqual(payload['trunk_full'], {'version': 1, 'idle': trunk_full_idle})
-        too_many = runners[:2] + [{'pool': 'heavy', 'labels': ['honua-heavy']}] * 13
-        payload = self.publish({'runners': too_many, 'listeners': everyone})
-        self.assertEqual(payload['heavy'], {'version': 1, 'idle': 0})
 
 
 if __name__ == '__main__':

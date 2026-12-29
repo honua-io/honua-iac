@@ -59,13 +59,14 @@ class RunnerResourceTests(unittest.TestCase):
         pool = {"pool": "trunk-full", "memory_max_gib": 16, "cpu_quota_percent": 800}
         self.config.write_text(json.dumps({
             "runners": [{**pool, "pool": "heavy"}, pool, pool, {**pool, "pool": "short"}],
-            "trunk_full_pool": {"cpu_quota_percent": 4800, "memory_max_gib": 144}}))
+            "trunk_full_pool": {"cpu_quota_percent": 4800, "memory_max_gib": 96},
+            "lane_builds": {"cpu_weight": 400, "memory_max_gib": 112}}))
         source = INSTALLER.read_text()
         slice_name = re.search(r"runner_slice\(\) \{\n.*?\n\}", source, re.S).group(0)
         limits = source[source.index("limits='"):source.index('\nfor index in $(seq 1 "$(gate runner_count)")')]
         limits = limits.replace("/etc/systemd/system", str(self.root))
         loop_limits = re.search(r'  jq -r --argjson index "\$index" \\\n    "\.runners.*?50-gate-runner\.conf"\n', source, re.S).group(0)
-        script = ('set -euo pipefail\nid() { echo "100${2##*-}"; }\n' + slice_name + "\n" + limits +
+        script = ('set -euo pipefail\nid() { [[ "$2" == ubuntu ]] && echo 1000 || echo "100${2##*-}"; }\n' + slice_name + "\n" + limits +
                   '\nfor index in 1 2 3 4; do slice="$(runner_slice "$index")"; install -d "$ROOT/$slice.d"\n' +
                   loop_limits.replace("/etc/systemd/system", str(self.root)) + "done\n")
         subprocess.run(["/bin/bash", "-c", script], check=True, timeout=5,
@@ -73,8 +74,9 @@ class RunnerResourceTests(unittest.TestCase):
         written = {str(path.relative_to(self.root)): path.read_text() for path in self.root.glob("*.slice.d/*")}
         runner_limits = "[Slice]\nCPUQuota=800%\nMemoryMax=16G\n"
         self.assertEqual(written, {
-            "trunkfull.slice.d/50-pool.conf": "[Slice]\nCPUQuota=4800%\nMemoryMax=144G\nCPUWeight=50\nTasksMax=33%\n",
+            "trunkfull.slice.d/50-pool.conf": "[Slice]\nCPUQuota=4800%\nMemoryMax=96G\nCPUWeight=50\nTasksMax=33%\n",
             "trunkfull-.slice.d/50-pool.conf": "[Slice]\nTasksMax=2%\n",
+            "user-1000.slice.d/50-lane-builds.conf": "[Slice]\nMemoryMax=112G\nCPUWeight=400\n",
             "user-1001.slice.d/50-gate-runner.conf": runner_limits,
             "trunkfull-1002.slice.d/50-gate-runner.conf": runner_limits,
             "trunkfull-1003.slice.d/50-gate-runner.conf": runner_limits,
