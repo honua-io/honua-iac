@@ -6,6 +6,8 @@ and initial desired capacity one. It offers one instance type, `c6i.32xlarge` (1
 across one public subnet per available regional availability zone, all amd64 with at
 least 256 GiB RAM, on a gp3 root volume (`root_volume_gib`, 100–2000 GiB) at 16,000 IOPS and 1,500 MiB/s. The `price-capacity-optimized` strategy selects a pool by price
 and available capacity; there is no On-Demand fallback or capacity rebalance surge.
+**With one Spot type, a shortage of it in every zone leaves no build host until capacity returns.** Lane builds
+stop, and trunk full-run and short jobs that name this host wait; PR Gate and heavy shards use hosted runners.
 
 Choose `region` by current Spot prices before deployment and set it explicitly.
 The region default is an example, not the expected deployment. The backend region
@@ -293,7 +295,7 @@ their containers).
 | System, not limited | 12 | 2 |
 | **Total** | **247** | |
 
-At least 75 GiB is left to the PR runners when lanes are at their limit, about 2.4 GiB for each of 31.
+At least 75 GiB is left to the PR runners when lanes are at their limit, about 3.3 GiB for each of the 23 that start.
 At a limit the kernel ends a process inside that group. A runner's containers count against its own
 slice, because its Docker is rootless. The host's Docker reads its limit group only when it starts:
 the installer restarts it if no container is running; otherwise restart it yourself during a drain.
@@ -328,7 +330,7 @@ running jobs. When a change gives a running runner's number to another pool, the
 refuses until the runners are drained: run `sudo honua-quiet-window drain` (running jobs finish;
 no new ones start), wait for `busy=0` in `/run/honua-quiet-window`, converge, then run
 `sudo honua-quiet-window resume`. Runner-enabled user data uses cloud-init’s native gzip decoding for Docker,
-build tools, and runner setup together to stay below EC2's 16 KiB limit; full-line `# `
+build tools, and runner setup together to stay below EC2's 16 KiB limit (16,345 of 16,384 bytes in the largest tested configuration); full-line `# `
 comments, unit descriptions, line continuations and, except in the two scripts that embed Python, indentation
 are also dropped from the embedded scripts (the files keep them), so do not add
 indentation-sensitive text to the others. Extract only the runner section

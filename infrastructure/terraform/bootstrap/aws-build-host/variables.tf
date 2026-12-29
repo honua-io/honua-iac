@@ -137,8 +137,8 @@ variable "heavy_runner_started_count" {
   type        = number
   default     = 12
   validation {
-    condition     = var.heavy_runner_started_count >= 0 && var.heavy_runner_started_count <= 24 && floor(var.heavy_runner_started_count) == var.heavy_runner_started_count
-    error_message = "heavy_runner_started_count must be an integer between 0 and 24."
+    condition     = var.heavy_runner_started_count >= 0 && var.heavy_runner_started_count <= 20 && floor(var.heavy_runner_started_count) == var.heavy_runner_started_count
+    error_message = "heavy_runner_started_count must be an integer between 0 and 20."
   }
 }
 

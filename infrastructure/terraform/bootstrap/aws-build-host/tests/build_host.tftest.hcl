@@ -189,11 +189,19 @@ run "gate_runner_enabled" {
 run "maximum_runner_pool_fits_user_data" {
   command = apply
   variables {
-    gate_runner_enabled     = true
-    gate_runner_count       = 4
-    heavy_runner_count      = 24
-    trunk_full_runner_count = 12
-    short_runner_count      = 8
+    region                              = "ap-southeast-1"
+    gate_runner_enabled                 = true
+    gate_runner_count                   = 4
+    heavy_runner_count                  = 24
+    heavy_runner_started_count          = 0
+    trunk_full_runner_count             = 12
+    short_runner_count                  = 8
+    gate_runner_cpu_quota_percent       = 575
+    gate_runner_memory_max_gib          = 13
+    heavy_runner_cpu_quota_percent      = 1150
+    heavy_runner_memory_max_gib         = 19
+    trunk_full_runner_cpu_quota_percent = 1350
+    trunk_full_runner_memory_max_gib    = 17
   }
   assert {
     condition     = local.gate_runner_host_config.runner_count == 48 && local.user_data_bytes <= 16384
@@ -217,6 +225,12 @@ run "reject_more_than_48_total_runners" {
     short_runner_count      = 9
   }
   expect_failures = [aws_launch_template.build]
+}
+
+run "reject_more_started_heavy_runners_than_the_pool" {
+  command = plan
+  variables { heavy_runner_started_count = 21 }
+  expect_failures = [var.heavy_runner_started_count]
 }
 
 run "reject_more_heavy_runners_than_supported" {
@@ -255,11 +269,11 @@ run "every_heavy_runner_can_start" {
   command = apply
   variables {
     gate_runner_enabled        = true
-    heavy_runner_started_count = 24
+    heavy_runner_started_count = 20
   }
   assert {
     condition     = length(local.gate_runner_host_config.disabled_runners) == 0
-    error_message = "A started count above the pool size must disable nothing."
+    error_message = "A started count of the whole pool must disable nothing."
   }
 }
 
