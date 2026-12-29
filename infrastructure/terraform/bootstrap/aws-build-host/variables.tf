@@ -95,7 +95,7 @@ variable "gate_runner_repository" {
 variable "gate_runner_count" {
   description = "Concurrent gate jobs on the host, each in its own unprivileged account and resource slice."
   type        = number
-  default     = 2
+  default     = 3
   validation {
     condition     = var.gate_runner_count >= 1 && var.gate_runner_count <= 4
     error_message = "gate_runner_count must be between 1 and 4."
@@ -103,7 +103,7 @@ variable "gate_runner_count" {
 }
 
 variable "gate_runner_cpu_quota_percent" {
-  description = "CPU ceiling per gate runner, including its Docker containers (100 = one vCPU). Two default gate runners have a combined twelve-vCPU ceiling; account for the heavy pool and lane builds separately."
+  description = "CPU ceiling per gate runner, including its Docker containers (100 = one vCPU). Three default gate runners have a combined eighteen-vCPU ceiling; account for the heavy pool and lane builds separately."
   type        = number
   default     = 600
   validation {
@@ -125,15 +125,25 @@ variable "gate_runner_memory_max_gib" {
 variable "heavy_runner_count" {
   description = "Ephemeral runners for honua-server heavy test shards (label honua-heavy, runner group honua-heavy), added only when gate_runner_enabled is true. Requires the runner group described in the README."
   type        = number
-  default     = 8
+  default     = 20
   validation {
-    condition     = var.heavy_runner_count >= 0 && var.heavy_runner_count <= 8
-    error_message = "heavy_runner_count must be between 0 and 8."
+    condition     = var.heavy_runner_count >= 0 && var.heavy_runner_count <= 24 && floor(var.heavy_runner_count) == var.heavy_runner_count
+    error_message = "heavy_runner_count must be an integer between 0 and 24."
+  }
+}
+
+variable "heavy_runner_started_count" {
+  description = "Heavy runners that start by themselves, at boot, after a convergence and on a plain resume. The others are installed but disabled. Twelve is the measured limit of a host with 64 two-thread cores; raise it only on a host with a whole core per vCPU."
+  type        = number
+  default     = 12
+  validation {
+    condition     = var.heavy_runner_started_count >= 0 && var.heavy_runner_started_count <= 20 && floor(var.heavy_runner_started_count) == var.heavy_runner_started_count
+    error_message = "heavy_runner_started_count must be an integer between 0 and 20."
   }
 }
 
 variable "heavy_runner_cpu_quota_percent" {
-  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Eight runners at the default are ceilings, not reservations on the 128- to 192-vCPU host."
+  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Twenty runners at the default are ceilings, not reservations. A host with 64 two-thread cores supports about twelve runners."
   type        = number
   default     = 800
   validation {
@@ -157,8 +167,8 @@ variable "short_runner_count" {
   type        = number
   default     = 8
   validation {
-    condition     = var.short_runner_count >= 0 && var.short_runner_count <= 8 && floor(var.short_runner_count) == var.short_runner_count
-    error_message = "short_runner_count must be an integer between 0 and 8."
+    condition     = var.short_runner_count >= 0 && var.short_runner_count <= 12 && floor(var.short_runner_count) == var.short_runner_count
+    error_message = "short_runner_count must be an integer between 0 and 12."
   }
 }
 
@@ -203,19 +213,49 @@ variable "trunk_full_pool_cpu_quota_percent" {
 }
 
 variable "trunk_full_pool_memory_max_gib" {
-  description = "Memory ceiling for all trunk full-run runners together. The default leaves about 103 GiB of a 247 GiB host to lane builds and the other runners."
+  description = "Memory ceiling for all trunk full-run runners together. The default leaves about 183 GiB of a 247 GiB host to lane builds and the other runners."
   type        = number
-  default     = 144
+  default     = 64
   validation {
     condition     = var.trunk_full_pool_memory_max_gib >= 16 && var.trunk_full_pool_memory_max_gib <= 192
     error_message = "trunk_full_pool_memory_max_gib must be between 16 and 192."
   }
 }
 
+variable "user_slice_memory_max_gib" {
+  description = "Memory ceiling for the PR Gate, heavy and short-job runners and the lane sessions together. With the trunk full-run pool, lane containers and 12 GiB for the system it must fit the smallest host's 247 GiB."
+  type        = number
+  default     = 147
+  validation {
+    condition     = var.user_slice_memory_max_gib >= 64
+    error_message = "user_slice_memory_max_gib must be at least 64."
+  }
+}
+
+variable "lane_build_memory_max_gib" {
+  description = "Memory ceiling for all lane builds and sessions of the ubuntu account, inside user_slice_memory_max_gib. The host has no swap: without this limit one runaway build can take the memory of every runner."
+  type        = number
+  default     = 72
+  validation {
+    condition     = var.lane_build_memory_max_gib >= 32
+    error_message = "lane_build_memory_max_gib must be at least 32."
+  }
+}
+
+variable "lane_container_memory_max_gib" {
+  description = "Memory ceiling for the containers and image builds of the host's own Docker, which lane builds use."
+  type        = number
+  default     = 24
+  validation {
+    condition     = var.lane_container_memory_max_gib >= 8
+    error_message = "lane_container_memory_max_gib must be at least 8."
+  }
+}
+
 variable "runner_min_free_disk_gib" {
   description = "A runner takes its next job only while the root volume has at least this much free space; lane builds share the disk."
   type        = number
-  default     = 40
+  default     = 150
   validation {
     condition     = var.runner_min_free_disk_gib >= 10 && var.runner_min_free_disk_gib <= 200
     error_message = "runner_min_free_disk_gib must be between 10 and 200."

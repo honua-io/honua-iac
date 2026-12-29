@@ -135,8 +135,8 @@ resource "aws_launch_template" "build" {
       delete_on_termination = true
       volume_type           = "gp3"
       volume_size           = var.root_volume_gib
-      iops                  = 12000
-      throughput            = 1000
+      iops                  = 16000
+      throughput            = 1500
     }
   }
   tag_specifications {
@@ -149,6 +149,14 @@ resource "aws_launch_template" "build" {
     precondition {
       condition     = local.user_data_bytes <= 16384
       error_message = "EC2 accepts at most 16384 bytes of user data; this host renders ${local.user_data_bytes}."
+    }
+    precondition {
+      condition     = var.user_slice_memory_max_gib + var.trunk_full_pool_memory_max_gib + var.lane_container_memory_max_gib <= 235 && var.lane_build_memory_max_gib < var.user_slice_memory_max_gib
+      error_message = "The memory limits must leave 12 GiB of the smallest host's 247 GiB to the system, and the lane limit must be below the user slice's."
+    }
+    precondition {
+      condition     = !var.gate_runner_enabled || length(local.build_host_runners) <= 48
+      error_message = "At most 48 runners fit the host's 512-port ranges; configured ${length(local.build_host_runners)}."
     }
   }
 }
@@ -165,15 +173,16 @@ resource "aws_autoscaling_group" "build" {
     instances_distribution {
       on_demand_base_capacity                  = 0
       on_demand_percentage_above_base_capacity = 0
-      spot_allocation_strategy                 = "capacity-optimized"
+      spot_allocation_strategy                 = "price-capacity-optimized"
     }
     launch_template {
       launch_template_specification {
         launch_template_id = aws_launch_template.build.id
         version            = aws_launch_template.build.latest_version
       }
+      # The runner counts are measured on this type. The README lists candidates to benchmark.
       dynamic "override" {
-        for_each = toset(["c7i.48xlarge", "m7i.48xlarge", "r7i.48xlarge", "c6a.48xlarge", "m6a.48xlarge", "r6a.48xlarge", "c7a.48xlarge", "m7a.48xlarge", "r7a.48xlarge", "c6i.32xlarge", "m6i.32xlarge", "r6i.32xlarge", "c6in.32xlarge"])
+        for_each = toset(["c6i.32xlarge"])
         content { instance_type = override.value }
       }
     }

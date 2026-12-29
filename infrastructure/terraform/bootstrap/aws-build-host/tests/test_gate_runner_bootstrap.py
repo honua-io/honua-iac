@@ -95,7 +95,7 @@ esac
     def test_failed_readiness_prevents_registration(self):
         body = re.search(r"<<'PREPARE'\n(.*?)\nPREPARE\n", INSTALLER.read_text(), re.S).group(1)
         sequence = body.rsplit("\nend_previous_job\n", 1)[1].replace(
-            '/usr/local/sbin/honua-gate-runner-registration register "$index"',
+            '/usr/local/sbin/honua-gate-runner-registration register "$index" || { sleep $((60 + RANDOM % 120)); exit 1; }',
             "register_for_one_job",
         )
         script = """set -euo pipefail

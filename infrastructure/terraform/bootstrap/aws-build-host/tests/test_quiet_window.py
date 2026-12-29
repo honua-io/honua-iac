@@ -34,11 +34,11 @@ esac'''
 
 
 class QuietWindowTests(unittest.TestCase):
-    def run_window(self, arguments, busy=None, pools=('gate', 'gate', 'heavy'), env=None, refuse=()):
+    def run_window(self, arguments, busy=None, pools=('gate', 'gate', 'heavy'), env=None, refuse=(), disabled=()):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         state = Path(directory.name)
-        (state / 'config.json').write_text(json.dumps({'runners': [{'pool': pool} for pool in pools]}))
+        (state / 'config.json').write_text(json.dumps({'runners': [{'pool': pool} for pool in pools], 'disabled_runners': list(disabled)}))
         for index, polls in (busy or {}).items():
             (state / f'busy-{index}').write_text(str(polls))
         for index in refuse:
@@ -81,13 +81,19 @@ class QuietWindowTests(unittest.TestCase):
                          [f'start --no-block honua-gate-runner@{index}.service' for index in (1, 2, 3)])
         self.assertTrue(status.startswith('closed drained=0/3 load='))
 
-    def test_boot_drain_outside_the_window_changes_nothing(self):
-        later = time.strftime('%H:%M', time.gmtime(time.time() + 7200))
-        later_end = time.strftime('%H:%M', time.gmtime(time.time() + 7260))
-        state, commands, status = self.run_window(['drain', '--if-open'],
-                                                  env={'HONUA_QUIET_START': later, 'HONUA_QUIET_END': later_end})
-        self.assertEqual((commands, status), ([], ''))
-        self.assertFalse((state / 'window.hold').exists())
+    def test_resume_starts_only_the_named_runners(self):
+        _, commands, _ = self.run_window(['resume', '1', '3'])
+        self.assertEqual([line for line in commands if line.startswith('start')],
+                         [f'start --no-block honua-gate-runner@{index}.service' for index in (1, 3)])
+
+    def test_a_plain_resume_leaves_disabled_runners_down(self):
+        _, commands, _ = self.run_window(['resume'], disabled=(2,))
+        self.assertEqual([line for line in commands if line.startswith('start')],
+                         [f'start --no-block honua-gate-runner@{index}.service' for index in (1, 3)])
+
+    def test_a_disabled_runner_starts_when_named(self):
+        _, commands, _ = self.run_window(['resume', '2'], disabled=(2,))
+        self.assertIn('start --no-block honua-gate-runner@2.service', commands)
 
     def test_every_build_host_pool_is_drained_and_no_other(self):
         _, commands, status = self.run_window(['drain'], pools=('gate', 'light', 'heavy', 'trunk-full', 'short'))
@@ -108,30 +114,12 @@ class QuietWindowTests(unittest.TestCase):
         _, commands, _ = self.run_window(['drain'], busy={1: 1}, env={'RESUME_ON_POLL': '1'})
         self.assertNotIn('stop honua-gate-runner@1.service', commands)
 
-    def test_boot_drain_inside_the_window_drains(self):
-        # A whole-day window, so the test cannot straddle midnight.
-        if time.gmtime().tm_hour == 23 and time.gmtime().tm_min >= 58:
-            self.skipTest('too close to midnight UTC')
-        state, _, status = self.run_window(['drain', '--if-open'],
-                                           env={'HONUA_QUIET_START': '00:00', 'HONUA_QUIET_END': '23:59'})
-        self.assertTrue((state / 'window.hold').exists())
-        self.assertIn(' drained=3/3 ', status)
-
     def test_runner_unit_refuses_to_start_while_held(self):
         self.assertIn('ConditionPathExists=!/run/honua-quiet-window.hold', INSTALLER)
 
-    def test_drain_opens_the_window_and_resume_ends_any_drain(self):
-        loop = INSTALLER[INSTALLER.index('for phase in drain resume; do'):].split('\ndone\n', 1)[0] + '\ndone\n'
-        with tempfile.TemporaryDirectory() as directory:
-            subprocess.run(['bash', '-euc', loop.replace('/etc/systemd/system', directory)], check=True, timeout=10)
-            units = {path.name.removeprefix('honua-quiet-window-'): path.read_text() for path in Path(directory).iterdir()}
-        self.assertIn('\nOnCalendar=*-*-* 12:00:00 UTC\n', units['drain.timer'])
-        self.assertIn('\nOnCalendar=*-*-* 13:15:00 UTC\n', units['resume.timer'])
-        self.assertIn('\nExecStart=/usr/local/sbin/honua-quiet-window drain\n', units['drain.service'])
-        self.assertIn('\nExecStart=/usr/local/sbin/honua-quiet-window resume\n', units['resume.service'])
-        drains = 'honua-quiet-window-drain.service honua-quiet-window-boot.service'
-        self.assertIn(f'\nConflicts={drains}\nAfter={drains}\n', units['resume.service'])
-        self.assertIn('\nConflicts=\nAfter=\n', units['drain.service'])
+    def test_the_daily_window_of_earlier_versions_is_removed(self):
+        self.assertIn('systemctl disable --now honua-quiet-window-{drain,resume}.timer honua-quiet-window-boot.service', INSTALLER)
+        self.assertNotIn('[Install]', INSTALLER)
 
 
 class IdleStopGuardTests(unittest.TestCase):

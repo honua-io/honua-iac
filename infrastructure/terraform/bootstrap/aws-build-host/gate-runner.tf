@@ -4,8 +4,8 @@
 locals {
   gate_runner_count = var.gate_runner_enabled ? 1 : 0
   # Runner N is element N-1: PR Gate runners first, then heavy test-shard runners,
-  # then trunk full-run runners, then short-job runners. A new pool goes last: a live convergence
-  # must not give a running runner's number to another pool.
+  # then trunk full-run runners, then short-job runners. Changing a count renumbers the pools after it,
+  # so drain the runners before a live convergence.
   build_host_runners = concat(
     [for _ in range(var.gate_runner_count) : {
       pool               = "gate"
@@ -44,6 +44,11 @@ locals {
       memory_max_gib    = 8
     }]
   )
+  # The last heavy runners keep their numbers but do not start by themselves.
+  disabled_heavy_runners = [
+    for offset in range(var.heavy_runner_count) : var.gate_runner_count + offset + 1
+    if offset >= var.heavy_runner_started_count
+  ]
   gate_runner_host_config = {
     region  = var.region
     org     = split("/", var.gate_runner_repository)[0]
@@ -52,7 +57,13 @@ locals {
       cpu_quota_percent = var.trunk_full_pool_cpu_quota_percent
       memory_max_gib    = var.trunk_full_pool_memory_max_gib
     }
+    memory = {
+      user_slice_gib      = var.user_slice_memory_max_gib
+      lane_sessions_gib   = var.lane_build_memory_max_gib
+      lane_containers_gib = var.lane_container_memory_max_gib
+    }
     runner_count             = length(local.build_host_runners)
+    disabled_runners         = local.disabled_heavy_runners
     min_free_disk_gib        = var.runner_min_free_disk_gib
     artifact_max_gib         = var.managed_artifact_store_max_gib
     artifact_retention_hours = var.managed_artifact_store_retention_hours
@@ -63,7 +74,7 @@ locals {
   }
   # Rerunning this on a provisioned host converges it without a replacement (see the README).
   gate_runner_bootstrap = join("\n", [
-    "(umask 077 && cat > /etc/honua-gate-runner.json) <<'CONFIG'",
+    "(umask 077 && cat > /etc/honua-gate-runner.json.new) <<'CONFIG'",
     jsonencode(local.gate_runner_host_config),
     "CONFIG",
     local.bootstrap_scripts["install-gate-runner.sh"]

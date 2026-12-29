@@ -55,7 +55,7 @@ class RootlessPortTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_invalid_runner_indices_fail_before_daemon(self):
-        for index in ("", "0", "33", "40", "01", "-1", "1+1", "1;true"):
+        for index in ("", "0", "49", "50", "01", "-1", "1+1", "1;true"):
             with self.subTest(index=index):
                 result = self.run_wrapper(HONUA_RUNNER_INDEX=index)
                 self.assertNotEqual(result.returncode, 0)
@@ -108,20 +108,18 @@ class RootlessPortTests(unittest.TestCase):
         self.require_user_namespace()
         before = PORT_RANGE.read_text()
         allocated = set()
-        for index in range(1, 33):
+        for index in range(1, 49):
             result = self.run_wrapper("--debug", namespace=["--net"], HONUA_RUNNER_INDEX=str(index))
             self.assertEqual(result.returncode, 0, result.stderr)
             observation = json.loads(result.stdout)
             first, last = map(int, observation["ports"].split())
-            # Runners 1-24 keep the ranges that daemons on a running host already hold.
-            pool_first, offset = (20000, 1) if index <= 16 else (13856, 17) if index <= 24 else (7712, 25)
-            expected = pool_first + (index - offset) * 768
-            self.assertEqual((first, last), (expected, expected + 767))
+            expected = 7712 + (index - 1) * 512
+            self.assertEqual((first, last), (expected, expected + 511))
             self.assertEqual(observation["args"], ["--debug"])
             ports = set(range(first, last + 1))
             self.assertFalse(ports & allocated)
             allocated.update(ports)
-        self.assertEqual(len(allocated), 32 * 768)
+        self.assertEqual(len(allocated), 48 * 512)
         self.assertEqual(PORT_RANGE.read_text(), before)
 
     def test_dropin_is_installed_in_pristine_home(self):

@@ -55,17 +55,30 @@ class RunnerResourceTests(unittest.TestCase):
             INSTALLER.read_text(),
         )
 
+    def test_disabled_runners_are_installed_but_not_started(self):
+        source = INSTALLER.read_text()
+        loop = source[source.rindex('for index in $(seq 1 "$(gate runner_count)")'):]
+        for disabled, expected in (({"disabled_runners": [2]}, ["enable 1", "disable 2", "enable 3"]),
+                                   ({}, ["enable 1", "enable 2", "enable 3"])):
+            self.config.write_text(json.dumps({"runner_count": 3, **disabled}))
+            script = ('set -euo pipefail\ngate() { jq -r ".$1" "$gate_config"; }\n'
+                      'systemctl() { local unit="${*: -1}"; unit="${unit#*@}"; echo "$1 ${unit%.service}"; }\n' + loop)
+            result = subprocess.run(["/bin/bash", "-c", script], check=True, timeout=5, text=True, capture_output=True,
+                                    env=dict(os.environ, gate_config=str(self.config)))
+            self.assertEqual(result.stdout.split("\n")[:-1], expected)
+
     def test_pool_slices_have_their_limits_and_weight(self):
         pool = {"pool": "trunk-full", "memory_max_gib": 16, "cpu_quota_percent": 800}
         self.config.write_text(json.dumps({
             "runners": [{**pool, "pool": "heavy"}, pool, pool, {**pool, "pool": "short"}],
-            "trunk_full_pool": {"cpu_quota_percent": 4800, "memory_max_gib": 144}}))
+            "trunk_full_pool": {"cpu_quota_percent": 4800, "memory_max_gib": 64},
+            "memory": {"user_slice_gib": 147, "lane_sessions_gib": 72, "lane_containers_gib": 24}}))
         source = INSTALLER.read_text()
         slice_name = re.search(r"runner_slice\(\) \{\n.*?\n\}", source, re.S).group(0)
         limits = source[source.index("limits='"):source.index('\nfor index in $(seq 1 "$(gate runner_count)")')]
-        limits = limits.replace("/etc/systemd/system", str(self.root))
+        limits = limits.replace("/etc/systemd/system", str(self.root)).replace("/etc/docker", str(self.root))
         loop_limits = re.search(r'  jq -r --argjson index "\$index" \\\n    "\.runners.*?50-gate-runner\.conf"\n', source, re.S).group(0)
-        script = ('set -euo pipefail\nid() { echo "100${2##*-}"; }\n' + slice_name + "\n" + limits +
+        script = ('set -euo pipefail\ngate() { jq -r ".$1" "$gate_config"; }\ndocker() { :; }\nsystemctl() { echo "$*" > "$ROOT/systemctl"; }\nid() { [[ "$2" == ubuntu ]] && echo 1000 || echo "100${2##*-}"; }\n' + slice_name + "\n" + limits +
                   '\nfor index in 1 2 3 4; do slice="$(runner_slice "$index")"; install -d "$ROOT/$slice.d"\n' +
                   loop_limits.replace("/etc/systemd/system", str(self.root)) + "done\n")
         subprocess.run(["/bin/bash", "-c", script], check=True, timeout=5,
@@ -73,12 +86,17 @@ class RunnerResourceTests(unittest.TestCase):
         written = {str(path.relative_to(self.root)): path.read_text() for path in self.root.glob("*.slice.d/*")}
         runner_limits = "[Slice]\nCPUQuota=800%\nMemoryMax=16G\n"
         self.assertEqual(written, {
-            "trunkfull.slice.d/50-pool.conf": "[Slice]\nCPUQuota=4800%\nMemoryMax=144G\nCPUWeight=50\nTasksMax=33%\n",
+            "trunkfull.slice.d/50-pool.conf": "[Slice]\nCPUQuota=4800%\nMemoryMax=64G\nCPUWeight=50\nTasksMax=33%\n",
             "trunkfull-.slice.d/50-pool.conf": "[Slice]\nTasksMax=2%\n",
+            "user.slice.d/50-build-host.conf": "[Slice]\nMemoryMax=147G\n",
+            "user-1000.slice.d/50-build-host.conf": "[Slice]\nMemoryMax=72G\nCPUWeight=400\n",
+            "lanedocker.slice.d/50-build-host.conf": "[Slice]\nMemoryMax=24G\nCPUWeight=50\n",
             "user-1001.slice.d/50-gate-runner.conf": runner_limits,
             "trunkfull-1002.slice.d/50-gate-runner.conf": runner_limits,
             "trunkfull-1003.slice.d/50-gate-runner.conf": runner_limits,
             "user-1004.slice.d/50-gate-runner.conf": runner_limits + "CPUWeight=25\n"})
+        self.assertEqual(json.loads((self.root / "daemon.json").read_text()), {"cgroup-parent": "lanedocker.slice"})
+        self.assertEqual((self.root / "systemctl").read_text(), "restart docker\n")
 
     def test_runner_and_its_docker_manager_join_the_same_slice(self):
         source = INSTALLER.read_text()

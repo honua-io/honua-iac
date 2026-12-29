@@ -49,7 +49,7 @@ locals {
     file("${local.build_host}/../shared/install-docker.sh"),
     "apt_retry install -y git rsync python3 python3-venv unzip jq",
     local.overflow_toolchain,
-    "(umask 077 && echo '${base64encode(jsonencode(local.runner_host_config))}' | base64 -d > /etc/honua-gate-runner.json)",
+    "(umask 077 && echo '${base64encode(jsonencode(local.runner_host_config))}' | base64 -d > /etc/honua-gate-runner.json.new)",
     file("${local.build_host}/install-gate-runner.sh"),
     var.pre_pr_overflow == null ? "" : join("\n", [
       "cat > /usr/local/bin/honua-pre-pr-admit <<'HONUA_OVERFLOW_ADMISSION'",
