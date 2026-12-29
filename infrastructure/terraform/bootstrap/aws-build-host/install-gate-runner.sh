@@ -123,10 +123,10 @@ fi
 # A daemon keeps the range it started with: change this layout only on drained runners.
 first=$((pool_first + (index - 1) * ports_per_runner))
 last=$((first + ports_per_runner - 1))
-sysctl -q -w "net.ipv4.ip_local_port_range=${first} ${last}"
+sysctl -q -w "net.ipv4.ip_local_port_range=${first} ${last}" net.ipv4.tcp_tw_reuse=1
 read -r actual_first actual_last < /proc/sys/net/ipv4/ip_local_port_range
-if [[ "$actual_first" != "$first" || "$actual_last" != "$last" ]]; then
-  echo "Runner port range was not applied." >&2
+if [[ "$actual_first" != "$first" || "$actual_last" != "$last" || "$(< /proc/sys/net/ipv4/tcp_tw_reuse)" != 1 ]]; then
+  echo "Runner port range or reuse was not applied." >&2
   exit 1
 fi
 # Docker's systemd cgroup driver works without root only inside user-UID.slice, which the trunk full-run
