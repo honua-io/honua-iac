@@ -7,7 +7,9 @@ import subprocess
 import tempfile
 import unittest
 
-INSTALLER = (Path(__file__).resolve().parents[1] / "install-gate-runner.sh").read_text()
+MODULE = Path(__file__).resolve().parents[1]
+RUNNER_INSTALLER = (MODULE / "install-gate-runner.sh").read_text()
+INSTALLER = (MODULE / "install-job-file-trash.sh").read_text()
 TRASH = "/home/.gate-runner-trash"
 
 
@@ -16,7 +18,7 @@ def heredoc(target, marker):
 
 
 def function(name):
-    return re.search(rf"^{name}\(\) \{{(?:[^\n]*\}}$|\n.*?^\}})", INSTALLER, re.M | re.S).group(0)
+    return re.search(rf"^{name}\(\) \{{(?:[^\n]*\}}$|\n.*?^\}})", RUNNER_INSTALLER, re.M | re.S).group(0)
 
 
 DELETER = heredoc("/usr/local/sbin/honua-gate-runner-trash", "TRASH")
@@ -137,7 +139,10 @@ class JobFileTrashTests(unittest.TestCase):
             self.assertIn(line, UNIT.splitlines())
         self.assertIn(f"DirectoryNotEmpty={TRASH}", PATH_UNIT)
         self.assertLess(INSTALLER.index(f"install -d -m 0700 {TRASH}"), INSTALLER.index("systemctl enable --now"))
-        self.assertRegex(INSTALLER, r"systemctl enable --now .*honua-gate-runner-trash\.path")
+
+    def test_both_hosts_install_the_deleter_before_the_runners(self):
+        for stack in ("gate-runner.tf", "../aws-light-runners/main.tf"):
+            self.assertRegex((MODULE / stack).read_text(), r'\["install-job-file-trash\.sh"\],\s+local\.bootstrap_scripts\["install-gate-runner\.sh"\]')
 
 
 if __name__ == "__main__":

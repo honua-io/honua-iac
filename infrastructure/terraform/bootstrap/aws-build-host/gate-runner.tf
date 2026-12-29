@@ -77,6 +77,7 @@ locals {
     "(umask 077 && cat > /etc/honua-gate-runner.json.new) <<'CONFIG'",
     jsonencode(local.gate_runner_host_config),
     "CONFIG",
+    local.bootstrap_scripts["install-job-file-trash.sh"],
     local.bootstrap_scripts["install-gate-runner.sh"]
   ])
   gated_build_bootstrap = join("\n", [

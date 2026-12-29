@@ -39,7 +39,7 @@ locals {
   }
   build_host = "${path.module}/../aws-build-host"
   # As in the build host: user data omits comments and indentation. ensure-dotnet-sdk.sh embeds Python and keeps its indentation.
-  bootstrap_scripts = { for name in ["ensure-dotnet-sdk.sh", "../shared/install-docker.sh", "install-build-tools.sh", "install-gate-runner.sh"] :
+  bootstrap_scripts = { for name in ["ensure-dotnet-sdk.sh", "../shared/install-docker.sh", "install-build-tools.sh", "install-job-file-trash.sh", "install-gate-runner.sh"] :
     name => replace(replace(replace(replace(file("${local.build_host}/${name}"), "/(?m)^([ \t]*# |Description=).*\n/", ""), "/(?m)^[ \t]*\n/", ""), name == "ensure-dotnet-sdk.sh" ? "/^$/" : "/(?m)^[ \t]+/", ""), " \\\n", " ")
   }
   overflow_toolchain = var.pre_pr_overflow == null ? "" : join("\n", [
@@ -54,6 +54,7 @@ locals {
     "apt_retry install -y git rsync python3 python3-venv unzip jq",
     local.overflow_toolchain,
     "(umask 077 && echo '${base64encode(jsonencode(local.runner_host_config))}' | base64 -d > /etc/honua-gate-runner.json.new)",
+    local.bootstrap_scripts["install-job-file-trash.sh"],
     local.bootstrap_scripts["install-gate-runner.sh"],
     var.pre_pr_overflow == null ? "" : join("\n", [
       "cat > /usr/local/bin/honua-pre-pr-admit <<'HONUA_OVERFLOW_ADMISSION'",
