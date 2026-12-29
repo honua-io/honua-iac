@@ -21,7 +21,7 @@ run "default_has_no_overflow_access" {
     error_message = "Overflow must be opt-in without changing the existing pool."
   }
   assert {
-    condition     = local.user_data_bytes <= 16384 && aws_launch_template.runners.user_data == base64gzip(local.runner_bootstrap) && startswith(aws_launch_template.runners.user_data, "H4sI")
+    condition     = local.user_data_bytes <= 15360 && aws_launch_template.runners.user_data == base64gzip(local.runner_bootstrap) && startswith(aws_launch_template.runners.user_data, "H4sI")
     error_message = "Default user data must fit the EC2 limit."
   }
 }
@@ -70,7 +70,7 @@ run "overflow_reserves_capacity_on_existing_spot_host" {
     error_message = "Overflow must reuse the single Spot host."
   }
   assert {
-    condition     = local.user_data_bytes <= 16384 && aws_launch_template.runners.user_data == base64gzip(local.runner_bootstrap) && startswith(aws_launch_template.runners.user_data, "H4sI")
+    condition     = local.user_data_bytes <= 15360 && aws_launch_template.runners.user_data == base64gzip(local.runner_bootstrap) && startswith(aws_launch_template.runners.user_data, "H4sI")
     error_message = "Overflow SDK and isolation bootstrap must fit the EC2 limit."
   }
 }

@@ -144,6 +144,8 @@ resource "aws_launch_template" "build" {
     tags          = local.tags
   }
   tags = local.tags
+  # A host that boots from this version reads the installers.
+  depends_on = [aws_ssm_parameter.installers, aws_iam_role_policy.gate_runner_host]
   lifecycle {
     ignore_changes = [image_id]
     precondition {

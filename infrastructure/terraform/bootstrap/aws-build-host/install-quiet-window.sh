@@ -73,6 +73,8 @@ OnCalendar=
 OnCalendar=*-*-* 13:05:00 UTC
 RandomizedDelaySec=0
 DROPIN
-rm -f /run/honua-quiet-window.hold
+# Earlier versions drained the runners every day.
+systemctl disable --now honua-quiet-window-{drain,resume}.timer honua-quiet-window-boot.service 2>/dev/null || true
+rm -f /etc/systemd/system/honua-quiet-window-* /run/honua-quiet-window.hold
 systemctl daemon-reload
 systemctl restart apt-daily-upgrade.timer

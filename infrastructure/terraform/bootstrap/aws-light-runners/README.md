@@ -120,6 +120,7 @@ its admission channel alive until execution and copy-back have completed.
 
 ### Deployment and proof
 
+The installers are shared with the build host stack, so a change to them there changes this launch template too.
 Every apply that changes the launch template starts a rolling instance refresh
 with zero minimum healthy percentage and 100 percent maximum, so the
 replacement uses the same single-host allocation and boot-time changes (the

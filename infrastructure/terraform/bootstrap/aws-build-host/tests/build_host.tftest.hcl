@@ -149,11 +149,15 @@ run "gate_runner_enabled" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
+    condition     = aws_ssm_parameter.installers[0].insecure_value == base64gzip(local.installers) && length(base64gzip(local.installers)) <= 8192 && aws_ssm_parameter.installers[0].tier == "Advanced" && strcontains(local.fetch_installers, "--name ${aws_ssm_parameter.installers[0].name} ") && strcontains(local.fetch_installers, sha256(local.installers))
+    error_message = "The host must fetch exactly the published installers and check them against the launch template's checksum."
+  }
+  assert {
     condition     = alltrue([for runner in local.build_host_runners : runner.memory_max_gib == 16 && runner.cpu_quota_percent == 600 if runner.pool == "gate"])
     error_message = "Gate runner parent slices must allow 16 GiB while retaining six-vCPU ceilings."
   }
   assert {
-    condition     = aws_launch_template.build.user_data == base64gzip(local.build_host_bootstrap) && startswith(aws_launch_template.build.user_data, "H4sI") && endswith(local.build_host_bootstrap, local.gated_build_bootstrap) && local.gated_build_bootstrap == join("\n", [local.bootstrap_scripts["install-idle-stop.sh"], local.bootstrap_scripts["../shared/install-docker.sh"], local.sdk_installer_bootstrap, local.bootstrap_scripts["install-build-tools.sh"], local.gate_runner_bootstrap, local.bootstrap_scripts["install-nuget-fallback.sh"], local.bootstrap_scripts["install-managed-artifact-store.sh"], local.bootstrap_scripts["install-quiet-window.sh"]]) && strcontains(local.bootstrap_scripts["install-quiet-window.sh"], "ConditionPathExists=!/run/honua-quiet-window.hold") && strcontains(local.bootstrap_scripts["install-managed-artifact-store.sh"], "unit=honua-managed-artifact-prune") && strcontains(local.gate_runner_bootstrap, "\"pools\":${jsonencode(local.gate_runner_pools)}") && endswith(local.gate_runner_bootstrap, local.bootstrap_scripts["install-gate-runner.sh"]) && !strcontains(local.build_host_bootstrap, "\n# ") && strcontains(local.bootstrap_scripts["install-gate-runner.sh"], "honua-gate-user@") && local.bootstrap_scripts["install-gate-runner.sh"] != file("install-gate-runner.sh")
+    condition     = aws_launch_template.build.user_data == base64gzip(local.build_host_bootstrap) && startswith(aws_launch_template.build.user_data, "H4sI") && endswith(local.build_host_bootstrap, local.gated_build_bootstrap) && local.gated_build_bootstrap == join("\n", [local.bootstrap_scripts["install-idle-stop.sh"], local.bootstrap_scripts["../shared/install-docker.sh"], local.sdk_installer_bootstrap, local.bootstrap_scripts["install-build-tools.sh"], local.gate_runner_bootstrap, local.fetch_installers]) && local.installers == join("\n", [local.bootstrap_scripts["install-nuget-fallback.sh"], local.bootstrap_scripts["install-managed-artifact-store.sh"], local.bootstrap_scripts["install-quiet-window.sh"]]) && strcontains(local.bootstrap_scripts["install-quiet-window.sh"], "ConditionPathExists=!/run/honua-quiet-window.hold") && strcontains(local.bootstrap_scripts["install-managed-artifact-store.sh"], "unit=honua-managed-artifact-prune") && strcontains(local.gate_runner_bootstrap, jsonencode(local.gate_runner_host_config)) && endswith(local.gate_runner_bootstrap, local.bootstrap_scripts["install-gate-runner.sh"]) && !strcontains(local.build_host_bootstrap, "\n# ") && strcontains(local.bootstrap_scripts["install-gate-runner.sh"], "honua-gate-user@") && local.bootstrap_scripts["install-gate-runner.sh"] != file("install-gate-runner.sh")
     error_message = "The enabled host must install the runner services with their configuration."
   }
   assert {
@@ -161,7 +165,7 @@ run "gate_runner_enabled" {
     error_message = "The memory limits must fit a 247 GiB host and the disk floor must cover many concurrent jobs."
   }
   assert {
-    condition     = local.user_data_bytes <= 16384
+    condition     = local.user_data_bytes <= 15360
     error_message = "EC2 user data must stay within 16 KiB."
   }
   assert {
@@ -177,7 +181,7 @@ run "gate_runner_enabled" {
     error_message = "The wake role may read only the build host's heartbeat and the light pool's heartbeat."
   }
   assert {
-    condition     = toset([for statement in jsondecode(aws_iam_role_policy.gate_runner_host[0].policy).Statement : "${statement.Action}=${statement.Resource}"]) == toset(["ssm:GetParameter=${aws_ssm_parameter.gate_runner_app[0].arn}", "ssm:PutParameter=${aws_ssm_parameter.gate_runner_heartbeat[0].arn}"])
+    condition     = toset([for statement in jsondecode(aws_iam_role_policy.gate_runner_host[0].policy).Statement : "${statement.Action}=${statement.Resource}"]) == toset(["ssm:GetParameter=${aws_ssm_parameter.gate_runner_app[0].arn}", "ssm:GetParameter=arn:aws:ssm:*:*:parameter/${local.name}/gate-runner/installers-*", "ssm:PutParameter=${aws_ssm_parameter.gate_runner_heartbeat[0].arn}"])
     error_message = "The host may only read the App credential and write its heartbeat."
   }
   assert {
@@ -204,7 +208,7 @@ run "maximum_runner_pool_fits_user_data" {
     trunk_full_runner_memory_max_gib    = 17
   }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 48 && local.user_data_bytes <= 16384
+    condition     = local.gate_runner_host_config.runner_count == 48 && local.user_data_bytes <= 15360
     error_message = "The maximum supported runner pool must fit EC2's 16 KiB user-data limit."
   }
 }
@@ -251,7 +255,7 @@ run "heavy_runners_follow_the_gate_runners" {
     error_message = "Heavy runners join only the honua-heavy group and label with eight vCPUs and 16 GiB each."
   }
   assert {
-    condition     = local.user_data_bytes <= 16384
+    condition     = local.user_data_bytes <= 15360
     error_message = "EC2 user data must stay within 16 KiB."
   }
 }
@@ -274,15 +278,6 @@ run "every_heavy_runner_can_start" {
   assert {
     condition     = length(local.gate_runner_host_config.disabled_runners) == 0
     error_message = "A started count of the whole pool must disable nothing."
-  }
-}
-
-run "the_host_expands_the_pools_in_runner_order" {
-  command = apply
-  variables { gate_runner_enabled = true }
-  assert {
-    condition     = jsonencode(flatten([for pool in local.gate_runner_pools : [for _ in range(pool.count) : { for key, value in pool : key => value if key != "count" }]])) == jsonencode(local.build_host_runners)
-    error_message = "One entry per pool must expand to the numbered runner list."
   }
 }
 
@@ -372,7 +367,7 @@ run "gate_runner_trust_follows_configured_repository" {
     gate_runner_repository = "example/another-server"
   }
   assert {
-    condition     = local.user_data_bytes <= 16384
+    condition     = local.user_data_bytes <= 15360
     error_message = "EC2 user data must stay within 16 KiB."
   }
   assert {
@@ -385,7 +380,7 @@ run "oversized_user_data_is_rejected_before_apply" {
   command = plan
   variables {
     gate_runner_enabled    = true
-    gate_runner_repository = "${join("", [for index in range(12) : sha512(index)])}/server"
+    gate_runner_repository = "${join("", [for index in range(60) : sha512(index)])}/server"
   }
   expect_failures = [aws_launch_template.build]
 }

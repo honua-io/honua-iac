@@ -50,7 +50,7 @@ printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] 
 # Runner-enabled hosts need Node 24 for the managed artifact action's npm dependencies.
 curl -fsSL --retry 5 --retry-all-errors https://deb.nodesource.com/setup_24.x | bash -
 apt_retry update
-apt_retry install -y acl gh nodejs zip zstd xz-utils locales tzdata powershell uidmap slirp4netns dbus-user-session docker-ce-rootless-extras python3-pip python3-yaml
+apt_retry install -y "${packages[@]}"
 
 # Ubuntu 24.04 confines unprivileged user namespaces; rootless Docker needs this exception.
 cat > /etc/apparmor.d/usr.bin.rootlesskit <<'APPARMOR'
@@ -65,17 +65,32 @@ APPARMOR
 apparmor_parser -r /etc/apparmor.d/usr.bin.rootlesskit
 chmod 0750 /home/ubuntu
 
-runner_archive=/tmp/actions-runner.tar.gz
-curl -fsSL --retry 5 --retry-all-errors -o "$runner_archive" \
-  "https://github.com/actions/runner/releases/download/v$(gate runner_version)/actions-runner-linux-x64-$(gate runner_version).tar.gz"
-echo "$(gate runner_sha256)  ${runner_archive}" | sha256sum --check --strict
-install -d -m 0755 /opt/actions-runner
-tar -xzf "$runner_archive" -C /opt/actions-runner
-/opt/actions-runner/bin/installdependencies.sh
 }
-if [[ "$(/opt/actions-runner/bin/Runner.Listener --version 2>/dev/null)" != "$(gate runner_version)" ]]; then
+packages=(acl gh nodejs zip zstd xz-utils locales tzdata powershell uidmap slirp4netns dbus-user-session docker-ce-rootless-extras
+  python3-pip python3-yaml)
+if ! dpkg-query -W "${packages[@]}" > /dev/null 2>&1 || [[ ! -e /snap/bin/aws || ! -f /etc/apparmor.d/usr.bin.rootlesskit ]]; then
   install_prerequisites
 fi
+
+# Every job starts from this package, so root installs and owns it. Each version has its own directory, complete
+# once it has its name, because running jobs use the version they started with.
+runner_package="/opt/honua-actions-runner/$(gate runner_version)"
+install_runner_package() {
+  local staging
+  staging="$(mktemp -d /opt/honua-actions-runner/.new.XXXXXX)"
+  curl -fsSL --retry 5 --retry-all-errors -o "${staging}/package.tar.gz" \
+    "https://github.com/actions/runner/releases/download/v$(gate runner_version)/actions-runner-linux-x64-$(gate runner_version).tar.gz"
+  echo "$(gate runner_sha256)  ${staging}/package.tar.gz" | sha256sum --check --strict
+  install -d -m 0755 "${staging}/package"
+  tar --no-same-owner -xzf "${staging}/package.tar.gz" -C "${staging}/package"
+  "${staging}/package/bin/installdependencies.sh"
+  mv -T "${staging}/package" "$runner_package"
+  rm -rf "$staging"
+}
+install -d -m 0755 /opt/honua-actions-runner
+[[ -d "$runner_package" ]] || install_runner_package
+ln -sfn "$runner_package" /opt/honua-actions-runner/current.new
+mv -fT /opt/honua-actions-runner/current.new /opt/honua-actions-runner/current
 
 # Replaced atomically, like the registration script below: between jobs a runner may be running it.
 cat > /usr/local/bin/honua-gate-dockerd.new <<'DOCKERD'
@@ -277,21 +292,26 @@ end_previous_job() {
 
 free_gib() { df -BG --output=avail / | tail -1 | tr -dc 0-9; }
 
-# Deleting a job's files can take minutes when several jobs end together, so they are renamed away and
-# honua-gate-runner-trash.service deletes them. Below the disk floor the runner waits for its own delete.
+# Jobs that end together would slow each other's deletes for minutes, so the home is renamed away in one step
+# and honua-gate-runner-trash.service deletes it. Below the disk floor the runner waits for its own delete.
 empty_home() {
-  (( $(free_gib) >= $(setting min_free_disk_gib) )) &&
-    find "$home" -mindepth 1 -maxdepth 1 -exec mv -t "$(mktemp -d /home/.gate-runner-trash/XXXXXX)" {} + ||
-    find "$home" -mindepth 1 -delete
+  if [[ -n "$(ls -A "$home" 2>/dev/null)" ]]; then
+    { (( $(free_gib) >= $(setting min_free_disk_gib) )) &&
+      mv -T "$home" "/home/.gate-runner-trash/${index}-$(date +%s%N)"; } ||
+      find "$home" -mindepth 1 -delete
+  fi
+  install -d -o "$user" -g "$user" -m 0700 "$home"
 }
 
 restore_pristine_home() {
+  local package
+  package="$(readlink -e /opt/honua-actions-runner/current)"
   empty_home
   rsync -a --chown="${user}:${user}" "/var/lib/honua-gate-runner/home-${index}/" "${home}/"
   install -d -o "$user" -g "$user" -m 0700 "${home}/.cache/tmp"
-  # The bundled Node.js versions are nearly 90% of the runner and never change: share them, root-owned.
-  rsync -a --exclude=/externals --chown="${user}:${user}" /opt/actions-runner/ "${home}/runner/"
-  ln -s /opt/actions-runner/externals "${home}/runner/"
+  # The bundled Node.js versions are nearly 90% of the package, and jobs only read them: link to them.
+  rsync -a --exclude=/externals --chown="${user}:${user}" "${package}/" "${home}/runner/"
+  ln -s "${package}/externals" "${home}/runner/"
   systemctl start "honua-gate-user@${index}.service"
   for _ in $(seq 1 60); do
     [[ -S "/run/user/${uid}/docker.sock" ]] && return 0
@@ -491,7 +511,8 @@ heavy_idle="$(heavy_idle_count)"
   --type String --overwrite --value \
   "$(jq -cn --arg instance "$instance" --argjson at "$(date +%s)" --argjson idle "$idle" \
     --argjson heavy_idle "$heavy_idle" --argjson trunk_full_idle "$(pool_idle_count trunk-full)" \
-    '{instance: $instance, at: $at, idle: $idle, heavy: {version: 1, idle: $heavy_idle},
+    --argjson homes_waiting "$(find /home/.gate-runner-trash -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)" \
+    '{instance: $instance, at: $at, idle: $idle, homes_waiting: $homes_waiting, heavy: {version: 1, idle: $heavy_idle},
       trunk_full: {version: 1, idle: $trunk_full_idle}}')" > /dev/null
 HEARTBEAT
 chmod 0700 /usr/local/sbin/honua-gate-runner-prepare /usr/local/sbin/honua-gate-runner-heartbeat
@@ -604,28 +625,49 @@ AccuracySec=5s
 WantedBy=timers.target
 TIMER
 
-# Deletes one job's files at a time, behind everything else. The path unit starts it while the directory has
-# entries, also after a crash or a reboot; the pause keeps a delete that fails from repeating at once.
+# The path unit starts the deleter while homes wait, also after a crash or a reboot. One runs at a time: this
+# disk has no I/O scheduler, so a priority setting would have no effect.
+install -d -m 0700 /home/.gate-runner-trash
+cat > /usr/local/sbin/honua-gate-runner-trash <<'TRASH'
+#!/bin/bash
+set -uo pipefail
+trash=/home/.gate-runner-trash
+waiting="$(find "$trash" -mindepth 1 -maxdepth 1 | wc -l)"
+(( waiting <= 12 )) || echo "<4>${waiting} homes of finished jobs wait for deletion."
+status=0
+for home in "$trash"/*; do
+  SECONDS=0
+  rm -rf --one-file-system "$home" || status=1
+  echo "Deleted ${home##*/} in ${SECONDS} s; ${waiting} were waiting."
+done
+# A home that cannot be deleted must not restart this in a tight loop.
+sleep 2
+exit "$status"
+TRASH
+chmod 0700 /usr/local/sbin/honua-gate-runner-trash
+
 cat > /etc/systemd/system/honua-gate-runner-trash.service <<'SERVICE'
 [Unit]
-Description=Delete the files of finished jobs
+Description=Delete the homes of finished jobs
 StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
-Nice=19
-IOSchedulingClass=idle
-ExecStart=/bin/sh -c 'rm -rf --one-file-system /home/.gate-runner-trash/*; sleep 2'
+ExecStart=/usr/local/sbin/honua-gate-runner-trash
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/home/.gate-runner-trash
+PrivateNetwork=yes
+RestrictNamespaces=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_FOWNER
 SERVICE
 
 cat > /etc/systemd/system/honua-gate-runner-trash.path <<'SERVICE'
 [Unit]
-Description=Watch for files of finished jobs
+Description=Watch for homes of finished jobs
 
 [Path]
 DirectoryNotEmpty=/home/.gate-runner-trash
-MakeDirectory=yes
-DirectoryMode=0700
 
 [Install]
 WantedBy=multi-user.target
@@ -750,8 +792,6 @@ for index in $(seq 1 "$(gate runner_count)"); do
   fi
 done
 systemctl daemon-reload
-# A job must not change the runner that other accounts copy.
-chown -R root:root /opt/actions-runner
 systemctl enable --now honua-gate-runner-heartbeat.timer honua-gate-runner-spot-notice.timer honua-gate-runner-trash.path
 for index in $(seq 1 "$(gate runner_count)"); do
   if jq -e --argjson index "$index" '.disabled_runners // [] | any(. == $index)' "$gate_config" > /dev/null; then

@@ -311,14 +311,20 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
 - **Workspace cleanup.** When a job ends, the service stops the account's rootless
   Docker and empties its home, including `runner/_work`, images and volumes. The
   next start restores the pristine home before registering again.
-  - Emptying is a rename into `/home/.gate-runner-trash`. `honua-gate-runner-trash.path` starts one low-priority
-    deleter while that directory has entries, also after a crash or reboot. Ten jobs that end together
+  - Emptying renames the home into `/home/.gate-runner-trash` in one step. `honua-gate-runner-trash.path` starts
+    the deleter while homes wait, also after a crash or reboot. Ten jobs that end together
     once kept their runners away for up to eleven minutes, because all deleted at the same time.
-  - Below the disk floor a runner deletes its own files before it goes on, so waiting files cannot fill the disk.
-  - `runner/externals` (600 of the runner's 683 MB) is a link to the root-owned copy in `/opt/actions-runner`.
+  - One deleter runs at a time. Measured on the busy host, it deletes a 12 GiB home in 5 to 6 seconds; 386 jobs
+    ended in the busiest hour. The disk has no I/O scheduler, so an I/O priority would have no effect.
+  - Below the disk floor a runner deletes its own home before it goes on, so waiting homes cannot fill the disk.
+  - The deleter logs every home, and a warning above 12 waiting ones: `journalctl -u honua-gate-runner-trash`. The
+    heartbeat reports them as `homes_waiting`. Nothing sends an alert on either yet.
+- **Runner package.** Root owns it, in `/opt/honua-actions-runner/<version>`, installed from the checksum-verified archive.
+  Jobs link to its `externals` (600 of 683 MB) and copy the rest. A new version gets its own directory, so
+  running jobs keep theirs; delete the old one after the last such job.
 - **Disk guard.** Lane builds share the root volume. A runner registers for its next
   job only while at least `runner_min_free_disk_gib` (default 150) is free, because all runners can
-  pass the check together and one job has used 43 GiB. Files waiting for deletion count as used. Each runner's home, with its work directory
+  pass the check together and one job has used 43 GiB. Homes waiting for deletion count as used. Each runner's home, with its work directory
   and Docker layers, is emptied after its job. `remote-run` removes build output of idle lane
   checkouts below 150 GiB until 200 GiB is free. A runner
   retries every few seconds otherwise.
@@ -335,7 +341,10 @@ running jobs. When a change gives a running runner's number to another pool, the
 refuses until the runners are drained: run `sudo honua-quiet-window drain` (running jobs finish;
 no new ones start), wait for `busy=0` in `/run/honua-quiet-window`, converge, then run
 `sudo honua-quiet-window resume`. Runner-enabled user data uses cloud-init’s native gzip decoding for Docker,
-build tools, and runner setup together to stay below EC2's 16 KiB limit (16,310 of 16,384 bytes in the largest tested configuration); the configuration therefore has one entry per pool, which the host expands; full-line `# `
+build tools, and runner setup together to stay below EC2's 16 KiB limit (13,881 of 16,384 bytes in the largest tested
+configuration; the tests refuse more than 15,360). The NuGet, artifact store and quiet-window installers come from the SSM parameter
+`gate-runner/installers-<hash>`, whose checksum the user data pins. An apply that changes them deletes the previous
+parameter, so an older launch template version no longer boots. Full-line `# `
 comments, unit descriptions, line continuations and, except in the two scripts that embed Python, indentation
 are also dropped from the embedded scripts (the files keep them), so do not add
 indentation-sensitive text to the others. Extract only the runner section
@@ -349,7 +358,7 @@ aws ec2 describe-launch-template-versions --region "$BUILD_REGION" \
     --query 'AutoScalingGroups[0].MixedInstancesPolicy.LaunchTemplate.LaunchTemplateSpecification.LaunchTemplateName' --output text)" \
   --versions '$Latest' --query 'LaunchTemplateVersions[0].LaunchTemplateData.UserData' --output text |
   base64 -d | gunzip |
-  sed -n '/^(umask 077 && jq .*honua-gate-runner.json.new)/,$p' > runner-bootstrap.sh
+  sed -n '/^(umask 077 && cat > \/etc\/honua-gate-runner.json.new)/,$p' > runner-bootstrap.sh
 ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -euo pipefail; source /dev/stdin"' < runner-bootstrap.sh
 ```
 
