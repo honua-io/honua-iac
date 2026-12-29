@@ -311,9 +311,14 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
 - **Workspace cleanup.** When a job ends, the service stops the account's rootless
   Docker and empties its home, including `runner/_work`, images and volumes. The
   next start restores the pristine home before registering again.
+  - Emptying is a rename into `/home/.gate-runner-trash`. `honua-gate-runner-trash.path` starts one low-priority
+    deleter while that directory has entries, also after a crash or reboot. Ten jobs that end together
+    once kept their runners away for up to eleven minutes, because all deleted at the same time.
+  - Below the disk floor a runner deletes its own files before it goes on, so waiting files cannot fill the disk.
+  - `runner/externals` (600 of the runner's 683 MB) is a link to the root-owned copy in `/opt/actions-runner`.
 - **Disk guard.** Lane builds share the root volume. A runner registers for its next
   job only while at least `runner_min_free_disk_gib` (default 150) is free, because all runners can
-  pass the check together and one job has used 43 GiB. Each runner's home, with its work directory
+  pass the check together and one job has used 43 GiB. Files waiting for deletion count as used. Each runner's home, with its work directory
   and Docker layers, is emptied after its job. `remote-run` removes build output of idle lane
   checkouts below 150 GiB until 200 GiB is free. A runner
   retries every few seconds otherwise.
@@ -330,7 +335,7 @@ running jobs. When a change gives a running runner's number to another pool, the
 refuses until the runners are drained: run `sudo honua-quiet-window drain` (running jobs finish;
 no new ones start), wait for `busy=0` in `/run/honua-quiet-window`, converge, then run
 `sudo honua-quiet-window resume`. Runner-enabled user data uses cloud-init’s native gzip decoding for Docker,
-build tools, and runner setup together to stay below EC2's 16 KiB limit (16,345 of 16,384 bytes in the largest tested configuration); full-line `# `
+build tools, and runner setup together to stay below EC2's 16 KiB limit (16,310 of 16,384 bytes in the largest tested configuration); the configuration therefore has one entry per pool, which the host expands; full-line `# `
 comments, unit descriptions, line continuations and, except in the two scripts that embed Python, indentation
 are also dropped from the embedded scripts (the files keep them), so do not add
 indentation-sensitive text to the others. Extract only the runner section
@@ -344,15 +349,11 @@ aws ec2 describe-launch-template-versions --region "$BUILD_REGION" \
     --query 'AutoScalingGroups[0].MixedInstancesPolicy.LaunchTemplate.LaunchTemplateSpecification.LaunchTemplateName' --output text)" \
   --versions '$Latest' --query 'LaunchTemplateVersions[0].LaunchTemplateData.UserData' --output text |
   base64 -d | gunzip |
-  sed -n '/^(umask 077 && cat > \/etc\/honua-gate-runner.json.new)/,$p' > runner-bootstrap.sh
+  sed -n '/^(umask 077 && jq .*honua-gate-runner.json.new)/,$p' > runner-bootstrap.sh
 ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -euo pipefail; source /dev/stdin"' < runner-bootstrap.sh
 ```
 
 ### Rollout of the 43-runner layout
-
-**Do steps 3 to 6 entirely outside 11:55-13:20 UTC until the host has converged once.** The previous
-installer left a daily timer on the host: it drains at 12:00 UTC, and at 13:15 UTC it removes the hold and
-starts every runner, also in the middle of a drain or convergence. The convergence removes that timer.
 
 1. **Plan and apply.** `root_volume_gib` must match the volume the launch template already has (2000), or
    the next host gets a smaller disk. Expect 0 to add, 5 to change, 0 to destroy: launch template,
@@ -361,7 +362,7 @@ starts every runner, also in the middle of a drain or convergence. The convergen
    out. Lane memory that cannot be reclaimed must be far below 72 GiB:
    `grep -E '^(anon|shmem) ' /sys/fs/cgroup/user.slice/user-1000.slice/memory.stat`.
 3. **Drain.** Pause lane builds, wait for any trunk full run to end, then run
-   `sudo honua-quiet-window drain` until `busy=0`. The previous installer's drain waits only 20 minutes: repeat it.
+   `sudo honua-quiet-window drain` until `busy=0`.
 4. **Converge** with the command above. It removes the hold and starts no runner. The command skips the
    idle-stop script, which also stops abandoned lane commands. Install it from the same user data:
    `sed -n '/^cat > \/usr\/local\/sbin\/honua-build-host-idle-stop/,/^systemctl enable --now honua-build-host-idle-stop.timer/p'`.

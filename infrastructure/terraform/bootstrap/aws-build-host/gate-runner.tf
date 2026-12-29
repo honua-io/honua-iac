@@ -73,9 +73,12 @@ locals {
     heartbeat_parameter      = "/${local.name}/gate-runner/heartbeat"
   }
   # Rerunning this on a provisioned host converges it without a replacement (see the README).
+  # User data has room for one entry per pool, not per runner; the host expands them.
+  gate_runner_pools = [for pool in distinct(local.build_host_runners) :
+  merge(pool, { count = length([for runner in local.build_host_runners : runner if runner.pool == pool.pool]) })]
   gate_runner_bootstrap = join("\n", [
-    "(umask 077 && cat > /etc/honua-gate-runner.json.new) <<'CONFIG'",
-    jsonencode(local.gate_runner_host_config),
+    "(umask 077 && jq '.runners = [.pools[] | range(.count) as $_ | del(.count)] | del(.pools)' > /etc/honua-gate-runner.json.new) <<'CONFIG'",
+    jsonencode(merge({ for key, value in local.gate_runner_host_config : key => value if key != "runners" }, { pools = local.gate_runner_pools })),
     "CONFIG",
     local.bootstrap_scripts["install-gate-runner.sh"]
   ])

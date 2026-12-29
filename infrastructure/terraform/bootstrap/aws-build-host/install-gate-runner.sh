@@ -275,12 +275,23 @@ end_previous_job() {
     \( -uid "+$((sub_start - 1))" -uid "-$((sub_start + sub_count))" \) \) -delete 2>/dev/null || true
 }
 
+free_gib() { df -BG --output=avail / | tail -1 | tr -dc 0-9; }
+
+# Deleting a job's files can take minutes when several jobs end together, so they are renamed away and
+# honua-gate-runner-trash.service deletes them. Below the disk floor the runner waits for its own delete.
+empty_home() {
+  (( $(free_gib) >= $(setting min_free_disk_gib) )) &&
+    find "$home" -mindepth 1 -maxdepth 1 -exec mv -t "$(mktemp -d /home/.gate-runner-trash/XXXXXX)" {} + ||
+    find "$home" -mindepth 1 -delete
+}
+
 restore_pristine_home() {
-  find "$home" -mindepth 1 -delete
+  empty_home
   rsync -a --chown="${user}:${user}" "/var/lib/honua-gate-runner/home-${index}/" "${home}/"
   install -d -o "$user" -g "$user" -m 0700 "${home}/.cache/tmp"
-  cp -a /opt/actions-runner "${home}/runner"
-  chown -R "${user}:${user}" "${home}/runner"
+  # The bundled Node.js versions are nearly 90% of the runner and never change: share them, root-owned.
+  rsync -a --exclude=/externals --chown="${user}:${user}" /opt/actions-runner/ "${home}/runner/"
+  ln -s /opt/actions-runner/externals "${home}/runner/"
   systemctl start "honua-gate-user@${index}.service"
   for _ in $(seq 1 60); do
     [[ -S "/run/user/${uid}/docker.sock" ]] && return 0
@@ -298,10 +309,9 @@ block_instance_metadata() {
 }
 
 require_free_disk() {
-  local free_gib
-  free_gib="$(df -BG --output=avail / | tail -1 | tr -dc 0-9)"
-  if (( free_gib < $(setting min_free_disk_gib) )); then
-    echo "Only ${free_gib} GiB free; runner ${index} waits for disk before taking a job." >&2
+  # Files waiting for deletion still count as used.
+  if (( $(free_gib) < $(setting min_free_disk_gib) )); then
+    echo "Only $(free_gib) GiB free; runner ${index} waits for disk before taking a job." >&2
     return 1
   fi
 }
@@ -313,7 +323,7 @@ check_prerequisites() {
 }
 
 end_previous_job
-[[ "${2:-}" != --clean ]] || { find "$home" -mindepth 1 -delete; exit 0; }
+[[ "${2:-}" != --clean ]] || { empty_home; exit 0; }
 [[ ! -e /run/honua-gate-runner-draining ]] || exit 1
 require_free_disk
 restore_pristine_home
@@ -594,6 +604,33 @@ AccuracySec=5s
 WantedBy=timers.target
 TIMER
 
+# Deletes one job's files at a time, behind everything else. The path unit starts it while the directory has
+# entries, also after a crash or a reboot; the pause keeps a delete that fails from repeating at once.
+cat > /etc/systemd/system/honua-gate-runner-trash.service <<'SERVICE'
+[Unit]
+Description=Delete the files of finished jobs
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/bin/sh -c 'rm -rf --one-file-system /home/.gate-runner-trash/*; sleep 2'
+SERVICE
+
+cat > /etc/systemd/system/honua-gate-runner-trash.path <<'SERVICE'
+[Unit]
+Description=Watch for files of finished jobs
+
+[Path]
+DirectoryNotEmpty=/home/.gate-runner-trash
+MakeDirectory=yes
+DirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target
+SERVICE
+
 # A lingering user@ under logind stalls every new login for 25 s after each per-job stop,
 # so each runner's user manager is a plain system service instead.
 cat > /etc/systemd/system/honua-gate-user@.service <<'SERVICE'
@@ -713,7 +750,9 @@ for index in $(seq 1 "$(gate runner_count)"); do
   fi
 done
 systemctl daemon-reload
-systemctl enable --now honua-gate-runner-heartbeat.timer honua-gate-runner-spot-notice.timer
+# A job must not change the runner that other accounts copy.
+chown -R root:root /opt/actions-runner
+systemctl enable --now honua-gate-runner-heartbeat.timer honua-gate-runner-spot-notice.timer honua-gate-runner-trash.path
 for index in $(seq 1 "$(gate runner_count)"); do
   if jq -e --argjson index "$index" '.disabled_runners // [] | any(. == $index)' "$gate_config" > /dev/null; then
     systemctl disable "honua-gate-runner@${index}.service"

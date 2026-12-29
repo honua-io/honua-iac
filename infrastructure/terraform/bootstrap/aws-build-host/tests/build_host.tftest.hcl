@@ -153,7 +153,7 @@ run "gate_runner_enabled" {
     error_message = "Gate runner parent slices must allow 16 GiB while retaining six-vCPU ceilings."
   }
   assert {
-    condition     = aws_launch_template.build.user_data == base64gzip(local.build_host_bootstrap) && startswith(aws_launch_template.build.user_data, "H4sI") && endswith(local.build_host_bootstrap, local.gated_build_bootstrap) && local.gated_build_bootstrap == join("\n", [local.bootstrap_scripts["install-idle-stop.sh"], local.bootstrap_scripts["../shared/install-docker.sh"], local.sdk_installer_bootstrap, local.bootstrap_scripts["install-build-tools.sh"], local.gate_runner_bootstrap, local.bootstrap_scripts["install-nuget-fallback.sh"], local.bootstrap_scripts["install-managed-artifact-store.sh"], local.bootstrap_scripts["install-quiet-window.sh"]]) && strcontains(local.bootstrap_scripts["install-quiet-window.sh"], "ConditionPathExists=!/run/honua-quiet-window.hold") && strcontains(local.bootstrap_scripts["install-managed-artifact-store.sh"], "unit=honua-managed-artifact-prune") && strcontains(local.gate_runner_bootstrap, jsonencode(local.gate_runner_host_config)) && endswith(local.gate_runner_bootstrap, local.bootstrap_scripts["install-gate-runner.sh"]) && !strcontains(local.build_host_bootstrap, "\n# ") && strcontains(local.bootstrap_scripts["install-gate-runner.sh"], "honua-gate-user@") && local.bootstrap_scripts["install-gate-runner.sh"] != file("install-gate-runner.sh")
+    condition     = aws_launch_template.build.user_data == base64gzip(local.build_host_bootstrap) && startswith(aws_launch_template.build.user_data, "H4sI") && endswith(local.build_host_bootstrap, local.gated_build_bootstrap) && local.gated_build_bootstrap == join("\n", [local.bootstrap_scripts["install-idle-stop.sh"], local.bootstrap_scripts["../shared/install-docker.sh"], local.sdk_installer_bootstrap, local.bootstrap_scripts["install-build-tools.sh"], local.gate_runner_bootstrap, local.bootstrap_scripts["install-nuget-fallback.sh"], local.bootstrap_scripts["install-managed-artifact-store.sh"], local.bootstrap_scripts["install-quiet-window.sh"]]) && strcontains(local.bootstrap_scripts["install-quiet-window.sh"], "ConditionPathExists=!/run/honua-quiet-window.hold") && strcontains(local.bootstrap_scripts["install-managed-artifact-store.sh"], "unit=honua-managed-artifact-prune") && strcontains(local.gate_runner_bootstrap, "\"pools\":${jsonencode(local.gate_runner_pools)}") && endswith(local.gate_runner_bootstrap, local.bootstrap_scripts["install-gate-runner.sh"]) && !strcontains(local.build_host_bootstrap, "\n# ") && strcontains(local.bootstrap_scripts["install-gate-runner.sh"], "honua-gate-user@") && local.bootstrap_scripts["install-gate-runner.sh"] != file("install-gate-runner.sh")
     error_message = "The enabled host must install the runner services with their configuration."
   }
   assert {
@@ -274,6 +274,15 @@ run "every_heavy_runner_can_start" {
   assert {
     condition     = length(local.gate_runner_host_config.disabled_runners) == 0
     error_message = "A started count of the whole pool must disable nothing."
+  }
+}
+
+run "the_host_expands_the_pools_in_runner_order" {
+  command = apply
+  variables { gate_runner_enabled = true }
+  assert {
+    condition     = jsonencode(flatten([for pool in local.gate_runner_pools : [for _ in range(pool.count) : { for key, value in pool : key => value if key != "count" }]])) == jsonencode(local.build_host_runners)
+    error_message = "One entry per pool must expand to the numbered runner list."
   }
 }
 
