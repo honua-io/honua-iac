@@ -126,6 +126,9 @@ group `honua-server-gate`, which only `gate_runner_repository` can use.
   overlaps this pool; the host sysctl is never changed. Explicit fixed port
   publications and other host listeners still require separate coordination.
   The assignment lives in both the new account and its pristine reset template.
+- **Port reuse.** Docker's proxy opens a connection from the runner's 512 ports for every client of a published port, and
+  a closed one would hold its port for 60 seconds. Shards open up to 480 database connections a minute, so each runner's
+  namespace sets `net.ipv4.tcp_tw_reuse=1` (loopback and bridge), and its Docker does not start without it.
   Updating the bootstrap source does not change existing hosts: activation needs
   a separately approved maintenance rollout and a concurrent two-runner service
   container canary before retrying blocked jobs.
@@ -330,7 +333,7 @@ running jobs. When a change gives a running runner's number to another pool, the
 refuses until the runners are drained: run `sudo honua-quiet-window drain` (running jobs finish;
 no new ones start), wait for `busy=0` in `/run/honua-quiet-window`, converge, then run
 `sudo honua-quiet-window resume`. Runner-enabled user data uses cloud-init’s native gzip decoding for Docker,
-build tools, and runner setup together to stay below EC2's 16 KiB limit (16,345 of 16,384 bytes in the largest tested configuration); full-line `# `
+build tools, and runner setup together to stay below EC2's 16 KiB limit (16,375 of 16,384 bytes in the largest tested configuration); full-line `# `
 comments, unit descriptions, line continuations and, except in the two scripts that embed Python, indentation
 are also dropped from the embedded scripts (the files keep them), so do not add
 indentation-sensitive text to the others. Extract only the runner section
