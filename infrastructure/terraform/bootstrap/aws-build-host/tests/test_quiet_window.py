@@ -34,11 +34,11 @@ esac'''
 
 
 class QuietWindowTests(unittest.TestCase):
-    def run_window(self, arguments, busy=None, pools=('gate', 'gate', 'heavy'), env=None, refuse=()):
+    def run_window(self, arguments, busy=None, pools=('gate', 'gate', 'heavy'), env=None, refuse=(), disabled=()):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         state = Path(directory.name)
-        (state / 'config.json').write_text(json.dumps({'runners': [{'pool': pool} for pool in pools]}))
+        (state / 'config.json').write_text(json.dumps({'runners': [{'pool': pool} for pool in pools], 'disabled_runners': list(disabled)}))
         for index, polls in (busy or {}).items():
             (state / f'busy-{index}').write_text(str(polls))
         for index in refuse:
@@ -85,6 +85,15 @@ class QuietWindowTests(unittest.TestCase):
         _, commands, _ = self.run_window(['resume', '1', '3'])
         self.assertEqual([line for line in commands if line.startswith('start')],
                          [f'start --no-block honua-gate-runner@{index}.service' for index in (1, 3)])
+
+    def test_a_plain_resume_leaves_disabled_runners_down(self):
+        _, commands, _ = self.run_window(['resume'], disabled=(2,))
+        self.assertEqual([line for line in commands if line.startswith('start')],
+                         [f'start --no-block honua-gate-runner@{index}.service' for index in (1, 3)])
+
+    def test_a_disabled_runner_starts_when_named(self):
+        _, commands, _ = self.run_window(['resume', '2'], disabled=(2,))
+        self.assertIn('start --no-block honua-gate-runner@2.service', commands)
 
     def test_every_build_host_pool_is_drained_and_no_other(self):
         _, commands, status = self.run_window(['drain'], pools=('gate', 'light', 'heavy', 'trunk-full', 'short'))

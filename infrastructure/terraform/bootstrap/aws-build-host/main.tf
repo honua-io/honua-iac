@@ -180,10 +180,9 @@ resource "aws_autoscaling_group" "build" {
         launch_template_id = aws_launch_template.build.id
         version            = aws_launch_template.build.latest_version
       }
-      # On these types a vCPU is a whole physical core. Test shards run on one thread, which slows to
-      # about half when a busy neighbour shares its core.
+      # The runner counts are measured on this type. The README lists candidates to benchmark.
       dynamic "override" {
-        for_each = toset(["m8a.24xlarge", "m8a.48xlarge", "c7a.32xlarge", "m7a.32xlarge", "r7a.32xlarge", "c7a.48xlarge", "m7a.48xlarge", "r7a.48xlarge"])
+        for_each = toset(["c6i.32xlarge"])
         content { instance_type = override.value }
       }
     }

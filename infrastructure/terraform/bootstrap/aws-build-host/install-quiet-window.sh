@@ -4,7 +4,7 @@ cat > /usr/local/sbin/honua-quiet-window <<'QUIET'
 #!/bin/bash
 # honua-quiet-window drain|resume [runner...]. drain: no runner restarts after its job; an idle runner is
 # deregistered first (GitHub refuses a runner holding a job) and only then stopped, so no job is
-# killed; a busy one is waited for up to two hours. resume: start them all, or only those named.
+# killed; a busy one is waited for up to two hours. resume: start all that start at boot, or only those named.
 set -uo pipefail
 config=/etc/honua-gate-runner.json
 status=/run/honua-quiet-window
@@ -46,9 +46,12 @@ case "${1:-}" in
     exit 0 ;;
   resume)
     for index in "${@:2}"; do [[ " ${indices[*]} " == *" $index "* ]] || { echo "no runner $index" >&2; exit 2; }; done
-    (( $# == 1 )) || indices=("${@:2}")
+    disabled=" "
+    if (( $# > 1 )); then indices=("${@:2}"); else disabled=" $(jq -r '.disabled_runners // [] | join(" ")' "$config") "; fi
     rm -f "$hold"
-    for index in "${indices[@]}"; do systemctl start --no-block "honua-gate-runner@${index}.service"; done
+    for index in "${indices[@]}"; do
+      [[ "$disabled" == *" $index "* ]] || systemctl start --no-block "honua-gate-runner@${index}.service"
+    done
     report closed
     exit 0 ;;
   *) echo "usage: honua-quiet-window drain | resume [runner...]" >&2; exit 2 ;;

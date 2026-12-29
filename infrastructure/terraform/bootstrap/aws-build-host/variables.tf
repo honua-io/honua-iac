@@ -132,6 +132,16 @@ variable "heavy_runner_count" {
   }
 }
 
+variable "heavy_runner_started_count" {
+  description = "Heavy runners that start by themselves, at boot, after a convergence and on a plain resume. The others are installed but disabled. Twelve is the measured limit of a host with 64 two-thread cores; raise it only on a host with a whole core per vCPU."
+  type        = number
+  default     = 12
+  validation {
+    condition     = var.heavy_runner_started_count >= 0 && var.heavy_runner_started_count <= 24 && floor(var.heavy_runner_started_count) == var.heavy_runner_started_count
+    error_message = "heavy_runner_started_count must be an integer between 0 and 24."
+  }
+}
+
 variable "heavy_runner_cpu_quota_percent" {
   description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Twenty runners at the default are ceilings, not reservations. A host with 64 two-thread cores supports about twelve runners."
   type        = number

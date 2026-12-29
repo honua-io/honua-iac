@@ -44,6 +44,11 @@ locals {
       memory_max_gib    = 8
     }]
   )
+  # The last heavy runners keep their numbers but do not start by themselves.
+  disabled_heavy_runners = [
+    for offset in range(var.heavy_runner_count) : var.gate_runner_count + offset + 1
+    if offset >= var.heavy_runner_started_count
+  ]
   gate_runner_host_config = {
     region  = var.region
     org     = split("/", var.gate_runner_repository)[0]
@@ -58,6 +63,7 @@ locals {
       lane_containers_gib = var.lane_container_memory_max_gib
     }
     runner_count             = length(local.build_host_runners)
+    disabled_runners         = local.disabled_heavy_runners
     min_free_disk_gib        = var.runner_min_free_disk_gib
     artifact_max_gib         = var.managed_artifact_store_max_gib
     artifact_retention_hours = var.managed_artifact_store_retention_hours

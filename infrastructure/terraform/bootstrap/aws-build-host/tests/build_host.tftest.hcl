@@ -42,8 +42,8 @@ run "spot_host_that_stops_itself" {
     error_message = "Only price-capacity-optimized Spot capacity is allowed."
   }
   assert {
-    condition     = toset([for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type]) == toset(["m8a.24xlarge", "m8a.48xlarge", "c7a.32xlarge", "m7a.32xlarge", "r7a.32xlarge", "c7a.48xlarge", "m7a.48xlarge", "r7a.48xlarge"])
-    error_message = "Only types whose vCPUs are whole physical cores may be offered."
+    condition     = toset([for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type]) == toset(["c6i.32xlarge"])
+    error_message = "A replacement must be the type the runner counts were measured on."
   }
   assert {
     condition     = length(aws_subnet.build) == 3 && toset([for subnet in aws_subnet.build : subnet.availability_zone]) == toset(data.aws_availability_zones.build.names) && toset(aws_autoscaling_group.build.vpc_zone_identifier) == toset([for subnet in aws_subnet.build : subnet.id])
@@ -239,6 +239,27 @@ run "heavy_runners_follow_the_gate_runners" {
   assert {
     condition     = local.user_data_bytes <= 16384
     error_message = "EC2 user data must stay within 16 KiB."
+  }
+}
+
+run "twelve_heavy_runners_start_by_default" {
+  command = apply
+  variables { gate_runner_enabled = true }
+  assert {
+    condition     = local.gate_runner_host_config.disabled_runners == [for number in range(16, 24) : number]
+    error_message = "Heavy runners 13 to 20, numbered 16 to 23, must be installed but disabled."
+  }
+}
+
+run "every_heavy_runner_can_start" {
+  command = apply
+  variables {
+    gate_runner_enabled        = true
+    heavy_runner_started_count = 24
+  }
+  assert {
+    condition     = length(local.gate_runner_host_config.disabled_runners) == 0
+    error_message = "A started count above the pool size must disable nothing."
   }
 }
 

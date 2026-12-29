@@ -2,7 +2,7 @@
 
 One Ubuntu 24.04 build host for agent lanes whose local disk cannot sustain
 .NET server builds. A Spot-only Auto Scaling group has minimum zero, maximum one,
-and initial desired capacity one. It offers eight c, m and r instance types with 96 to 192 vCPUs, each vCPU a whole physical core,
+and initial desired capacity one. It offers one instance type, `c6i.32xlarge` (128 vCPUs on 64 two-thread cores), the type the runner counts were measured on,
 across one public subnet per available regional availability zone, all amd64 with at
 least 256 GiB RAM, on a gp3 root volume (`root_volume_gib`, 100–2000 GiB) at 16,000 IOPS and 1,500 MiB/s. The `price-capacity-optimized` strategy selects a pool by price
 and available capacity; there is no On-Demand fallback or capacity rebalance surge.
@@ -167,7 +167,8 @@ group `honua-server-gate`, which only `gate_runner_repository` can use.
   - Status is one line in `/run/honua-quiet-window`, for example
     `open until=<epoch> busy=0 drained=43/43 load=1.20 at=<UTC>`. Until `until`, the idle stop
     treats the host as active.
-  - `sudo honua-quiet-window resume` starts every runner; `resume 1 2 3` starts only those.
+  - `sudo honua-quiet-window resume` starts every runner that starts at boot; `resume 1 2 3` starts only those,
+    also disabled ones, until the next reboot.
     **Nothing resumes the runners for you.**
 
 - **Security upgrades (13:05 UTC, 03:05 HST).** Ubuntu's `unattended-upgrades` stays on. After
@@ -271,9 +272,13 @@ At most 48 runners total fit the host's 512-port ranges (defaults: 3 gate + 20 h
 10 GiB, a short-job runner 0.7 vCPUs, and lane builds 25 vCPUs on average. With every runner busy
 that is about 62 + 17 + 6 + 25 = 110 busy threads. That host has 64 physical cores of two threads,
 and a thread runs at about half speed while its core's other thread is busy. With 110 of 128 threads
-busy a test shard would take about 1.4 times as long as with 51, the measured median. The default
-counts therefore need the instance types above, which have a whole core per vCPU; on a host with
-64 two-thread cores, run only twelve heavy runners. The limits are ceilings for single runaway jobs, so
+busy a test shard would take about 1.4 times as long as with 51, the measured median. So
+`heavy_runner_started_count` (default 12) limits how many heavy runners start: at boot, on a Spot replacement,
+after a convergence and on a plain `resume`. The other eight (16 to 23) are installed but disabled.
+To start all twenty, use a type with a whole core per vCPU. Candidates: `c7a.32xlarge`, `m7a.32xlarge`,
+`r7a.32xlarge`, `m8a.48xlarge`, `c7a.48xlarge`, `m7a.48xlarge`, `r7a.48xlarge`; `m8a.24xlarge` has 96 cores, too few
+for all twenty. Benchmark test shards on one before adding it to the group in `main.tf`, and raise the count
+only when every type offered there has whole cores. The limits are ceilings for single runaway jobs, so
 they may add up to more than the host. The three gate runners add about 7 threads (2.4 each, without
 their containers).
 
@@ -343,6 +348,10 @@ ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -e
 
 ### Rollout of the 43-runner layout
 
+**Do steps 3 to 6 entirely outside 11:55-13:20 UTC until the host has converged once.** The previous
+installer left a daily timer on the host: it drains at 12:00 UTC, and at 13:15 UTC it removes the hold and
+starts every runner, also in the middle of a drain or convergence. The convergence removes that timer.
+
 1. **Plan and apply.** `root_volume_gib` must match the volume the launch template already has (2000), or
    the next host gets a smaller disk. Expect 0 to add, 5 to change, 0 to destroy: launch template,
    Auto Scaling group, security group, and two role policies that render unchanged. Apply the saved plan.
@@ -350,16 +359,17 @@ ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -e
    out. Lane memory that cannot be reclaimed must be far below 72 GiB:
    `grep -E '^(anon|shmem) ' /sys/fs/cgroup/user.slice/user-1000.slice/memory.stat`.
 3. **Drain.** Pause lane builds, wait for any trunk full run to end, then run
-   `sudo honua-quiet-window drain` until `busy=0`.
+   `sudo honua-quiet-window drain` until `busy=0`. The previous installer's drain waits only 20 minutes: repeat it.
 4. **Converge** with the command above. It removes the hold and starts no runner. The command skips the
    idle-stop script, which also stops abandoned lane commands. Install it from the same user data:
    `sed -n '/^cat > \/usr\/local\/sbin\/honua-build-host-idle-stop/,/^systemctl enable --now honua-build-host-idle-stop.timer/p'`.
 5. **Docker.** If containers kept it running, `sudo systemctl restart docker`, which ends them. Then
    `docker info` must work and a new container's `/proc/<pid>/cgroup` must name `lanedocker.slice`.
-6. **Start 12 heavy runners:** `sudo honua-quiet-window resume {1..15} {24..43}`. Watch shard
-   durations, free memory and I/O wait for one PR Gate cycle.
-7. **Add the rest** with `sudo honua-quiet-window resume {16..23}`, only on a host whose vCPUs are whole
-   cores (see Sizing). On a host with 64 two-thread cores stay at step 6. A reboot starts all 43.
+6. **Start:** `sudo honua-quiet-window resume` starts 35 runners, 12 of them heavy. To begin with eight heavy,
+   use `resume {1..11} {24..43}` and add `resume {12..15}` later. Watch shard durations, free memory and
+   I/O wait for one PR Gate cycle.
+7. Leave 16 to 23 down on this type (see Sizing). To lower `heavy_runner_started_count` later, drain before
+   converging: the installer disables a runner but does not stop one that is up.
 8. Run the host check below with a trunk full-run runner, 24 to 35.
 
 **Rollback.** The previous installer does not refuse to renumber running runners, so the drain is required:
@@ -387,7 +397,7 @@ jobs, so their throughput depends on the number of runners. With `gate_runner_en
 `short_runner_count` (default 8, at most 12) adds small runners for them.
 
 - **Label.** They carry only `honua-short` and join the group `honua-heavy`, so no new group
-  is needed. The heavy runners carry `honua-short` too: twenty-eight runners serve it by default. A job that
+  is needed. The heavy runners carry `honua-short` too: twenty started runners serve it by default. A job that
   asks for `honua-heavy` expects 8 vCPUs and 16 GiB and never lands on a short-job runner.
 - **Limits.** 4 vCPUs and 8 GiB each. Eight add 32 vCPUs and 64 GiB to the ceilings,
   which are not reservations. Each slice has a quarter of the default CPU weight, so short
@@ -439,7 +449,7 @@ the heavy runners (`gate-runner-24` to `gate-runner-35` with the defaults).
   assumes an average of 5 GiB (measured: 3 GiB, at most 10 GiB in one runner); at the limit the kernel ends a process in this pool, not
   a lane build. The pool has half the CPU weight of the other runners and lane sessions
   together, so it yields first when the host is busy, and systemd's per-user task limit. With the gate, heavy and short-job caps (210 vCPUs, 432 GiB) the ceilings total 258
-  vCPUs and 528 GiB, more than a 128-vCPU host has: they are not reservations, and with every pool at its cap lane builds
+  vCPUs and 496 GiB, more than a 128-vCPU host has: they are not reservations, and with every pool at its cap lane builds
   would compete for the host.
 - **No shared artifact store.** Pull request jobs write `/var/lib/honua-managed-artifacts`,
   so these runners are not in its group and use GitHub artifacts instead.

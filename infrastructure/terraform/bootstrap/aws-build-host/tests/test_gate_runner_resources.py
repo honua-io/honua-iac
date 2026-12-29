@@ -55,6 +55,18 @@ class RunnerResourceTests(unittest.TestCase):
             INSTALLER.read_text(),
         )
 
+    def test_disabled_runners_are_installed_but_not_started(self):
+        source = INSTALLER.read_text()
+        loop = source[source.rindex('for index in $(seq 1 "$(gate runner_count)")'):]
+        for disabled, expected in (({"disabled_runners": [2]}, ["enable 1", "disable 2", "enable 3"]),
+                                   ({}, ["enable 1", "enable 2", "enable 3"])):
+            self.config.write_text(json.dumps({"runner_count": 3, **disabled}))
+            script = ('set -euo pipefail\ngate() { jq -r ".$1" "$gate_config"; }\n'
+                      'systemctl() { local unit="${*: -1}"; unit="${unit#*@}"; echo "$1 ${unit%.service}"; }\n' + loop)
+            result = subprocess.run(["/bin/bash", "-c", script], check=True, timeout=5, text=True, capture_output=True,
+                                    env=dict(os.environ, gate_config=str(self.config)))
+            self.assertEqual(result.stdout.split("\n")[:-1], expected)
+
     def test_pool_slices_have_their_limits_and_weight(self):
         pool = {"pool": "trunk-full", "memory_max_gib": 16, "cpu_quota_percent": 800}
         self.config.write_text(json.dumps({

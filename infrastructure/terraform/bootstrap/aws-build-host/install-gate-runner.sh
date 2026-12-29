@@ -715,5 +715,9 @@ done
 systemctl daemon-reload
 systemctl enable --now honua-gate-runner-heartbeat.timer honua-gate-runner-spot-notice.timer
 for index in $(seq 1 "$(gate runner_count)"); do
-  systemctl enable --now --no-block "honua-gate-runner@${index}.service"
+  if jq -e --argjson index "$index" '.disabled_runners // [] | any(. == $index)' "$gate_config" > /dev/null; then
+    systemctl disable "honua-gate-runner@${index}.service"
+  else
+    systemctl enable --now --no-block "honua-gate-runner@${index}.service"
+  fi
 done
