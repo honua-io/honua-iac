@@ -38,32 +38,44 @@ echo "Volume now: ${now_size} GiB, ${now_iops} IOPS, ${now_throughput} MiB/s. La
 root=/dev/nvme0n1p1
 [[ "$(on_host 'findmnt -nvo SOURCE,FSTYPE / | xargs')" == "$root ext4" ]] || refuse "the root filesystem is not ext4 on ${root}."
 [[ "$(on_host "sudo tune2fs -l $root | sed -n 's/^Filesystem state: *//p'")" == clean ]] || refuse "the filesystem is not clean."
-trunk_jobs="$(on_host 'for n in $(sudo jq -r ".runners | to_entries[] | select(.value.pool == \"trunk-full\") | .key + 1" /etc/honua-gate-runner.json); do
-  pgrep -u "gate-runner-$n" -x Runner.Worker; done | wc -l')"
+# Prints "<trunk full-run jobs> <other CI jobs>", or fails when the runner list or a process list cannot be read.
+runner_jobs="$(on_host 'pools=$(sudo jq -er ".runners | to_entries[] | \"\(.key + 1) \(.value.pool)\"" /etc/honua-gate-runner.json) || exit 1
+  trunk=0 others=0
+  while read -r n pool; do
+    pgrep -u "gate-runner-$n" -x Runner.Worker > /dev/null; found=$?
+    [ "$found" -le 1 ] || exit 1
+    [ "$found" = 0 ] || continue
+    if [ "$pool" = trunk-full ]; then trunk=$((trunk + 1)); else others=$((others + 1)); fi
+  done <<< "$pools"
+  echo "$trunk $others"')" || refuse "the running jobs could not be counted."
+[[ "$runner_jobs" =~ ^([0-9]+)\ ([0-9]+)$ ]] || refuse "the running jobs could not be counted."
+trunk_jobs="${BASH_REMATCH[1]}" other_jobs="${BASH_REMATCH[2]}"
 if [[ "$size $iops $throughput" == "$now_size $now_iops $now_throughput" ]]; then
   change=0
 else
   change=1
   case "$(modification)" in modifying | optimizing) refuse "a volume modification is in progress." ;; esac
+  # With permission, a dry run fails with DryRunOperation. The raw error can name the caller, so it is not shown.
+  permission="$(ec2 modify-volume --dry-run --volume-id "$volume" --size "$size" --iops "$iops" --throughput "$throughput" 2>&1)" || true
+  [[ "$permission" == *DryRunOperation* ]] || refuse "this AWS identity may not modify the volume, or AWS refuses the change."
 fi
 if [[ -z "$apply" ]]; then
-  echo "Dry run: would $( (( change )) && echo "modify the volume, then " )grow the partition and the filesystem. Trunk full-run jobs running now: ${trunk_jobs}."
+  echo "Dry run: would $( (( change )) && echo "modify the volume, then " )grow the partition and the filesystem. Jobs running now: ${trunk_jobs} of the trunk full run, ${other_jobs} others."
   exit 0
 fi
-# The disk can be slower while AWS optimises the volume.
 [[ "$trunk_jobs" == 0 ]] || refuse "${trunk_jobs} trunk full-run jobs are running."
 
 if (( change )); then
-  ec2 modify-volume --volume-id "$volume" --size "$size" --iops "$iops" --throughput "$throughput" > /dev/null
+  ec2 modify-volume --volume-id "$volume" --size "$size" --iops "$iops" --throughput "$throughput" > /dev/null || refuse "AWS refused the modification."
   for _ in {1..60}; do
     modified="$(modification)"
-    [[ "$modified" != optimizing && "$modified" != completed ]] || break
+    case "$modified" in optimizing | completed) break ;; failed) echo "AWS reports that the modification failed. Run this again." >&2; exit 1 ;; esac
     sleep 5
   done
   [[ "$modified" == optimizing || "$modified" == completed ]] || { echo "The volume is still ${modified}; run this again later." >&2; exit 1; }
 fi
 # growpart exits 1 when the partition already fills the disk.
-on_host "sudo growpart ${root%p1} 1 || [ \$? -eq 1 ]; sudo resize2fs $root"
+on_host "{ sudo growpart ${root%p1} 1 || [ \$? -eq 1 ]; } && sudo resize2fs $root"
 echo "Volume now: $(current | xargs)"
 filesystem_gib="$(on_host "df -BG --output=size / | tail -1 | tr -dc 0-9")"
 echo "Filesystem now: ${filesystem_gib} GiB"
