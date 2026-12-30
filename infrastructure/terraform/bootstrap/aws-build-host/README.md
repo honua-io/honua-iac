@@ -512,7 +512,8 @@ group=honua-lane-build-host   # and: export AWS_REGION=<region>
    and `jq .disabled_runners /etc/honua-gate-runner.json`.
 8. **Canary.** `sudo honua-quiet-window resume 4` starts one heavy runner. When its first job has passed,
    `sudo honua-quiet-window resume` starts the others. Then lift the pause of the batch queue, at eight runs at once.
-   Of the runs listed in step 3, rerun each one that failed in `Build missing managed test outputs`, with all its jobs:
+   Wait until every run listed in step 3 has ended; one failed 40 minutes after its first job on the new host.
+   Then rerun each one that failed in `Build missing managed test outputs`, with all its jobs:
    `gh run rerun <run id> -R honua-io/honua-server`. `--failed` is not enough, because it does not build the files again.
 
 **Rollback.** Changing the order of the types is not enough, because it is only a preference. Revert the change, which leaves the old type
