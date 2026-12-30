@@ -106,21 +106,26 @@ locals {
     local.gate_runner_bootstrap,
     local.fetch_installers
   ])
-  # User data is limited to 16 KiB, so the last installers come from a parameter named after their content.
-  fetch_installers = join("\n", [
+  # User data is limited to 16 KiB and a parameter to 8 KiB, so the last installers come from two parameters named after their content.
+  fetch_installers = join("\n", flatten([for index, content in local.installers : [
     "installers=\"$(mktemp)\"",
-    "/snap/bin/aws ssm get-parameter --region ${var.region} --name ${local.installers_parameter} --query Parameter.Value --output text | base64 -d | gunzip > \"$installers\"",
-    "echo \"${sha256(local.installers)}  $installers\" | sha256sum --check --strict",
+    "/snap/bin/aws ssm get-parameter --region ${var.region} --name ${local.installers_parameters[index]} --query Parameter.Value --output text | base64 -d | gunzip > \"$installers\"",
+    "echo \"${sha256(content)}  $installers\" | sha256sum --check --strict",
     ". \"$installers\""
-  ])
-  installers = join("\n", [
-    local.bootstrap_scripts["install-nuget-fallback.sh"],
-    local.bootstrap_scripts["install-managed-artifact-store.sh"],
-    local.bootstrap_scripts["install-quiet-window.sh"],
-    local.bootstrap_scripts["install-lane-temp-cleanup.sh"]
-  ])
-  installers_parameter = "/${local.name}/gate-runner/installers-${substr(sha256(local.installers), 0, 16)}"
-  github_oidc_host     = "token.actions.githubusercontent.com"
+  ]]))
+  installers = [
+    join("\n", [
+      local.bootstrap_scripts["install-nuget-fallback.sh"],
+      local.bootstrap_scripts["install-managed-artifact-store.sh"],
+      local.bootstrap_scripts["install-quiet-window.sh"]
+    ]),
+    join("\n", [
+      local.bootstrap_scripts["install-lane-temp-cleanup.sh"],
+      local.bootstrap_scripts["install-idle-checkouts.sh"]
+    ])
+  ]
+  installers_parameters = [for content in local.installers : "/${local.name}/gate-runner/installers-${substr(sha256(content), 0, 16)}"]
+  github_oidc_host      = "token.actions.githubusercontent.com"
 }
 
 # The founder writes {"app_id": ..., "private_key": ...} here; Terraform never holds the value.
@@ -136,12 +141,12 @@ resource "aws_ssm_parameter" "gate_runner_app" {
 
 # A changed script gets a new parameter before the launch template names it.
 resource "aws_ssm_parameter" "installers" {
-  count          = local.gate_runner_count
-  name           = local.installers_parameter
+  count          = local.gate_runner_count * length(local.installers)
+  name           = local.installers_parameters[count.index]
   description    = "Installers that the build host runs at boot; the launch template pins their checksum."
   type           = "String"
   tier           = "Advanced"
-  insecure_value = base64gzip(local.installers)
+  insecure_value = base64gzip(local.installers[count.index])
   tags           = local.tags
   lifecycle { create_before_destroy = true }
 }
