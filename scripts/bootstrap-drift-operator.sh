@@ -56,12 +56,22 @@ for root in "${roots[@]}"; do
     continue
   fi
 
+  # With -backend-config, Terraform ignores an assume_role block instead of refusing it.
+  if grep -Eq '^[[:space:]]*assume_role[[:space:]]*\{' "$dir/backend.tf"; then
+    echo "bootstrap/$root: backend.tf must set assume_role as an argument: assume_role = { ... }" >&2
+    printf '\n### bootstrap/%s: plan not run (backend.tf uses the assume_role block form)\n' "$root" >> "$body"
+    result=1
+    continue
+  fi
+
   aws ssm get-parameter --region "$region" --name "$parameter" --with-decryption \
     --query Parameter.Value --output text > "$work/$root.raw"
   # Terraform picks the tfvars syntax from the file name: a JSON object (aws-gate-runtime) needs .tfvars.json.
   tfvars="$work/$root.tfvars"
   if jq -e 'type == "object"' "$work/$root.raw" >/dev/null 2>&1; then tfvars="$tfvars.json"; fi
   mv "$work/$root.raw" "$tfvars"
+  # Public values the live root was applied with, where they differ from the variable defaults.
+  mapfile -t live_vars < <(jq -r '.vars // {} | to_entries[] | "-var=\(.key)=\(.value)"' <<<"$operator")
   export TF_DATA_DIR="$work/$root.terraform"
   if ! "$terraform" -chdir="$dir" init -input=false -no-color -reconfigure \
       -backend-config="bucket=$state_bucket" \
@@ -73,7 +83,7 @@ for root in "${roots[@]}"; do
   fi
   set +e
   "$terraform" -chdir="$dir" plan -input=false -no-color -lock=false -detailed-exitcode \
-    -var-file="$tfvars" -out="$work/$root.tfplan" >"$work/$root.plan" 2>&1
+    -var-file="$tfvars" "${live_vars[@]}" -out="$work/$root.tfplan" >"$work/$root.plan" 2>&1
   code=$?
   set -e
   case "$code" in

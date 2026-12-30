@@ -11,6 +11,7 @@ from pathlib import Path
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -202,13 +203,33 @@ class RootCoverage(unittest.TestCase):
     def test_gate_runtime_is_an_applied_operator_root(self):
         entry = roots.load_manifest()['roots']['aws-gate-runtime']
         self.assertTrue(entry['applied'])
-        self.assertEqual(entry['operator'], {'tfvars_parameter': '/honua/gate-runtime/tfvars', 'region': 'us-east-1'})
+        self.assertEqual(entry['operator'], {'tfvars_parameter': '/honua/gate-runtime/tfvars', 'region': 'us-east-1',
+                                             'vars': {'protection_trail_cleanup_dry_run': False}})
+
+    def test_operator_plan_and_readme_use_the_live_trail_cleanup_value(self):
+        script = (ROOT / 'scripts' / 'bootstrap-drift-operator.sh').read_text()
+        jq_filter = re.search(r"mapfile -t live_vars < <\(jq -r '(.*)' <<<", script)[1]
+        self.assertIn('"${live_vars[@]}" -out', script)
+        for operator, expected in (({'vars': {'protection_trail_cleanup_dry_run': False}},
+                                    '-var=protection_trail_cleanup_dry_run=false\n'), ({}, '')):
+            rendered = subprocess.run(['jq', '-r', jq_filter], input=json.dumps(operator), text=True, capture_output=True, check=True)
+            self.assertEqual(expected, rendered.stdout)
+        readme = (ROOT / 'infrastructure' / 'terraform' / 'bootstrap' / 'aws-gate-runtime' / 'README.md').read_text()
+        self.assertIn('terraform plan -var protection_trail_cleanup_dry_run=false -out', readme)
 
     def test_operator_plan_reads_json_inputs_as_tfvars_json(self):
         script = (ROOT / 'scripts' / 'bootstrap-drift-operator.sh').read_text()
         self.assertIn("jq -e 'type == \"object\"'", script)
         self.assertIn('tfvars="$tfvars.json"', script)
         self.assertIn('-var-file="$tfvars"', script)
+
+    def test_operator_plan_refuses_an_assume_role_block_terraform_would_ignore(self):
+        script = (ROOT / 'scripts' / 'bootstrap-drift-operator.sh').read_text()
+        pattern = re.search(r"grep -Eq '([^']*assume_role[^']*)'", script)[1]
+        for line, refused in (('    assume_role { role_arn = "x" }', True), ('    assume_role = { role_arn = "x" }', False),
+                              ('    # assume_role = { role_arn = "x" }', False)):
+            result = subprocess.run(['grep', '-Eq', pattern], input=line, text=True)
+            self.assertEqual(refused, result.returncode == 0, line)
 
     def test_operator_roots_are_never_planned_in_ci(self):
         for name in ('Setup Terraform', 'terraform init', 'terraform plan', 'Classify and report'):
