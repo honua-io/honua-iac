@@ -1098,21 +1098,36 @@ has that container; the published template has none. The rights are in
   `honua:stack-name=honua-gate-*`, and `honua:gate-variant=hard-kill`. These tag
   conditions stop mistakes, not intent: whoever may create gate stacks can also
   set the tags.
-- The task may create an activation only with the first two tags on the request.
-  AWS lists no resource for `ssm:CreateActivation` and no activation resource for
-  `ssm:AddTagsToResource`; which resource AWS checks for the second is unproven
-  until a live run.
+- The task may create an activation only with the first two tags on the request,
+  and may tag nothing that exists: the statement leaves out every `type/name` ARN.
+  `ssm:CreateActivation` has no resource. Unconfirmed until the first live run:
+  which resource AWS checks for `ssm:AddTagsToResource` when an activation is
+  created with tags. If it is an ARN, the creation fails, and that one ARN type
+  has to be added.
+- No condition limits how many nodes an activation allows or how long it lives.
+  The agent script asks for one node and 10 minutes.
 - `HonuaGateFaultAgent` is what the agent acts as once registered. It reports
   itself, receives commands, deletes its activation and deregisters gate nodes.
-  It opens no session and reads no parameter, secret or object. AWS cannot limit
-  `ssm:DeleteActivation`, so it can delete any activation in this account.
+  It opens no session and reads no parameter, secret or object, and Terraform
+  removes any other policy from it.
 - Experiment roles may send `AWSFIS-Run-Kill-Process` and no other document, only
   to a managed node that carries the three gate tags and whose `ECS_TASK_ARN` tag
   names a task in a `honua-gate-*` cluster. The agent container sets these tags,
-  so a node without them, or with only some, is out of reach.
+  so a node without them, or with only some, is out of reach. CloudFormation may
+  pass an experiment role to AWS FIS only.
 - `HonuaGateRunsItself`, which runs the case, and `HonuaGateLeftoverList` may list
   managed nodes and activations: the case fails if its registration is still there
-  at the end, and one that outlives its stack is found later.
+  at the end, and one that outlives its stack is found later. Nothing removes such
+  a registration by itself: an operator has to deregister the node.
+
+What AWS cannot limit, so it holds for the whole account:
+
+- the agent role may delete any activation;
+- experiment roles may list and cancel any Run Command, and a listed command shows
+  its parameters;
+- all hard-kill installs share the agent role, so one agent can deregister the node
+  of another, and may be able to report or answer for it. That can fail or falsify
+  a gate result; it gives no access.
 
 ### Lane teardown and restore drill grants
 

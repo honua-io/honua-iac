@@ -225,7 +225,7 @@ resource "aws_iam_policy" "cloudformation_workload_policies" {
     # The ownership-deny exemption (shared-account.tf) is account-wide, so this keeps the Terraform-owned
     # HonuaGate* policies, including the workload boundary, out of reach even if a broader IAM allow is added.
     Sid = "OnlyWorkloadPolicyLifecycle", Effect = "Deny", Action = "iam:*tePolicy*", NotResource = local.workload_policies
-  }, local.create_hard_kill_role] })
+  }] })
 }
 # The snapshot fence for restore drill stacks, the managed key pins and the Cognito handler reads; the inline policy
 # and the fences policy have no room for them with a test domain.

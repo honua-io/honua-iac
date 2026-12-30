@@ -3,6 +3,7 @@
 locals {
   fault_agent_role_arn    = "arn:aws:iam::${var.member_account_id}:role/HonuaGateFaultAgent"
   managed_nodes           = "arn:aws:ssm:us-east-1:${var.member_account_id}:managed-instance/*"
+  existing_resources      = "arn:aws:*:*:*:*/*"
   kill_document_arn       = "arn:aws:ssm:us-east-1::document/AWSFIS-Run-Kill-Process"
   hard_kill_install_label = "hard-kill"
 
@@ -35,11 +36,11 @@ locals {
       Condition = { StringEquals = { "iam:PassedToService" = "ssm.amazonaws.com" } }
     },
     {
-      # Neither call can be limited to an activation: CreateActivation has no resource, and AWS lists no activation
-      # resource for AddTagsToResource. Both accept conditions on the tags in the request.
-      Effect   = "Allow"
-      Action   = ["ssm:CreateActivation", "ssm:AddTagsToResource"]
-      Resource = "*"
+      # CreateActivation has no resource, so AWS checks it against "*", which this pattern does not match. Everything
+      # else that can take a tag is a type/name ARN: this task must not tag it.
+      Effect      = "Allow"
+      Action      = ["ssm:CreateActivation", "ssm:AddTagsToResource"]
+      NotResource = local.existing_resources
       Condition = {
         StringEquals = { "aws:RequestTag/HonuaGate" = "true" }
         StringLike   = { "aws:RequestTag/honua:stack-name" = "honua-gate-*" }
@@ -102,6 +103,29 @@ resource "aws_iam_policy" "hard_kill_boundary" {
   })
 }
 
+# A policy of its own, because the other policies of the CloudFormation role are at their quotas or are kept to one subject.
+resource "aws_iam_policy" "cloudformation_fault_roles" {
+  name = "HonuaGateCloudFormationFaultRoles"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      local.create_hard_kill_role,
+      {
+        # The pass-role grant for stack roles matches the names of experiment roles too.
+        Sid       = "FisRolesOnlyForFis"
+        Effect    = "Deny"
+        Action    = "iam:PassRole"
+        Resource  = local.fis_roles
+        Condition = { StringNotEquals = { "iam:PassedToService" = "fis.amazonaws.com" } }
+      }
+    ]
+  })
+}
+resource "aws_iam_role_policy_attachment" "cloudformation_fault_roles" {
+  role       = aws_iam_role.cloudformation.name
+  policy_arn = aws_iam_policy.cloudformation_fault_roles.arn
+}
+
 resource "aws_iam_role" "fault_agent" {
   name = "HonuaGateFaultAgent"
   assume_role_policy = jsonencode({
@@ -161,6 +185,16 @@ resource "aws_iam_role_policy" "fault_agent" {
       }
     ]
   })
+}
+
+# Terraform removes any other policy that somebody gives the agent role.
+resource "aws_iam_role_policies_exclusive" "fault_agent" {
+  role_name    = aws_iam_role.fault_agent.name
+  policy_names = [aws_iam_role_policy.fault_agent.name]
+}
+resource "aws_iam_role_policy_attachments_exclusive" "fault_agent" {
+  role_name   = aws_iam_role.fault_agent.name
+  policy_arns = []
 }
 
 output "hard_kill_boundary_arn" {
