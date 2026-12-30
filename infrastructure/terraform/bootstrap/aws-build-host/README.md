@@ -354,7 +354,9 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
     20 minutes kept at most 29 slots and needed 66 full builds instead of 63; removing the build output after every run would have needed 435.
   - **On a changed version, look at the dry run (below) before the first removal**: turn the timer off before the convergence
     (`sudo systemctl disable --now honua-idle-checkouts.timer`), check the list, then turn it on (`sudo systemctl enable --now ...`).
-    A convergence leaves a timer that is off as it is. On a new host the timer is on from the start.
+    A convergence leaves the timer on or off, as it was. On a new host it is on from the start.
+  - **The timer is on by decision since 30 December 2026**, after a review and a dry run of the 20-minute rule. Its first run removed
+    45 checkouts and freed 700 GiB. If you find it off and nobody is checking a changed version, turn it on: without it the disk fills within hours.
   - Idle counts from the last start or end of a `remote-run` in the checkout: both change its directory. A request that waits in the queue
     holds no checkout. If one waits longer than 20 minutes, its slot may be gone; it then builds from scratch.
     Below 200 GiB free, `remote-run` creates no checkout: the request goes back to the queue, or ends as `error` if its base has no other run.
