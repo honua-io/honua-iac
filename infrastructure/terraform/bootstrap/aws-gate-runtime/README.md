@@ -1089,6 +1089,7 @@ It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
 | `cloudformation:CancelUpdateStack` | gate stacks, by name; the action takes no service-role condition | a teardown that meets a hanging update |
 | `rds:DescribeDBInstances` | `db:honua-gate-*` | the drill's checks and waiters |
 | `rds:CreateDBSnapshot`, `rds:RestoreDBInstanceFromDBSnapshot` | from a gate-tagged database or snapshot to `*-snap-????????` and `*-rst-????????` names | the drill's restore |
+| `rds:AddTagsToResource` | `snapshot:honua-gate-*-snap-????????` | the drill's snapshot: a gate database copies its tags to it |
 | `rds:DeleteDBInstance`, `rds:DeleteDBSnapshot` | only those two name patterns | the drill and `gate_restored_databases.py` |
 | `kms:CreateGrant` | gate-tagged keys, only through RDS | encrypted snapshots and restores |
 | `kms:DescribeKey` | every key in the account | the same, and the check of what a deleted stack left |

@@ -23,8 +23,8 @@ run "lane_can_inspect_resource_ownership" {
       anytrue([for statement in jsondecode(policy).Statement : try(
         statement.Effect == "Allow" && contains(flatten([statement.Action]), "ec2:Describe*") && statement.Resource == "*", false
         )]) && anytrue([for statement in jsondecode(policy).Statement : try(
-        statement.Effect == "Allow" && statement.Action == "kms:ListResourceTags" &&
-        statement.Resource == "arn:aws:kms:us-east-1:000000000002:key/*", false
+        statement.Effect == "Allow" && !can(statement.Condition) && contains(flatten([statement.Action]), "kms:ListResourceTags") &&
+        [for arn in flatten([statement.Resource]) : arn if startswith(arn, "arn:aws:kms:")] == ["arn:aws:kms:us-east-1:000000000002:key/*"], false
       )])
     ])
     error_message = "Lane permissions and their boundary must both allow EC2 inspection and KMS key-tag reads in the gate account and region."
@@ -124,9 +124,9 @@ run "lane_reads_vpc_origins_only" {
   assert {
     condition = alltrue([for policy in [aws_iam_role_policy.lane.policy, aws_iam_policy.lane_boundary.policy] :
       length([for statement in jsondecode(policy).Statement : statement if try(
-        statement.Sid == "InspectVpcOrigins" && statement.Effect == "Allow" && !can(statement.Condition) &&
-        toset(statement.Action) == toset(["cloudfront:GetVpcOrigin", "cloudfront:ListTagsForResource"]) &&
-        statement.Resource == "arn:aws:cloudfront::000000000002:vpcorigin/*", false
+        statement.Effect == "Allow" && !can(statement.Condition) &&
+        toset([for action in statement.Action : action if startswith(action, "cloudfront:")]) == toset(["cloudfront:GetVpcOrigin", "cloudfront:ListTagsForResource"]) &&
+        [for arn in flatten([statement.Resource]) : arn if arn == "*" || startswith(arn, "arn:aws:cloudfront:")] == ["arn:aws:cloudfront::000000000002:vpcorigin/*"], false
         )]) == 1 && length([for statement in jsondecode(policy).Statement : statement if statement.Effect == "Allow" && (can(statement.NotAction) || anytrue([
           for action in flatten([try(statement.Action, [])]) : startswith(action, "cloudfront:") || action == "*"
       ]))]) == 1
