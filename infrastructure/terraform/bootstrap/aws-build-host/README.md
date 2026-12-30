@@ -356,7 +356,8 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
     (`sudo systemctl disable --now honua-idle-checkouts.timer`), check the list, then turn it on (`sudo systemctl enable --now ...`).
     A convergence leaves a timer that is off as it is. On a new host the timer is on from the start.
   - Idle counts from the last start or end of a `remote-run` in the checkout: both change its directory. A request that waits in the queue
-    holds no checkout. If one waits longer than 20 minutes, its slot may be gone; it then builds from scratch and loses nothing else.
+    holds no checkout. If one waits longer than 20 minutes, its slot may be gone; it then builds from scratch.
+    Below 200 GiB free, `remote-run` creates no checkout: the request goes back to the queue, or ends as `error` if its base has no other run.
   - It keeps a checkout with a `.honua-active.*` marker younger than 12 hours (`remote-run` treats older ones as left by a killed run),
     with a process or an open file in it, or mounted somewhere. If it cannot read every process, it removes nothing more and fails. It takes the lock under which `remote-run` marks a checkout, so no run can start in one that is being removed.
   - It ignores directories that are not worktrees of the repositories in `/home/ubuntu/repos`. A worktree added there by hand counts like a lane's. Files that only exist in a removed checkout are lost.
