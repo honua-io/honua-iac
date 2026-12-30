@@ -1115,6 +1115,21 @@ has that container; the published template has none. The rights are in
   names a task in a `honua-gate-*` cluster. The agent container sets these tags,
   so a node without them, or with only some, is out of reach. CloudFormation may
   pass an experiment role to AWS FIS only.
+- The agent runs as root beside the server, so it can read the server's sign-in
+  client secret. The install therefore has a client of its own on the gate's pool
+  (`hard-kill-sign-in.tf`; `hard_kill_oidc_client_id` and
+  `hard_kill_oidc_client_secret_arn`). The secret refuses every other gate role,
+  and the shared client secret refuses this install. The client allows only the
+  authorization-code flow, so its secret opens nothing until a user signs in on
+  the provider's page. The test operator's password never reaches the task: it is
+  in `honua-gate/idp/admin`, which every workload role is denied and, of the gate
+  roles, only the lane role reads. The callback function registers installs tagged
+  `honua:gate-variant=hard-kill` on this client only.
+- This client secret is not rotated on a schedule or per run: the callback
+  function would need the right to create clients and write secrets, which is
+  more than the secret is worth. To replace it, run `terraform apply
+  -replace=aws_cognito_user_pool_client.hard_kill`, update the client ID that the
+  gate passes, and call the callback function.
 - `HonuaGateRunsItself`, which runs the case, and `HonuaGateLeftoverList` may list
   managed nodes and activations: the case fails if its registration is still there
   at the end, and one that outlives its stack is found later. Nothing removes such

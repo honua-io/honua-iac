@@ -10,6 +10,9 @@ import handler
 T0 = dt.datetime(2026, 11, 17, tzinfo=dt.timezone.utc)
 STATIC = ['https://localhost/admin/auth/callback']
 REF = {'UserPoolId': 'pool', 'ClientId': 'client'}
+HARD_KILL_REF = {'UserPoolId': 'pool', 'ClientId': 'hard-kill'}
+IDLE = ['https://hard-kill.invalid/admin/auth/callback']
+HARD_KILL_TAG = {'Key': 'honua:gate-variant', 'Value': 'hard-kill'}
 
 
 def url(host):
@@ -43,7 +46,8 @@ def clients(stacks, current):
     cloudfront.get_distribution.side_effect = lambda Id: {'Distribution': {
         'DomainName': by_id[Id.removeprefix('dist-')]['Own']}}
     idp = Mock()
-    idp.describe_user_pool_client.return_value = {'UserPoolClient': current}
+    known = {'client': current, 'hard-kill': dict(current, ClientId='hard-kill', CallbackURLs=list(IDLE))}
+    idp.describe_user_pool_client.side_effect = lambda UserPoolId, ClientId: {'UserPoolClient': known[ClientId]}
     cf.paginators = paginators
     return (cf, cloudfront, idp), idp
 
@@ -57,6 +61,10 @@ def client(**extra):
                 **({'CallbackURLs': list(STATIC)} | extra))
 
 
+def shared_sync(aws):
+    return handler.sync(aws, (REF, STATIC), (HARD_KILL_REF, IDLE))['shared']
+
+
 class CallbackSyncTests(unittest.TestCase):
     def test_registers_live_gate_cloudfront_callbacks_and_preserves_settings(self):
         stacks = [stack('honua-gate-a', url('d111')), stack('production', url('d222')),
@@ -64,7 +72,7 @@ class CallbackSyncTests(unittest.TestCase):
                   stack('honua-gate-custom', 'https://evil.example/admin/auth/callback'),
                   stack('honua-gate-pending'), stack('honua-gate-b', url('d444'), hours=1)]
         cf, idp = clients(stacks, client())
-        result = handler.sync(cf, REF, STATIC)
+        result = shared_sync(cf)
         self.assertEqual(result, {'changed': True, 'callbacks': 3})
         cf[0].paginators['list_stacks'].paginate.assert_called_once_with(
             StackStatusFilter=list(handler.LIVE))
@@ -79,12 +87,12 @@ class CallbackSyncTests(unittest.TestCase):
     def test_deleted_stacks_drop_out_and_no_change_skips_update(self):
         cf, idp = clients([stack('honua-gate-a', url('d111'))],
                           client(CallbackURLs=STATIC + [url('d111'), url('gone')]))
-        handler.sync(cf, REF, STATIC)
+        shared_sync(cf)
         self.assertEqual(idp.update_user_pool_client.call_args.kwargs['CallbackURLs'],
                          STATIC + [url('d111')])
         cf, idp = clients([stack('honua-gate-a', url('d111'))],
                           client(CallbackURLs=[url('d111')] + STATIC))
-        self.assertEqual(handler.sync(cf, REF, STATIC),
+        self.assertEqual(shared_sync(cf),
                          {'changed': False, 'callbacks': 2})
         idp.update_user_pool_client.assert_not_called()
 
@@ -92,7 +100,7 @@ class CallbackSyncTests(unittest.TestCase):
         stacks = [stack('honua-gate-foreign', url('dforeign'), own='downed.cloudfront.net'),
                   stack('honua-gate-a', url('d111'), StackStatus='UPDATE_ROLLBACK_FAILED')]
         cf, idp = clients(stacks, client())
-        handler.sync(cf, REF, STATIC)
+        shared_sync(cf)
         self.assertEqual(idp.update_user_pool_client.call_args.kwargs['CallbackURLs'],
                          STATIC + [url('d111')])
         self.assertIn('UPDATE_ROLLBACK_FAILED', handler.LIVE)
@@ -105,18 +113,29 @@ class CallbackSyncTests(unittest.TestCase):
             'nested': {'ResourceType': 'AWS::CloudFront::Distribution', 'PhysicalResourceId': 'dist-honua-gate-1'}}
         cf[0].paginators['list_stack_resources'].paginate.side_effect = lambda StackName: [
             {'StackResourceSummaries': [resources[StackName]]}]
-        handler.sync(cf, REF, STATIC)
+        shared_sync(cf)
         self.assertIn(url('d111'), idp.update_user_pool_client.call_args.kwargs['CallbackURLs'])
 
         wrapper['Own'] = 'downed.cloudfront.net'
         idp.update_user_pool_client.reset_mock()
-        handler.sync(cf, REF, STATIC)
+        shared_sync(cf)
         idp.update_user_pool_client.assert_not_called()
+
+    def test_a_hard_kill_install_is_registered_on_its_own_client_only(self):
+        stacks = [stack('honua-gate-a', url('d111'), Tags=[{'Key': 'honua:gate-variant', 'Value': 'other'}]),
+                  stack('honua-gate-k', url('d222'), Tags=[{'Key': 'HonuaGate', 'Value': 'true'}, HARD_KILL_TAG]),
+                  stack('production', url('d333'), Tags=[HARD_KILL_TAG])]
+        cf, idp = clients(stacks, client())
+        result = handler.sync(cf, (REF, STATIC), (HARD_KILL_REF, IDLE))
+        registered = {call.kwargs['ClientId']: call.kwargs['CallbackURLs']
+                      for call in idp.update_user_pool_client.call_args_list}
+        self.assertEqual(registered, {'client': STATIC + [url('d111')], 'hard-kill': IDLE + [url('d222')]})
+        self.assertEqual(result['hardKill'], {'changed': True, 'callbacks': 2})
 
     def test_stale_default_redirect_is_dropped(self):
         cf, idp = clients([], client(DefaultRedirectURI=url('gone'),
                                      CallbackURLs=STATIC + [url('gone')]))
-        handler.sync(cf, REF, STATIC)
+        shared_sync(cf)
         self.assertNotIn('DefaultRedirectURI', idp.update_user_pool_client.call_args.kwargs)
 
     def test_callback_limit_keeps_static_and_newest(self):
