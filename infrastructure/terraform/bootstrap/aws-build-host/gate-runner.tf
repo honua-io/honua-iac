@@ -56,7 +56,8 @@ locals {
     for offset in range(var.heavy_runner_count) : var.gate_runner_count + offset + 1
     if offset >= min(var.heavy_runner_started_count, 16)
   ]
-  gate_runner_host_config = {
+  # The light runner host uses the same package versions. The checksum of the AWS CLI comes from a bundle whose vendor signature was checked.
+  gate_runner_host_config = merge(jsondecode(file("${path.module}/gate-runner-packages.json")), {
     region  = var.region
     org     = split("/", var.gate_runner_repository)[0]
     runners = local.build_host_runners
@@ -91,14 +92,9 @@ locals {
     min_free_disk_gib                  = var.runner_min_free_disk_gib
     artifact_max_gib                   = var.managed_artifact_store_max_gib
     artifact_retention_hours           = var.managed_artifact_store_retention_hours
-    runner_version                     = "2.338.2"
-    runner_sha256                      = "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
-    # Checked against the signature that AWS publishes with the bundle.
-    aws_cli_version     = "2.35.21"
-    aws_cli_sha256      = "1fe665267a6149dfb8551cec52b419fa6e82533fab6dd7678939209246e792ee"
-    app_parameter       = "/${local.name}/gate-runner/github-app"
-    heartbeat_parameter = "/${local.name}/gate-runner/heartbeat"
-  }
+    app_parameter                      = "/${local.name}/gate-runner/github-app"
+    heartbeat_parameter                = "/${local.name}/gate-runner/heartbeat"
+  })
   # Rerunning this on a provisioned host converges it without a replacement (see the README).
   gate_runner_bootstrap = join("\n", [
     "(umask 077 && cat > /etc/honua-gate-runner.json.new) <<'CONFIG'",

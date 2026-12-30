@@ -1,5 +1,6 @@
 """The AWS CLI that jobs and services use is the pinned official bundle, verified before it runs."""
 import hashlib
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -7,7 +8,8 @@ import tempfile
 import unittest
 import zipfile
 
-INSTALLER = (Path(__file__).resolve().parents[1] / "install-gate-runner.sh").read_text()
+MODULE = Path(__file__).resolve().parents[1]
+INSTALLER = (MODULE / "install-gate-runner.sh").read_text()
 INSTALL = re.search(r"^install_aws_cli\(\) \{.*?\|\| install_aws_cli$", INSTALLER, re.M | re.S).group(0)
 BUNDLE_INSTALLER = """#!/bin/bash
 set -e
@@ -48,6 +50,24 @@ class AwsCliTests(unittest.TestCase):
     def test_a_wrong_checksum_runs_nothing_from_the_bundle(self):
         self.assertNotEqual(self.install("2.0", "0" * 64).returncode, 0)
         self.assertFalse((self.root / "usr").exists())
+
+    def test_the_check_before_registration_has_the_restrictions_of_a_job(self):
+        check = re.search(r"^check_prerequisites\(\) \{.*?^\}", INSTALLER, re.M | re.S).group(0)
+        self.assertRegex(check, r"setpriv [^\n]*--no-new-privs")
+
+
+class PackageVersionsTests(unittest.TestCase):
+    def test_every_root_with_the_installer_supplies_the_versions_it_reads(self):
+        needed = set(re.findall(r"\$\(gate (\w+_(?:version|sha256))\)", INSTALLER))
+        self.assertEqual(needed, set(json.loads((MODULE / "gate-runner-packages.json").read_text())))
+        roots = {}
+        for file in MODULE.parent.glob("*/*.tf"):
+            roots[file.parent.name] = roots.get(file.parent.name, "") + file.read_text()
+        with_installer = {name: text for name, text in roots.items() if '"install-gate-runner.sh"' in text}
+        self.assertLessEqual({"aws-build-host", "aws-light-runners"}, set(with_installer))
+        for name, text in with_installer.items():
+            with self.subTest(root=name):
+                self.assertRegex(text, r"host_config += merge\(jsondecode\(file\(\"[^\"]*/gate-runner-packages\.json\"\)\), \{")
 
 
 if __name__ == "__main__":

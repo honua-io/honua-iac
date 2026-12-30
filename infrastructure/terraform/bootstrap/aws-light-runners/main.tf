@@ -14,7 +14,7 @@ locals {
   }
   app_parameter       = "/${local.name}/github-app"
   heartbeat_parameter = "/${local.name}/heartbeat"
-  runner_host_config = {
+  runner_host_config = merge(jsondecode(file("${local.build_host}/gate-runner-packages.json")), {
     region            = var.region
     org               = "honua-io"
     group             = var.runner_group
@@ -32,11 +32,9 @@ locals {
     runner_count        = var.runner_count
     cpu_quota_percent   = var.runner_cpu_quota_percent
     memory_max_gib      = var.runner_memory_max_gib
-    runner_version      = "2.338.2"
-    runner_sha256       = "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
     app_parameter       = local.app_parameter
     heartbeat_parameter = local.heartbeat_parameter
-  }
+  })
   build_host = "${path.module}/../aws-build-host"
   # As in the build host: user data omits comments and indentation. ensure-dotnet-sdk.sh embeds Python and keeps its indentation.
   bootstrap_scripts = { for name in ["ensure-dotnet-sdk.sh", "../shared/install-docker.sh", "install-build-tools.sh", "install-job-file-trash.sh", "install-gate-runner.sh"] :

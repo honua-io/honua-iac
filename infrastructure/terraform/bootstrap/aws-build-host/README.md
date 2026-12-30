@@ -396,7 +396,8 @@ parameter, so an older launch template version no longer boots. Full-line `# `
 comments, unit descriptions, line continuations and, except in the two scripts that embed Python, indentation
 are also dropped from the embedded scripts (the files keep them), so do not add
 indentation-sensitive text to the others. Extract only the runner section
-for a live convergence; the idle timer still installs before network bootstrap:
+for a live convergence; the idle timer still installs before network bootstrap.
+**An apply alone changes nothing on the running host**, only the next one; the convergence does:
 
 ```bash
 # After terraform apply, on the operator machine:
@@ -509,9 +510,12 @@ group=honua-lane-build-host   # and: export AWS_REGION=<region>
    The boot then starts no runner, and the hold stays until step 8. After `cloud-init status --wait`,
    `systemctl is-active 'honua-gate-runner@*'` must show none. If it shows some, the hold came too late: drain them.
 7. **Check** `nproc`, `free -g`, the limits (`systemctl show -p MemoryMax user.slice user-1000.slice trunkfull.slice lanedocker.slice`)
-   and `jq .disabled_runners /etc/honua-gate-runner.json`.
+   and `jq .disabled_runners /etc/honua-gate-runner.json`. A runner account must be able to start `aws` with a job's restrictions:
+   `sudo systemd-run --quiet --pipe --wait --uid=gate-runner-4 -p NoNewPrivileges=yes aws --version`.
 8. **Canary.** `sudo honua-quiet-window resume 4` starts one heavy runner. When its first job has passed,
    `sudo honua-quiet-window resume` starts the others. Then lift the pause of the batch queue, at eight runs at once.
+   In the next PR Gate run, the log of `PR Gate / Runner select` must say `build host online`. With `build host unreadable`,
+   test shards go to hosted runners while this host stands idle.
    Wait until every run listed in step 3 has ended; one failed 40 minutes after its first job on the new host.
    Then rerun each one that failed in `Build missing managed test outputs`, with all its jobs:
    `gh run rerun <run id> -R honua-io/honua-server`. `--failed` is not enough, because it does not build the files again.

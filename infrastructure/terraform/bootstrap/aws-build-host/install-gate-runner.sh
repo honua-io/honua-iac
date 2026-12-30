@@ -376,8 +376,8 @@ require_free_disk() {
 }
 
 check_prerequisites() {
-  # Unlike runuser/PAM, setpriv preserves the service's open-file limit.
-  setpriv --reuid "$uid" --regid "$(id -g "$user")" --init-groups \
+  # Unlike runuser/PAM, setpriv preserves the service's open-file limit. Jobs have no new privileges either.
+  setpriv --reuid "$uid" --regid "$(id -g "$user")" --init-groups --no-new-privs \
     env HOME="$home" /bin/bash -c '. /etc/honua-gate-runner-env; exec /usr/local/bin/honua-gate-runner-check'
 }
 
