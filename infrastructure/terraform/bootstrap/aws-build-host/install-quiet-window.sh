@@ -75,6 +75,7 @@ RandomizedDelaySec=0
 DROPIN
 # Earlier versions drained the runners every day.
 systemctl disable --now honua-quiet-window-{drain,resume}.timer honua-quiet-window-boot.service 2>/dev/null || true
-rm -f /etc/systemd/system/honua-quiet-window-* /run/honua-quiet-window.hold
+rm -f /etc/systemd/system/honua-quiet-window-*
+# A hold stays until "resume": the runners' start jobs may still be queued, and systemd checks the hold only when it runs them.
 systemctl daemon-reload
 systemctl restart apt-daily-upgrade.timer

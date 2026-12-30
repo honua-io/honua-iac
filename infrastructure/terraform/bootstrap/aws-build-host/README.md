@@ -399,7 +399,7 @@ ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -e
    `grep -E '^(anon|shmem) ' /sys/fs/cgroup/user.slice/user-1000.slice/memory.stat`.
 3. **Drain.** Pause lane builds, wait for any trunk full run to end, then run
    `sudo honua-quiet-window drain` until `busy=0`.
-4. **Converge** with the command above. It removes the hold and starts no runner. The command skips the
+4. **Converge** with the command above. It starts no runner and leaves the hold in place until step 6. The command skips the
    idle-stop script, which also stops abandoned lane commands. Install it from the same user data:
    `sed -n '/^cat > \/usr\/local\/sbin\/honua-build-host-idle-stop/,/^systemctl enable --now honua-build-host-idle-stop.timer/p'`.
 5. **Docker.** If containers kept it running, `sudo systemctl restart docker`, which ends them. Then
@@ -462,6 +462,9 @@ group=honua-lane-build-host   # and: export AWS_REGION=<region>
    ```
 
    Whoever sets the capacity to one meanwhile starts nothing. PR Gate jobs use hosted runners and `remote-run` waits.
+   **Nothing alarms while launches are suspended.** If your session ends here, there is no build host until someone runs
+   step 5. That is accepted because the pause takes minutes and an operator attends it. Whoever finds the group empty checks
+   the `SuspendedProcesses` query above and runs step 5.
 5. **Allow launches again.** This also undoes step 4 when the replacement is called off:
 
    ```bash
@@ -479,7 +482,7 @@ group=honua-lane-build-host   # and: export AWS_REGION=<region>
    HOLD
    ```
 
-   The boot then starts no runner and removes the hold at its end. After `cloud-init status --wait`,
+   The boot then starts no runner, and the hold stays until step 8. After `cloud-init status --wait`,
    `systemctl is-active 'honua-gate-runner@*'` must show none. If it shows some, the hold came too late: drain them.
 7. **Check** `nproc`, `free -g`, the limits (`systemctl show -p MemoryMax user.slice user-1000.slice trunkfull.slice lanedocker.slice`)
    and `jq .disabled_runners /etc/honua-gate-runner.json`.
@@ -545,7 +548,7 @@ jobs, so their throughput depends on the number of runners. With `gate_runner_en
   Jobs already queued keep asking for `honua-heavy`, which the heavy runners still serve. To
   go back, set the label to `honua-heavy` again.
 
-Rollout and rollback follow "Rollout of the 43-runner layout". To send short jobs elsewhere, set the
+Rollout and rollback follow "Rollout of the 47-runner layout". To send short jobs elsewhere, set the
 variable back first and let queued `honua-short` jobs finish.
 
 ## Trunk full-run runners

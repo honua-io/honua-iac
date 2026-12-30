@@ -124,6 +124,24 @@ class RunnerResourceTests(unittest.TestCase):
         self.assertEqual(json.loads((self.root / "daemon.json").read_text()), {"cgroup-parent": "lanedocker.slice"})
         self.assertEqual((self.root / "systemctl").read_text(), "restart docker\n")
 
+    def test_a_failed_adjustment_keeps_the_live_configuration(self):
+        source = INSTALLER.read_text()
+        adjust = source[source.index("use_large_host_limits() {"):source.index('\ngate() {')]
+        self.assertIn('mv -f "$gate_config.new" "$gate_config"', adjust)
+        self.config.write_text("live")
+        for threads in (4, 8):
+            for failing_call in (1, 2):
+                Path(f"{self.config}.new").write_text(json.dumps({"disabled_runners_on_threaded_cores": [2]}))
+                (self.root / "calls").unlink(missing_ok=True)
+                script = (f"set -euo pipefail\nnproc() {{ echo {threads}; }}\nlscpu() {{ printf '%s,0\\n' 0 1 2 3; }}\n"
+                          f'jq() {{ echo >> "$ROOT/calls"; (( $(wc -l < "$ROOT/calls") != FAILING + 1 )) && command jq "$@"; }}\n{adjust}')
+                result = subprocess.run(["/bin/bash", "-c", script], capture_output=True, timeout=5,
+                                        env=dict(os.environ, gate_config=str(self.config), ROOT=str(self.root), FAILING=str(failing_call)))
+                fails = failing_call == 1 or threads == 8
+                self.assertEqual(result.returncode != 0, fails, result.stderr)
+                self.assertEqual(self.config.read_text() == "live", fails)
+                self.config.write_text("live")
+
     def test_runner_and_its_docker_manager_join_the_same_slice(self):
         source = INSTALLER.read_text()
         self.assertIn('\nSlice=$(runner_slice "$1")\n', source)
