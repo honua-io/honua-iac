@@ -3,6 +3,7 @@
 cat > /usr/local/sbin/honua-lane-temp-cleanup <<'PYTHON'
 #!/usr/bin/python3 -I
 # Delete idle temporary files of the calling account. With --dry-run, print them and change nothing.
+import contextlib
 import errno
 import fcntl
 import itertools
@@ -20,7 +21,7 @@ BATCH = 2000
 PROC = "/proc"
 ROOTS = ("/tmp", "/var/tmp")
 # Directories of this program, for entries that may still be in use and for those that are not.
-CHECKING = ".honua-lane-temp-cleanup-"
+CHECKING = ".honua-lane-temp-checking-"
 UNUSED = ".honua-lane-temp-unused-"
 # A lock changes no time of its file, and its next user must find the same file: never delete shared locks.
 SHARED_LOCKS = re.compile(r"NuGetScratch|\.dotnet$|.*lock", re.IGNORECASE)
@@ -108,9 +109,9 @@ def move(path, target):
     os.chmod(path, mode | stat.S_IWUSR)
     try:
         os.rename(path, target)
-        path = target
     finally:
-        os.chmod(path, mode)
+        # A stop signal can arrive directly after the rename.
+        os.chmod(target if os.path.lexists(target) else path, mode)
 
 
 def delete(path):
@@ -149,13 +150,19 @@ def delete_all(root, aside):
     return deleted, failed
 
 
-# What a run that was ended left behind. Entries it had not finished checking go back; the others were unused.
+# The directories that a run which was ended left behind.
+def leftovers(root):
+    for name in sorted(os.listdir(root)):
+        status = os.lstat(f"{root}/{name}")
+        if name.startswith((CHECKING, UNUSED)) and status.st_uid == os.getuid() and stat.S_ISDIR(status.st_mode):
+            yield name
+
+
+# Entries that the ended run had not finished checking go back; the others were unused.
 def finish_ended_run(root):
     deleted = failed = 0
-    for name in sorted(os.listdir(root)):
+    for name in leftovers(root):
         aside = f"{root}/{name}"
-        if not name.startswith((CHECKING, UNUSED)) or os.lstat(aside).st_uid != os.getuid() or not stat.S_ISDIR(os.lstat(aside).st_mode):
-            continue
         if name.startswith(UNUSED):
             counts = delete_all(root, aside)
             deleted, failed = deleted + counts[0], failed + counts[1]
@@ -164,32 +171,30 @@ def finish_ended_run(root):
     return deleted, failed
 
 
-# Moves entries aside, so that no process can open them by their path any more. A process that uses one had it
-# open before the move and appears in the snapshot under the new path. Those go back before anything is deleted.
+# Moves each entry aside as soon as it is found idle, so that no process can open it by its path any more. A process
+# that uses one had it open before the move and appears in the snapshot under the new path. Those go back before
+# anything is deleted.
 def delete_unused(root, entries):
     aside = tempfile.mkdtemp(prefix=CHECKING, dir=root)
-    unchecked = []
+    used = None
     try:
         for original in entries:
-            name = os.path.basename(original)
-            unchecked.append(name)
             try:
-                move(original, f"{aside}/{name}")
+                move(original, f"{aside}/{os.path.basename(original)}")
             except OSError as error:
-                unchecked.remove(name)
                 print(f"Kept {original}: {error.strerror}")
         snapshot = Snapshot()
-        unchecked = [name for name in unchecked if f"{aside}/{name}" in snapshot.paths]
+        used = [name for name in os.listdir(aside) if f"{aside}/{name}" in snapshot.paths]
     finally:
         # After an error or a stop signal, everything goes back.
-        left = restore(root, aside, [name for name in unchecked if os.path.lexists(f"{aside}/{name}")])
+        left = restore(root, aside, os.listdir(aside) if used is None else used)
         if not os.listdir(aside):
             os.rmdir(aside)
     if not os.path.isdir(aside):
         return 0, 0
     if left:
         taken, aside = aside, tempfile.mkdtemp(prefix=CHECKING, dir=root)
-        for name in set(os.listdir(taken)) - set(unchecked):
+        for name in set(os.listdir(taken)) - set(used):
             move(f"{taken}/{name}", f"{aside}/{name}")
     unused = f"{root}/{UNUSED}{os.path.basename(aside)[len(CHECKING):]}"
     os.rename(aside, unused)
@@ -197,18 +202,21 @@ def delete_unused(root, entries):
 
 
 def clean(root, since):
-    lock = os.open(root, os.O_RDONLY)
-    try:
-        # Two runs at once would take each other's entries for leftovers.
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        deleted, failed = finish_ended_run(root)
-        entries = idle_entries(root, since, Snapshot())
-        while batch := list(itertools.islice(entries, BATCH)):
-            counts = delete_unused(root, batch)
-            deleted, failed = deleted + counts[0], failed + counts[1]
-        return deleted, failed
-    finally:
-        os.close(lock)
+    deleted, failed = finish_ended_run(root)
+    entries = idle_entries(root, since, Snapshot())
+    for first in entries:
+        counts = delete_unused(root, itertools.chain([first], itertools.islice(entries, BATCH - 1)))
+        deleted, failed = deleted + counts[0], failed + counts[1]
+    return deleted, failed
+
+
+# Two runs at once would take each other's entries for leftovers. Other accounts cannot open this file.
+def lock():
+    if "RUNTIME_DIRECTORY" not in os.environ:
+        sys.exit("Without --dry-run, start honua-lane-temp-cleanup.service instead.")
+    file = open(os.environ["RUNTIME_DIRECTORY"] + "/lock", "w")
+    fcntl.flock(file, fcntl.LOCK_EX)
+    return file
 
 
 def main():
@@ -218,15 +226,18 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("Stopped."))
     since = time.time() - IDLE_SECONDS
     deleted = failed = 0
-    for root in filter(os.path.isdir, ROOTS):
-        if os.statvfs(root).f_flag & os.ST_NOATIME:
-            sys.exit(f"{root} records no access times, so files that are only read would look idle.")
-        if dry_run:
-            for deleted, path in enumerate(idle_entries(root, since, Snapshot()), deleted + 1):
-                print(path)
-        else:
-            counts = clean(root, since)
-            deleted, failed = deleted + counts[0], failed + counts[1]
+    with contextlib.nullcontext() if dry_run else lock():
+        for root in filter(os.path.isdir, ROOTS):
+            if os.statvfs(root).f_flag & os.ST_NOATIME:
+                sys.exit(f"{root} records no access times, so files that are only read would look idle.")
+            if dry_run:
+                for name in leftovers(root):
+                    print(f"Left by a run that was ended, {'to be deleted' if name.startswith(UNUSED) else 'to be put back'}: {root}/{name}")
+                for deleted, path in enumerate(idle_entries(root, since, Snapshot()), deleted + 1):
+                    print(path)
+            else:
+                counts = clean(root, since)
+                deleted, failed = deleted + counts[0], failed + counts[1]
     print(f"{'Would delete' if dry_run else 'Deleted'} {deleted} entries; {failed} only partly.")
     sys.exit(1 if failed else 0)
 
@@ -252,6 +263,8 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=/tmp /var/tmp
+RuntimeDirectory=honua-lane-temp-cleanup
+RuntimeDirectoryMode=0700
 RestrictNamespaces=yes
 SERVICE
 

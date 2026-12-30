@@ -327,8 +327,8 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
   - It keeps entries that hold a mount point or another account's directory with something in it, and by name `NuGetScratch*`, `.dotnet` and
     everything with `lock` in it, because deleting a shared lock lets two processes hold it.
   - Entries are first moved aside, so nobody can open them any more; then those in use are moved back, and only after that the rest is deleted.
-    A run that is stopped puts everything back at once, a killed one at the start of the next run. If a name is taken again by then,
-    the entry stays in `/tmp/.honua-lane-temp-cleanup-*`, and every run says so.
+    If a run ends early, what it had not finished checking goes back at once or, at the latest, at the start of the next run. If a name is taken again by then,
+    the entry stays in `/tmp/.honua-lane-temp-checking-*`, and every run says so.
   - A source directory of a stopped container's mount does not count as used.
   - A failed delete makes the service fail: `systemctl status honua-lane-temp-cleanup`. To list without deleting:
     `sudo systemd-run --pipe --wait --uid=ubuntu -p "AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH" honua-lane-temp-cleanup --dry-run`

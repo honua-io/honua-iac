@@ -52,6 +52,9 @@ class CleanupTestCase(unittest.TestCase):
         self.program = {"__name__": "program"}
         exec(PROGRAM, self.program)
         self.program.update(ROOTS=(str(self.root),), os=FakeOs())
+        environment = mock.patch.dict(os.environ, RUNTIME_DIRECTORY=str(self.base))
+        environment.start()
+        self.addCleanup(environment.stop)
 
     def entry(self, name, changed_days=3, read_days=3):
         path = self.root / name / "deep/file"
@@ -197,21 +200,80 @@ class LaneTempCleanupTests(CleanupTestCase):
         def snapshot():
             looks.append(None)
             if len(looks) == 2:
-                action(*self.root.glob(".honua-lane-temp-cleanup-*"))
+                action(*self.root.glob(".honua-lane-temp-*"))
             return look()
         self.program["Snapshot"] = snapshot
 
     def test_entries_in_use_go_back_before_anything_is_deleted(self):
         used = self.entry("used")
         self.entry("idle")
-        used.parent.parent.chmod(0o500)
-        self.addCleanup(used.parent.parent.chmod, 0o700)
-        self.look_again(lambda aside: (self.process / "fd/3").symlink_to(aside / "used/deep/file"))
+        used.write_text("used")
+        self.age(used)
+        self.look_again(lambda aside: (self.process / "fd/3").symlink_to(
+            next(path for path in aside.glob("*/deep/file") if path.read_text() == "used")))
         delete, seen = self.program["delete"], []
         self.program["delete"] = lambda path: (seen.append(used.exists()), delete(path))
         self.assertEqual(self.clean()[0], ["used"])
         self.assertEqual(seen, [True])
-        self.assertEqual(used.parent.parent.stat().st_mode & 0o777, 0o500)
+
+    def test_a_read_only_entry_in_use_goes_back_with_its_mode(self):
+        used = self.entry("used").parent.parent
+        used.chmod(0o500)
+        self.addCleanup(used.chmod, 0o700)
+        self.look_again(lambda aside: (self.process / "fd/3").symlink_to(aside / "used/deep/file"))
+        self.assertEqual(self.clean()[0], ["used"])
+        self.assertEqual(used.stat().st_mode & 0o777, 0o500)
+
+    def test_nothing_can_be_written_to_an_entry_after_its_check(self):
+        first = self.entry("a")
+        self.entry("b")
+        check, late = self.program["is_idle"], []
+
+        def is_idle(path, *arguments):
+            if path.endswith("/b"):
+                late.append(first.exists())
+            return check(path, *arguments)
+        self.program["is_idle"] = is_idle
+        self.assertEqual(self.clean()[0], [])
+        self.assertEqual(late, [False])
+
+    def test_a_stop_directly_after_a_move_loses_nothing(self):
+        for mode in (0o700, 0o500):
+            with self.subTest(mode=oct(mode)):
+                entry = self.root / f"entry{mode}"
+                self.entry(entry.name)
+                entry.chmod(mode)
+                self.addCleanup(entry.chmod, 0o700)
+                rename = os.rename
+
+                def stop(source, target):
+                    rename(source, target)
+                    del self.program["os"].rename
+                    raise SystemExit("Stopped.")
+                self.program["os"].rename = stop
+                self.assertIn(entry.name, self.clean()[0])
+                self.assertEqual((self.status, entry.stat().st_mode & 0o777), ("Stopped.", mode))
+
+    def test_the_dry_run_names_leftovers(self):
+        for name in ("checking-a", "unused-b"):
+            (self.root / f".honua-lane-temp-{name}").mkdir()
+        output = self.clean("--dry-run")[1]
+        self.assertIn(f"to be put back: {self.root}/.honua-lane-temp-checking-a\n", output)
+        self.assertIn(f"to be deleted: {self.root}/.honua-lane-temp-unused-b\n", output)
+
+    def test_leftovers_of_the_first_version_are_never_put_back(self):
+        # It numbered the entries, so their names are lost. The idle rule applies to them like to any other entry.
+        self.entry(".honua-lane-temp-cleanup-old/0")
+        self.age(self.root / ".honua-lane-temp-cleanup-old")
+        self.entry(".honua-lane-temp-cleanup-new/0", changed_days=1)
+        self.assertEqual(self.clean()[0], [".honua-lane-temp-cleanup-new"])
+
+    def test_only_the_service_deletes(self):
+        self.entry("idle")
+        with mock.patch.dict(os.environ):
+            del os.environ["RUNTIME_DIRECTORY"]
+            self.assertEqual(self.clean()[0], ["idle"])
+        self.assertIn("start honua-lane-temp-cleanup.service", self.status)
 
     def test_a_run_that_is_stopped_while_it_checks_puts_everything_back(self):
         for name in ("one", "two"):
@@ -224,7 +286,7 @@ class LaneTempCleanupTests(CleanupTestCase):
     def test_what_a_killed_run_left_goes_back_or_is_deleted(self):
         for name in ("used", "taken", "unused"):
             self.entry(name, changed_days=0)
-        checking, unused = self.root / ".honua-lane-temp-cleanup-a", self.root / ".honua-lane-temp-unused-b"
+        checking, unused = self.root / ".honua-lane-temp-checking-a", self.root / ".honua-lane-temp-unused-b"
         for directory, names in ((checking, ("used", "taken")), (unused, ("unused",))):
             directory.mkdir()
             for name in names:
@@ -341,7 +403,7 @@ class RealProcessTests(CleanupTestCase):
         left, output = self.clean()
         self.assertEqual((self.root / "used").read_text(), "new")
         self.assertEqual(len(left), 2)
-        self.assertTrue(left[0].startswith(".honua-lane-temp-cleanup-"))
+        self.assertTrue(left[0].startswith(".honua-lane-temp-checking-"))
         self.assertIn("its name is taken again", output)
         self.assertEqual(os.fstat(opened[0].fileno()).st_nlink, 1)
 
