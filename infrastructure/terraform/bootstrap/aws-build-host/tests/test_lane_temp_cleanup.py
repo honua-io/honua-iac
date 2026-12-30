@@ -3,9 +3,11 @@
 import contextlib
 import fcntl
 import io
+import itertools
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import subprocess
 import tempfile
@@ -25,6 +27,7 @@ class FakeOs:
 
     def __init__(self):
         self.uid = os.getuid()
+        self.others = set()
 
     def __getattr__(self, name):
         return getattr(os, name)
@@ -36,6 +39,7 @@ class FakeOs:
         real = os.lstat(path)
         status = types.SimpleNamespace(**{name: getattr(real, name) for name in dir(real) if name.startswith("st_")})
         status.st_ctime = real.st_mtime
+        status.st_uid += os.path.basename(path) in self.others
         return status
 
 
@@ -49,6 +53,9 @@ class CleanupTestCase(unittest.TestCase):
         self.program = {"__name__": "program"}
         exec(PROGRAM, self.program)
         self.program.update(ROOTS=(str(self.root),), os=FakeOs())
+        environment = mock.patch.dict(os.environ, RUNTIME_DIRECTORY=str(self.base))
+        environment.start()
+        self.addCleanup(environment.stop)
 
     def entry(self, name, changed_days=3, read_days=3):
         path = self.root / name / "deep/file"
@@ -187,6 +194,164 @@ class LaneTempCleanupTests(CleanupTestCase):
         self.assertEqual((len(left), self.status), (1, 1))
         self.assertIn("Partly deleted: ", output)
 
+    def look_again(self, action):
+        """Act at the second look at the processes, when the entries have been moved aside."""
+        look, looks = self.program["Snapshot"], []
+
+        def snapshot():
+            looks.append(None)
+            if len(looks) == 2:
+                action(*self.root.glob(".honua-lane-temp-*"))
+            return look()
+        self.program["Snapshot"] = snapshot
+
+    def test_entries_in_use_go_back_before_anything_is_deleted(self):
+        used = self.entry("used")
+        self.entry("idle")
+        used.write_text("used")
+        self.age(used)
+        self.look_again(lambda aside: (self.process / "fd/3").symlink_to(
+            next(path for path in aside.glob("*/deep/file") if path.read_text() == "used")))
+        delete, seen = self.program["delete"], []
+        self.program["delete"] = lambda path: (seen.append(used.exists()), delete(path))
+        self.assertEqual(self.clean()[0], ["used"])
+        self.assertEqual(seen, [True])
+
+    def test_a_read_only_entry_in_use_goes_back_with_its_mode(self):
+        used = self.entry("used").parent.parent
+        used.chmod(0o500)
+        self.addCleanup(used.chmod, 0o700)
+        self.look_again(lambda aside: (self.process / "fd/3").symlink_to(aside / "used/deep/file"))
+        self.assertEqual(self.clean()[0], ["used"])
+        self.assertEqual(used.stat().st_mode & 0o777, 0o500)
+
+    def test_nothing_can_be_written_to_an_entry_after_its_check(self):
+        first = self.entry("a")
+        self.entry("b")
+        check, late = self.program["is_idle"], []
+
+        def is_idle(path, *arguments):
+            if path.endswith("/b"):
+                late.append(first.exists())
+            return check(path, *arguments)
+        self.program["is_idle"] = is_idle
+        self.assertEqual(self.clean()[0], [])
+        self.assertEqual(late, [False])
+
+    def test_a_stop_directly_after_a_move_loses_nothing(self):
+        for mode in (0o700, 0o500):
+            with self.subTest(mode=oct(mode)):
+                entry = self.root / f"entry{mode}"
+                self.entry(entry.name)
+                entry.chmod(mode)
+                self.addCleanup(entry.chmod, 0o700)
+                rename = self.program["rename"]
+
+                def stop(source, target):
+                    rename(source, target)
+                    self.program["rename"] = rename
+                    raise SystemExit("Stopped.")
+                self.program["rename"] = stop
+                self.assertIn(entry.name, self.clean()[0])
+                self.assertEqual((self.status, entry.stat().st_mode & 0o777), ("Stopped.", mode))
+
+    def test_files_that_disappear_after_the_listing_do_not_matter(self):
+        self.entry("idle")
+        for arguments in (("--dry-run",), ()):
+            with self.subTest(arguments=arguments):
+                program_os, gone = self.program["os"], ["a-gone", "zz-gone"]
+                program_os.listdir = lambda path: os.listdir(path) + (gone if str(path) == str(self.root) else [])
+                self.clean(*arguments)
+                self.assertEqual(self.status, 0)
+        self.assertEqual(os.listdir(self.root), [])
+
+    def test_a_batch_ends_after_its_time_even_if_the_scan_finds_nothing_more(self):
+        seconds = itertools.count()
+        self.program["time"] = types.SimpleNamespace(time=time.time, monotonic=lambda: next(seconds))
+        batches, delete_all = [], self.program["delete_all"]
+        self.program["delete_all"] = lambda root, aside: (batches.append(len(os.listdir(aside))), delete_all(root, aside))[1]
+        self.entry("a-idle")
+        (self.root / "b-new").write_text("new")
+        self.entry("c-idle")
+        self.assertEqual((self.clean()[0], batches), (["b-new"], [1, 1]))
+
+    def test_a_name_taken_at_the_last_moment_is_not_replaced(self):
+        used = self.entry("used").parent.parent
+        used.chmod(0o500)
+        self.look_again(lambda aside: (self.process / "fd/3").symlink_to(aside / "used/deep/file"))
+        move = self.program["move"]
+
+        def late(path, target):
+            if target == str(used):
+                used.mkdir()
+            move(path, target)
+        self.program["move"] = late
+        left, output = self.clean()
+        self.addCleanup((self.root / left[0] / "used").chmod, 0o700)
+        self.assertEqual((os.listdir(used), len(left)), ([], 2))
+        self.assertIn("its name is taken again", output)
+        self.assertEqual((self.root / left[0] / "used").stat().st_mode & 0o777, 0o500)
+
+    def test_the_dry_run_names_leftovers(self):
+        for name in ("checking-a", "unused-b"):
+            (self.root / f".honua-lane-temp-{name}").mkdir()
+        output = self.clean("--dry-run")[1]
+        self.assertIn(f"to be put back: {self.root}/.honua-lane-temp-checking-a\n", output)
+        self.assertIn(f"to be deleted: {self.root}/.honua-lane-temp-unused-b\n", output)
+
+    def test_leftovers_of_the_first_version_are_never_put_back(self):
+        # It numbered the entries, so their names are lost. The idle rule applies to them like to any other entry.
+        self.entry(".honua-lane-temp-cleanup-old/0")
+        self.age(self.root / ".honua-lane-temp-cleanup-old")
+        self.entry(".honua-lane-temp-cleanup-new/0", changed_days=1)
+        self.assertEqual(self.clean()[0], [".honua-lane-temp-cleanup-new"])
+
+    def test_only_the_service_deletes(self):
+        self.entry("idle")
+        with mock.patch.dict(os.environ):
+            del os.environ["RUNTIME_DIRECTORY"]
+            self.assertEqual(self.clean()[0], ["idle"])
+        self.assertIn("start honua-lane-temp-cleanup.service", self.status)
+
+    def test_a_run_that_is_stopped_while_it_checks_puts_everything_back(self):
+        for name in ("one", "two"):
+            self.entry(name)
+        self.look_again(lambda aside: os.kill(os.getpid(), signal.SIGTERM))
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        self.assertEqual(self.clean()[0], ["one", "two"])
+        self.assertEqual(self.status, "Stopped.")
+
+    def test_what_a_killed_run_left_goes_back_or_is_deleted(self):
+        for name in ("used", "taken", "unused"):
+            self.entry(name, changed_days=0)
+        checking, unused = self.root / ".honua-lane-temp-checking-a", self.root / ".honua-lane-temp-unused-b"
+        for directory, names in ((checking, ("used", "taken")), (unused, ("unused",))):
+            directory.mkdir()
+            for name in names:
+                (self.root / name).rename(directory / name)
+        self.entry("taken", changed_days=0)
+        left, output = self.clean()
+        self.assertEqual(left, [checking.name, "taken", "used"])
+        self.assertEqual(os.listdir(checking), ["taken"])
+        self.assertIn(f"{self.root}/taken is at {checking}/taken", output)
+
+    def test_a_read_only_entry_goes(self):
+        path = self.entry("idle")
+        path.parent.parent.chmod(0o500)
+        self.assertEqual(self.clean()[0], [])
+
+    def test_a_file_of_another_account_inside_an_entry_does_not_keep_it(self):
+        for name in ("entry", "full", "empty", "top-level"):
+            self.entry(name)
+        (self.root / "entry/deep/file").rename(self.root / "entry/deep/theirs")
+        (self.root / "full/their-directory").mkdir()
+        (self.root / "full/their-directory/file").touch()
+        (self.root / "empty/their-directory").mkdir()
+        for path in ("entry/deep", "entry", "full/their-directory/file", "full/their-directory", "full", "empty/their-directory", "empty"):
+            self.age(self.root / path)
+        self.program["os"].others = {"theirs", "their-directory", "top-level"}
+        self.assertEqual(self.clean()[0], ["full", "top-level"])
+
     def test_several_batches_delete_everything(self):
         self.program["BATCH"] = 2
         for number in range(5):
@@ -276,6 +441,7 @@ class RealProcessTests(CleanupTestCase):
         left, output = self.clean()
         self.assertEqual((self.root / "used").read_text(), "new")
         self.assertEqual(len(left), 2)
+        self.assertTrue(left[0].startswith(".honua-lane-temp-checking-"))
         self.assertIn("its name is taken again", output)
         self.assertEqual(os.fstat(opened[0].fileno()).st_nlink, 1)
 

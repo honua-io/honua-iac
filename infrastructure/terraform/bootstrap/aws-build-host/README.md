@@ -338,9 +338,12 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
   runs, and deletes what the lane account left in `/tmp` and `/var/tmp`. Enabling the timer starts no run.
   - It judges top-level entries as a whole. One goes when nothing in it was changed for 48 hours or read for at least
     24 (the disk records a read only once a day), and no process uses anything in it. To keep an entry, change it.
-  - It keeps entries that hold a mount point or files of another account, and by name `NuGetScratch*`, `.dotnet` and
+  - It keeps entries that hold a mount point or another account's directory with something in it, and by name `NuGetScratch*`, `.dotnet` and
     everything with `lock` in it, because deleting a shared lock lets two processes hold it.
-  - Entries are first moved aside, so nobody can open them any more; then those in use are moved back and the rest deleted.
+  - Entries are first moved aside, so nobody can open them any more; then those in use are moved back, and only after that the rest is deleted.
+    A process that comes back to a two-day-old entry at that moment misses it for a few seconds, or longer while a very large entry is checked.
+    If a run ends early, what it had not finished checking goes back at once or, at the latest, at the start of the next run. If a name is taken again by then,
+    the entry stays in `/tmp/.honua-lane-temp-checking-*`, and every run says so.
   - A source directory of a stopped container's mount does not count as used.
   - A failed delete makes the service fail: `systemctl status honua-lane-temp-cleanup`. To list without deleting:
     `sudo systemd-run --pipe --wait --uid=ubuntu -p "AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH" honua-lane-temp-cleanup --dry-run`
