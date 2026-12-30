@@ -3,6 +3,7 @@
 import contextlib
 import fcntl
 import io
+import itertools
 import os
 from pathlib import Path
 import re
@@ -244,15 +245,52 @@ class LaneTempCleanupTests(CleanupTestCase):
                 self.entry(entry.name)
                 entry.chmod(mode)
                 self.addCleanup(entry.chmod, 0o700)
-                rename = os.rename
+                rename = self.program["rename"]
 
                 def stop(source, target):
                     rename(source, target)
-                    del self.program["os"].rename
+                    self.program["rename"] = rename
                     raise SystemExit("Stopped.")
-                self.program["os"].rename = stop
+                self.program["rename"] = stop
                 self.assertIn(entry.name, self.clean()[0])
                 self.assertEqual((self.status, entry.stat().st_mode & 0o777), ("Stopped.", mode))
+
+    def test_files_that_disappear_after_the_listing_do_not_matter(self):
+        self.entry("idle")
+        for arguments in (("--dry-run",), ()):
+            with self.subTest(arguments=arguments):
+                program_os, gone = self.program["os"], ["a-gone", "zz-gone"]
+                program_os.listdir = lambda path: os.listdir(path) + (gone if str(path) == str(self.root) else [])
+                self.clean(*arguments)
+                self.assertEqual(self.status, 0)
+        self.assertEqual(os.listdir(self.root), [])
+
+    def test_a_batch_ends_after_its_time_even_if_the_scan_finds_nothing_more(self):
+        seconds = itertools.count()
+        self.program["time"] = types.SimpleNamespace(time=time.time, monotonic=lambda: next(seconds))
+        batches, delete_all = [], self.program["delete_all"]
+        self.program["delete_all"] = lambda root, aside: (batches.append(len(os.listdir(aside))), delete_all(root, aside))[1]
+        self.entry("a-idle")
+        (self.root / "b-new").write_text("new")
+        self.entry("c-idle")
+        self.assertEqual((self.clean()[0], batches), (["b-new"], [1, 1]))
+
+    def test_a_name_taken_at_the_last_moment_is_not_replaced(self):
+        used = self.entry("used").parent.parent
+        used.chmod(0o500)
+        self.look_again(lambda aside: (self.process / "fd/3").symlink_to(aside / "used/deep/file"))
+        move = self.program["move"]
+
+        def late(path, target):
+            if target == str(used):
+                used.mkdir()
+            move(path, target)
+        self.program["move"] = late
+        left, output = self.clean()
+        self.addCleanup((self.root / left[0] / "used").chmod, 0o700)
+        self.assertEqual((os.listdir(used), len(left)), ([], 2))
+        self.assertIn("its name is taken again", output)
+        self.assertEqual((self.root / left[0] / "used").stat().st_mode & 0o777, 0o500)
 
     def test_the_dry_run_names_leftovers(self):
         for name in ("checking-a", "unused-b"):

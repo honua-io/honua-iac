@@ -327,6 +327,7 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
   - It keeps entries that hold a mount point or another account's directory with something in it, and by name `NuGetScratch*`, `.dotnet` and
     everything with `lock` in it, because deleting a shared lock lets two processes hold it.
   - Entries are first moved aside, so nobody can open them any more; then those in use are moved back, and only after that the rest is deleted.
+    A process that comes back to a two-day-old entry at that moment misses it for a few seconds, or longer while a very large entry is checked.
     If a run ends early, what it had not finished checking goes back at once or, at the latest, at the start of the next run. If a name is taken again by then,
     the entry stays in `/tmp/.honua-lane-temp-checking-*`, and every run says so.
   - A source directory of a stopped container's mount does not count as used.

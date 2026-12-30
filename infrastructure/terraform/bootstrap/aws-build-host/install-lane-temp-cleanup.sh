@@ -4,6 +4,7 @@ cat > /usr/local/sbin/honua-lane-temp-cleanup <<'PYTHON'
 #!/usr/bin/python3 -I
 # Delete idle temporary files of the calling account. With --dry-run, print them and change nothing.
 import contextlib
+import ctypes
 import errno
 import fcntl
 import itertools
@@ -18,6 +19,9 @@ import time
 
 IDLE_SECONDS = 48 * 3600
 BATCH = 2000
+# A process that uses an entry misses it from its move until the end of the batch.
+BATCH_SECONDS = 2
+LIBC = ctypes.CDLL(None, use_errno=True)
 PROC = "/proc"
 ROOTS = ("/tmp", "/var/tmp")
 # Directories of this program, for entries that may still be in use and for those that are not.
@@ -85,33 +89,43 @@ def is_idle(path, since, device, snapshot):
         return all(is_idle(entry.path, since, device, snapshot) for entry in entries)
 
 
+# Yields None for each entry that stays, so that a batch can end during a long scan.
 def idle_entries(root, since, snapshot):
     device = os.lstat(root).st_dev
     for name in sorted(os.listdir(root)):
         path = f"{root}/{name}"
         if name.startswith((CHECKING, UNUSED)) or SHARED_LOCKS.match(name) or path in snapshot.paths:
+            yield None
             continue
         try:
             # The sticky bit protects the top-level entries of other accounts.
-            if os.lstat(path).st_uid == os.getuid() and is_idle(path, since, device, snapshot):
-                yield path
+            idle = os.lstat(path).st_uid == os.getuid() and is_idle(path, since, device, snapshot)
         except (FileNotFoundError, NotADirectoryError, PermissionError):
-            continue
+            idle = False
+        yield path if idle else None
+
+
+# Unlike os.rename, fails if the target exists.
+def rename(path, target):
+    current_directory, no_replace = -100, 1
+    if LIBC.renameat2(current_directory, os.fsencode(path), current_directory, os.fsencode(target), no_replace):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), path)
 
 
 # A directory that is moved to another parent must be writable.
 def move(path, target):
     status = os.lstat(path)
     if not stat.S_ISDIR(status.st_mode) or status.st_mode & stat.S_IWUSR:
-        os.rename(path, target)
+        rename(path, target)
         return
     mode = stat.S_IMODE(status.st_mode)
     os.chmod(path, mode | stat.S_IWUSR)
     try:
-        os.rename(path, target)
+        rename(path, target)
     finally:
         # A stop signal can arrive directly after the rename.
-        os.chmod(target if os.path.lexists(target) else path, mode)
+        os.chmod(path if os.path.lexists(path) else target, mode)
 
 
 def delete(path):
@@ -128,11 +142,11 @@ def delete(path):
 def restore(root, aside, names):
     left = 0
     for name in names:
-        if os.path.lexists(f"{root}/{name}"):
+        try:
+            move(f"{aside}/{name}", f"{root}/{name}")
+        except FileExistsError:
             left += 1
             print(f"Not put back, because its name is taken again: {root}/{name} is at {aside}/{name}")
-        else:
-            move(f"{aside}/{name}", f"{root}/{name}")
     return left
 
 
@@ -153,9 +167,11 @@ def delete_all(root, aside):
 # The directories that a run which was ended left behind.
 def leftovers(root):
     for name in sorted(os.listdir(root)):
-        status = os.lstat(f"{root}/{name}")
-        if name.startswith((CHECKING, UNUSED)) and status.st_uid == os.getuid() and stat.S_ISDIR(status.st_mode):
-            yield name
+        # Other programs delete their files meanwhile, so only this program's names are looked at.
+        if name.startswith((CHECKING, UNUSED)):
+            status = os.lstat(f"{root}/{name}")
+            if status.st_uid == os.getuid() and stat.S_ISDIR(status.st_mode):
+                yield name
 
 
 # Entries that the ended run had not finished checking go back; the others were unused.
@@ -175,14 +191,18 @@ def finish_ended_run(root):
 # that uses one had it open before the move and appears in the snapshot under the new path. Those go back before
 # anything is deleted.
 def delete_unused(root, entries):
+    end = time.monotonic() + BATCH_SECONDS
     aside = tempfile.mkdtemp(prefix=CHECKING, dir=root)
     used = None
     try:
         for original in entries:
-            try:
-                move(original, f"{aside}/{os.path.basename(original)}")
-            except OSError as error:
-                print(f"Kept {original}: {error.strerror}")
+            if original:
+                try:
+                    move(original, f"{aside}/{os.path.basename(original)}")
+                except OSError as error:
+                    print(f"Kept {original}: {error.strerror}")
+            if time.monotonic() >= end:
+                break
         snapshot = Snapshot()
         used = [name for name in os.listdir(aside) if f"{aside}/{name}" in snapshot.paths]
     finally:
@@ -204,7 +224,7 @@ def delete_unused(root, entries):
 def clean(root, since):
     deleted, failed = finish_ended_run(root)
     entries = idle_entries(root, since, Snapshot())
-    for first in entries:
+    for first in filter(None, entries):
         counts = delete_unused(root, itertools.chain([first], itertools.islice(entries, BATCH - 1)))
         deleted, failed = deleted + counts[0], failed + counts[1]
     return deleted, failed
@@ -233,7 +253,7 @@ def main():
             if dry_run:
                 for name in leftovers(root):
                     print(f"Left by a run that was ended, {'to be deleted' if name.startswith(UNUSED) else 'to be put back'}: {root}/{name}")
-                for deleted, path in enumerate(idle_entries(root, since, Snapshot()), deleted + 1):
+                for deleted, path in enumerate(filter(None, idle_entries(root, since, Snapshot())), deleted + 1):
                     print(path)
             else:
                 counts = clean(root, since)
