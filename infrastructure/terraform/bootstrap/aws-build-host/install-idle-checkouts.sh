@@ -39,7 +39,7 @@ unregister() {
   directory="$(git_directory "$1")" || return 0
   [[ -e "$(cat "$directory/gitdir")" ]] || rm -rf "$directory"
 }
-delete() { rm -rf "$1" 2> /dev/null || { chmod -R u+rwX "$1" && rm -rf "$1"; } 2> /dev/null; }
+delete() { rm -rf --one-file-system "$1" 2> /dev/null || { chmod -R u+rwX "$1" && rm -rf --one-file-system "$1"; } 2> /dev/null; }
 removable() { (( $(idle_hours "$1" "$2") >= $(idle_limit "$1") )) && ! in_use "$1"; }
 
 # A run marks its checkout under this lock, so none can start between the last check and the move.
@@ -63,12 +63,13 @@ done
 if [[ $# == 0 ]]; then
   # Also what an interrupted run left behind, or an interrupted eviction of remote-run.
   while IFS= read -r -d '' aside; do
+    if in_use "$aside"; then left=$((left + 1)); echo "$aside: in use or mounted"; continue; fi
     flock "$marker_lock"
     unregister "$aside/checkout"
     unregister "$aside"
     flock -u "$marker_lock"
     delete "$aside" || { left=$((left + 1)); echo "$aside: not everything in it can be deleted"; }
-  done < <(find "$checkouts" -maxdepth 1 -type d \( -name '.idle-*' -o -name '.evict-*' -mmin +1440 \) -print0)
+  done < <(find "$checkouts" -maxdepth 1 -type d \( -name '.idle-*' -o -name '.evict-*' -cmin +1440 \) -print0)
 fi
 [[ $# == 1 ]] && result="Would remove" || result="Removed"
 echo "$result $removed checkouts; $left could not be deleted completely. Free: $(df -BG --output=avail "$checkouts" | tail -1 | tr -d ' ')"
@@ -93,6 +94,10 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/home/ubuntu/wt /home/ubuntu/repos
 SERVICE
+
+# The same service, and so the same restrictions, for the dry run.
+sed -e 's/^Description=.*/Description=List checkouts that lanes no longer use/' -e 's/^ExecStart=.*/& --dry-run/' \
+  /etc/systemd/system/honua-idle-checkouts.service > /etc/systemd/system/honua-idle-checkouts-dry-run.service
 
 # Without Persistent=, enabling the timer starts no run.
 cat > /etc/systemd/system/honua-idle-checkouts.timer <<'SERVICE'
