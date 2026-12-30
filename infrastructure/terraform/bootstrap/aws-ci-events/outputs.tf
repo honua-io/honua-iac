@@ -4,16 +4,16 @@ output "function_url" {
 }
 
 output "queue_url" {
-  description = "Queue the lane host's ci-dispatch long-polls (the dispatcher's queue-url file)."
+  description = "Queue a dispatcher long-polls (the dispatcher's queue-url file)."
   value       = aws_sqs_queue.events.url
 }
 
 output "queue_arn" {
-  description = "Pass to bootstrap/aws-lane-host as ci_events_queue_arn to let the lane host receive and delete."
+  description = "Queue a consumer role needs receive and delete on."
   value       = aws_sqs_queue.events.arn
 }
 
 output "dead_letter_queue_url" {
-  description = "Messages ci-dispatch failed to process five times."
+  description = "Messages a consumer failed to process five times."
   value       = aws_sqs_queue.dead_letter.url
 }

@@ -1,5 +1,5 @@
 variable "region" {
-  description = "Region of the receiver and queue; the lane host (bootstrap/aws-lane-host) runs here too."
+  description = "Region of the receiver and queue."
   type        = string
   default     = "eu-north-1"
 }

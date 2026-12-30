@@ -1,11 +1,16 @@
 # CI events receiver
 
-Delivers GitHub CI and review events to the lane host within seconds, so `ci-dispatch` (honua-skills
-`tools/lane/ci-events/`) can re-run an infrastructure failure, sync a PR with trunk, or start a one-shot
-fixer as soon as a check goes red.
+**The queue has no consumer.** Its only reader, `ci-dispatch` on the lane host, was removed with that host
+on 29 December 2026. The webhook, function and queue still run, and unread messages expire after 4 days.
+Either connect another consumer or retire this root with its organisation webhook and SSM parameter
+`/honua/ci-events/webhook-secret`.
+
+Puts GitHub CI and review events on a queue within seconds, so a dispatcher such as `ci-dispatch`
+(honua-skills `tools/lane/ci-events/`) can re-run an infrastructure failure, sync a PR with trunk, or start
+a one-shot fixer as soon as a check goes red.
 
 ```text
-GitHub org webhook ──HTTPS──> Lambda function URL ──> SQS honua-ci-events ──long-poll──> ci-dispatch (lane host)
+GitHub org webhook ──HTTPS──> Lambda function URL ──> SQS honua-ci-events ──long-poll──> dispatcher (none connected)
                               verify X-Hub-Signature-256      │ 5 receives
                               drop unneeded events            └──> SQS honua-ci-events-dlq
                               compact JSON message
@@ -22,8 +27,8 @@ GitHub org webhook ──HTTPS──> Lambda function URL ──> SQS honua-ci-e
   never for fork PRs (issue comments carry no head repo; ci-dispatch checks that before acting): a stranger's comment on a public repository must not start a fixer.
   Everything else gets 202 "dropped". A bad signature gets 401.
 - Queue and dead-letter queue keep messages 4 days; SSE on; the receiver's concurrency is capped at 20.
-- The lane host's instance role gets receive/delete on this queue only, through `ci_events_queue_arn` in
-  `bootstrap/aws-lane-host`.
+- No role in this repository may read the queue. A new consumer needs `sqs:ReceiveMessage`,
+  `sqs:DeleteMessage` and `sqs:GetQueueAttributes` on `queue_arn`, and nothing else here.
 
 Unit tests: `python3 -m unittest discover -s lambda -p 'test_*.py'`; plan contract: `terraform test`.
 
@@ -48,17 +53,7 @@ Unit tests: `python3 -m unittest discover -s lambda -p 'test_*.py'`; plan contra
    terraform output -raw queue_url       # -> the dispatcher host's ci-events/queue-url
    ```
 
-3. Lane host role (targeted, so nothing else in that root changes):
-
-   ```bash
-   cd ../aws-lane-host
-   terraform plan -target=aws_iam_role_policy.ci_events \
-     -var-file=<lane host tfvars from SSM /honua/lane-host/tfvars> \
-     -var "ci_events_queue_arn=$(terraform -chdir=../aws-ci-events output -raw queue_arn)" -out ci-events.plan
-   terraform apply ci-events.plan
-   ```
-
-   Add `ci_events_queue_arn` to the lane host tfvars in SSM so later full applies keep the policy.
+3. Consumer: grant its role read access to the `queue_arn` output, as listed above.
 
 4. Organisation webhook (needs a token with `admin:org_hook`; the secret is read from the file, never printed):
 
@@ -122,7 +117,7 @@ terraform -chdir=infrastructure/terraform/bootstrap/aws-ci-events apply ci-event
 
 Review the saved plan before applying. No org webhook subscription change is
 needed: `workflow_run` is already subscribed. No new resources, role permissions,
-secret rotation or lane-host settings are required. Install the event-ledger
+or secret rotation is required. Install the event-ledger
 consumer separately through its reviewed release; deploying this receiver alone
 does not complete or enable the doctor's blocking-run detector.
 
