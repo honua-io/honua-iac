@@ -99,6 +99,7 @@ esac
             "register_for_one_job",
         )
         script = """set -euo pipefail
+remove_temporary_files() { :; }
 restore_pristine_home() { :; }
 block_instance_metadata() { :; }
 check_prerequisites() { return 1; }
