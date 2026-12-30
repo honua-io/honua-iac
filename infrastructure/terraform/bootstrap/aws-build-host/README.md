@@ -349,6 +349,8 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
     `sudo systemd-run --pipe --wait --uid=ubuntu -p "AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH" honua-lane-temp-cleanup --dry-run`
 - **Idle checkouts of lanes.** `honua-idle-checkouts.timer` runs every three hours and removes whole `remote-run` checkouts:
   a lane's after 24 idle hours, a batch-queue slot's after 6. The next `remote-run` creates the checkout again and builds from scratch.
+  - **On a new or changed version, look at the dry run (below) before the first removal**: turn the timer off after the boot or convergence
+    (`sudo systemctl disable --now honua-idle-checkouts.timer`), check the list, then turn it on (`sudo systemctl enable --now ...`).
   - It keeps a checkout with a `.honua-active.*` marker younger than 12 hours (`remote-run` treats older ones as left by a killed run),
     with a process or an open file in it, or mounted somewhere. If it cannot read every process, it removes nothing more and fails. It takes the lock under which `remote-run` marks a checkout, so no run can start in one that is being removed.
   - It ignores directories that are not worktrees of the repositories in `/home/ubuntu/repos`. A worktree added there by hand counts like a lane's. Files that only exist in a removed checkout are lost.
@@ -397,7 +399,20 @@ comments, unit descriptions, line continuations and, except in the two scripts t
 are also dropped from the embedded scripts (the files keep them), so do not add
 indentation-sensitive text to the others. Extract only the runner section
 for a live convergence; the idle timer still installs before network bootstrap.
-**An apply alone changes nothing on the running host**, only the next one; the convergence does:
+**An apply alone changes nothing on the running host**, only the next one; the convergence does.
+
+Running jobs continue, but the convergence has side effects. Before it:
+
+- **Compare `/etc/honua-gate-runner.json` with the template.** Limits are rewritten at once, so a value changed on the host is lost.
+  Some values differ by design, because the installer adapts them to the host: `disabled_runners`, and on a host with at least
+  350 GiB also `memory` and `trunk_full_pool`.
+- **Pause the batch queue and wait until no lane runs.** The host's Docker restarts when no container is running, which ends a
+  `docker build` or pull. Runner jobs have their own Docker.
+- **Note the timers that are off and the runners stopped by hand.** All timers of this section are enabled again: heartbeat, Spot notice,
+  NuGet fill, artifact prune, lane temporary files and idle checkouts. `apt-daily-upgrade.timer` restarts. Stopped runners start again,
+  except the disabled ones, unless `/run/honua-quiet-window.hold` exists.
+- **Avoid the 20 minutes before minute 45 of every third hour (00:45, 03:45, ... UTC)** when the idle-checkout timer is off,
+  because it is on until you turn it off again.
 
 ```bash
 # After terraform apply, on the operator machine:
@@ -408,8 +423,16 @@ aws ec2 describe-launch-template-versions --region "$BUILD_REGION" \
   --versions '$Latest' --query 'LaunchTemplateVersions[0].LaunchTemplateData.UserData' --output text |
   base64 -d | gunzip |
   sed -n '/^(umask 077 && cat > \/etc\/honua-gate-runner.json.new)/,$p' > runner-bootstrap.sh
-ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -euo pipefail; source /dev/stdin"' < runner-bootstrap.sh
+# A failed query leaves an empty file, and an empty script succeeds without doing anything.
+if test -s runner-bootstrap.sh; then
+  ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -euo pipefail; source /dev/stdin"' < runner-bootstrap.sh
+else
+  echo "Empty script: nothing was converged." >&2
+fi
+ssh ubuntu@"$BUILD_HOST" 'sudo systemd-run --quiet --pipe --wait --uid=gate-runner-4 -p NoNewPrivileges=yes aws --version; systemctl --failed'
 ```
+
+Then turn off again the timers you noted. If it stopped halfway, fix the cause and run it again; a second run repeats only the side effects above.
 
 ### Rollout of the 47-runner layout
 

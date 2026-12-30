@@ -63,7 +63,7 @@ class PackageVersionsTests(unittest.TestCase):
         roots = {}
         for file in MODULE.parent.glob("*/*.tf"):
             roots[file.parent.name] = roots.get(file.parent.name, "") + file.read_text()
-        with_installer = {name: text for name, text in roots.items() if '"install-gate-runner.sh"' in text}
+        with_installer = {name: text for name, text in roots.items() if 'install-gate-runner.sh"' in text}
         self.assertLessEqual({"aws-build-host", "aws-light-runners"}, set(with_installer))
         for name, text in with_installer.items():
             with self.subTest(root=name):
