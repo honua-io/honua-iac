@@ -311,9 +311,16 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
 - **Temporary files.** Each job exports `TMPDIR` inside its private home. Fixed-name
   test directories therefore cannot inherit another runner account’s ownership.
   The temporary root is reset with that home after every job.
-- **Temporary files of lanes.** `honua-lane-temp-cleanup.timer` runs every six hours and deletes what the lane
-  account left in `/tmp` and `/var/tmp`: only top-level entries in which nothing was changed or read for 48 hours
-  and that no process holds open, maps or has mounted. See the last run with `journalctl -u honua-lane-temp-cleanup`.
+- **Temporary files of lanes.** `honua-lane-temp-cleanup.timer` runs daily at 11:30 UTC, between the two full CI
+  runs, and deletes what the lane account left in `/tmp` and `/var/tmp`. Enabling the timer starts no run.
+  - It judges top-level entries as a whole. One goes when nothing in it was changed for 48 hours or read for at least
+    24 (the disk records a read only once a day), and no process uses anything in it. To keep an entry, change it.
+  - It keeps entries that hold a mount point or files of another account, and by name `NuGetScratch*`, `.dotnet` and
+    everything with `lock` in it, because deleting a shared lock lets two processes hold it.
+  - Entries are first moved aside, so nobody can open them any more; then those in use are moved back and the rest deleted.
+  - A source directory of a stopped container's mount does not count as used.
+  - A failed delete makes the service fail: `systemctl status honua-lane-temp-cleanup`. To list without deleting:
+    `sudo systemd-run --pipe --wait --uid=ubuntu -p "AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH" honua-lane-temp-cleanup --dry-run`
 - **Workspace cleanup.** When a job ends, the service stops the account's rootless
   Docker and empties its home, including `runner/_work`, images and volumes. The
   next start restores the pristine home before registering again.
@@ -613,6 +620,8 @@ sudo env HONUA_SYSTEMD_CGROUP_TEST=1 python3 -m unittest discover \
   -s infrastructure/terraform/bootstrap/aws-build-host/tests \
   -p test_gate_runner_cleanup.py -v
 ```
+
+`test_lane_temp_cleanup.py` has root tests too, with a real mount, open file and lock. CI runs them the same way.
 
 ### PR Gate tool and environment contract
 
