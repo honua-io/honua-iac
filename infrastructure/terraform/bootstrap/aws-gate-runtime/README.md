@@ -905,7 +905,9 @@ an authenticated producer receipt.
 
 `leftover_list_role_arn` (`HonuaGateLeftoverList`, `leftover-list.tf`) is for list mode
 of `clean-gate-leftovers.yml` in honua-release. That workflow lists what deleted gate
-stacks kept, for a person to approve. The role only reads; this root has no role for the
+stacks kept, for a person to approve. The soak of `live-failure-suite.yml` uses it as well,
+to see that the account's one threat detector and configuration recorder exist before it
+creates installs side by side. The role only reads; this root has no role for the
 workflow's delete mode. Only the release producer role may assume it, so it is reachable
 from the `gate` environment on `trunk` and not from a lane host. A session lasts at most
 one hour.
