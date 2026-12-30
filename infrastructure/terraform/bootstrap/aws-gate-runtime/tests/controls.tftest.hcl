@@ -120,8 +120,8 @@ run "shared_account_denies_and_alert_budget" {
     condition = anytrue([for statement in jsondecode(aws_iam_role_policy.cloudformation.policy).Statement : try(
       statement.Sid == "WatchdogParameters" && statement.Effect == "Allow" && statement.Action == "ssm:*" && statement.Resource == "arn:aws:ssm:us-east-1:${format("%012d", 2)}:parameter/honua/honua-gate-*/watchdog/*", false)
       ]) && anytrue([for statement in jsondecode(aws_iam_policy.workload_boundary.policy).Statement : try(
-        # The boundary shares this statement with gate Connection roles (sts:AssumeRole only); see connection-roles.tftest.hcl.
-      statement.Effect == "Allow" && statement.Action == ["ssm:*", "sts:AssumeRole"] && statement.Resource == ["arn:aws:ssm:us-east-1:${format("%012d", 2)}:parameter/honua/honua-gate-*/watchdog/*", "arn:aws:iam::${format("%012d", 2)}:role/honua-connection-gate-*"], false)
+        # The boundary shares this statement with gate Connection roles and gate stacks; see connection-roles.tftest.hcl.
+      statement.Effect == "Allow" && statement.Action == ["ssm:*", "sts:AssumeRole", "cloudformation:*tStackPolicy", "cloudformation:UpdateTer*"] && statement.Resource == ["arn:aws:ssm:us-east-1:${format("%012d", 2)}:parameter/honua/honua-gate-*/watchdog/*", "arn:aws:iam::${format("%012d", 2)}:role/honua-connection-gate-*", "arn:aws:cloudformation:*:${format("%012d", 2)}:stack/honua-gate-*"], false)
       ]) && alltrue([for policy in [aws_iam_role_policy.cloudformation.policy, aws_iam_policy.workload_boundary.policy] : alltrue([for statement in jsondecode(policy).Statement : !(statement.Effect == "Allow" && try(statement.Resource == "*", false) && anytrue([for action in flatten([try(statement.Action, [])]) : startswith(action, "ssm:")]))])
     ]) && contains(local.service_role_ownership_deny.NotAction, "ssm:*") && contains(local.boundary_ownership_deny.NotAction, "ssm:*")
     error_message = "SSM is allowed only on gate stack watchdog parameters; a new parameter has no stack tag, so the name, not the ownership deny, scopes SSM."
@@ -160,7 +160,7 @@ run "shared_account_denies_and_alert_budget" {
   }
   assert {
     condition = alltrue([
-      for action in ["kms:CreateKey", "kms:CreateAlias", "cloudwatch:PutMetricAlarm", "cloudwatch:PutCompositeAlarm", "sns:CreateTopic", "sqs:CreateQueue", "events:PutRule", "events:PutTargets", "cloudtrail:CreateTrail", "budgets:ModifyBudget", "ce:CreateAnomalyMonitor", "ce:CreateAnomalySubscription", "guardduty:CreateDetector"] : contains(local.shared_creation_actions, action)
+      for action in ["kms:CreateKey", "kms:CreateAlias", "cloudwatch:PutMetricAlarm", "cloudwatch:PutCompositeAlarm", "sns:CreateTopic", "sqs:CreateQueue", "events:PutRule", "events:PutTargets", "cloudtrail:CreateTrail", "budgets:ModifyBudget", "ce:CreateAnomaly*", "guardduty:CreateDetector"] : contains(local.shared_creation_actions, action)
     ])
     error_message = "Resource allocation APIs for the added Launch Stack services must remain available before a stack tag exists."
   }

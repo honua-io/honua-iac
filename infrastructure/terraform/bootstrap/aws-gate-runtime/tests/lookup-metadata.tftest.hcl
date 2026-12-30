@@ -47,15 +47,35 @@ run "lookup_exception_preserves_foreign_resource_fences" {
   }
 }
 
-run "lookup_role_reads_gate_stacks_only" {
+run "workload_roles_reach_gate_stacks_only" {
   command = plan
   assert {
     condition = toset(flatten([
       for statement in jsondecode(aws_iam_policy.workload_boundary.policy).Statement :
       [for action in flatten([try(statement.Action, [])]) : action if startswith(action, "cloudformation:")]
       if statement.Effect == "Allow"
-    ])) == toset(["cloudformation:DescribeStacks", "cloudformation:ListStackResources"])
-    error_message = "The upgrade snapshot and DNS checks read their own stack; workloads get no other CloudFormation call."
+      ])) == toset(["cloudformation:DescribeStacks", "cloudformation:ListStackResources",
+    "cloudformation:*tStackPolicy", "cloudformation:UpdateTer*"])
+    error_message = "A stack's functions read its status and resources and set its protection; workloads get no other CloudFormation call."
+  }
+  assert {
+    condition = alltrue([
+      for action in ["cloudformation:*tStackPolicy", "cloudformation:UpdateTer*"] : alltrue([
+        for statement in jsondecode(aws_iam_policy.workload_boundary.policy).Statement :
+        [for resource in flatten([statement.Resource]) : resource if strcontains(resource, ":cloudformation:") || resource == "*"] == ["arn:aws:cloudformation:*:000000000002:stack/honua-gate-*"]
+        if statement.Effect == "Allow" && contains(flatten([try(statement.Action, [])]), action)
+      ])
+    ])
+    error_message = "Only honua-gate-* stacks may have their policy or termination protection set."
+  }
+  assert {
+    condition = alltrue([
+      for policy in [aws_iam_role_policy.lane.policy, aws_iam_policy.lane_boundary.policy] : [
+        for statement in jsondecode(policy).Statement : statement.Resource
+        if statement.Effect == "Allow" && contains(flatten([try(statement.Action, [])]), "cloudformation:UpdateTer*")
+      ] == ["arn:aws:cloudformation:us-east-1:000000000002:stack/honua-gate-*/*"]
+    ])
+    error_message = "The lane must be able to turn termination protection off on gate stacks, and only there, or a default install cannot be deleted."
   }
   assert {
     condition = !anytrue([

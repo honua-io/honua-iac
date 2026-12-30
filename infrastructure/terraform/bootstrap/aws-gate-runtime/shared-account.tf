@@ -39,7 +39,8 @@ locals {
     "rds:CreateDB*ParameterGroup",
     "route53:CreateHostedZone", "secretsmanager:CreateSecret", "wafv2:CreateWebACL",
     "wafv2:CreateIPSet", "wafv2:CreateRegexPatternSet",
-    "budgets:ModifyBudget", "ce:CreateAnomalyMonitor", "ce:CreateAnomalySubscription",
+    # ce:CreateAnomaly* is exactly CreateAnomalyMonitor and CreateAnomalySubscription, shortened for the boundary quota.
+    "budgets:ModifyBudget", "ce:CreateAnomaly*",
     "cloudtrail:CreateTrail", "cloudwatch:PutMetricAlarm", "cloudwatch:PutCompositeAlarm",
     "events:PutRule", "events:PutTargets", "guardduty:CreateDetector",
     "kms:CreateKey", "kms:CreateAlias", "sns:CreateTopic", "sqs:CreateQueue",
@@ -345,8 +346,9 @@ locals {
   # families are also omitted from its exceptions to fit the inline quota.
   shared_controls = [for control in [
     {
-      Sid         = "DenyOtherBuckets", Effect = "Deny", Action = "s3:*"
-      NotResource = ["arn:aws:s3:::honua-gate-*", "arn:aws:s3:::honua-gate-*/*"]
+      Sid = "DenyOtherBuckets", Effect = "Deny", Action = "s3:*"
+      # The wildcard also matches every object in those buckets.
+      NotResource = ["arn:aws:s3:::honua-gate-*"]
     },
     {
       Sid      = "DenyState", Effect = "Deny", Action = "s3:*"
@@ -437,7 +439,7 @@ locals {
   launch_name_denies = [
     {
       Sid    = "NameFence", Effect = "Deny"
-      Action = ["events:PutRule", "events:PutTargets", "cloudwatch:PutMetricAlarm", "cloudwatch:PutCompositeAlarm", "budgets:ModifyBudget"]
+      Action = ["events:PutRule", "events:PutTargets", "cloudwatch:Put*Alarm", "budgets:ModifyBudget"]
       NotResource = [
         "arn:aws:events:us-east-1:${var.member_account_id}:rule/honua-gate-*",
         "arn:aws:cloudwatch:us-east-1:${var.member_account_id}:alarm:honua-gate-*",

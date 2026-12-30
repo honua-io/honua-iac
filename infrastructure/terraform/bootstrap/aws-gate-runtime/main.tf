@@ -27,6 +27,11 @@ locals {
   # The Launch Stack lookup function reads its own stack: the status before an upgrade snapshot, the resources when an
   # update adds the upgrade check or a DNS name already has a record. The ownership deny refuses stacks without a gate tag.
   workload_stack_reads = ["cloudformation:DescribeStacks", "cloudformation:ListStackResources"]
+  # The Launch Stack protection function sets its own stack's policy and termination protection after each operation.
+  # The patterns are exactly GetStackPolicy, SetStackPolicy and UpdateTerminationProtection, shortened for the boundary
+  # quota like the ARN: the region deny keeps it to us-east-1 and the last * also covers the stack ID.
+  workload_stack_protection_actions = ["cloudformation:*tStackPolicy", "cloudformation:UpdateTer*"]
+  workload_protected_stacks         = "arn:aws:cloudformation:*:${var.member_account_id}:stack/honua-gate-*"
   # Explicit lifecycle and configuration APIs for the service role only; never user listing or authentication.
   cognito_lifecycle_actions = [
     "cognito-idp:CreateUserPool", "cognito-idp:DeleteUserPool", "cognito-idp:UpdateUserPool",
@@ -66,11 +71,14 @@ locals {
       # Such a name would make every generated role match the IdP secret-reader pattern.
       Effect = "Deny", Action = ["cloudformation:CreateStack"], Resource = "arn:aws:cloudformation:us-east-1:${var.member_account_id}:stack/*ExecutionRole*/*"
       }, {
-      Effect   = "Allow", Action = ["cloudformation:DescribeStacks", "cloudformation:DescribeStackEvents", "cloudformation:DescribeStackResource", "cloudformation:ListStackResources", "cloudformation:GetTemplate", "cloudformation:GetStackPolicy"]
+      # UpdateTer* is exactly UpdateTerminationProtection: an install with the default parameters turns it on, and it
+      # must be off to delete the stack.
+      Effect   = "Allow", Action = ["cloudformation:UpdateTer*", "cloudformation:DescribeStacks", "cloudformation:DescribeStackEvents", "cloudformation:DescribeStackResource", "cloudformation:ListStackResources", "cloudformation:GetTemplate", "cloudformation:GetStackPolicy"]
       Resource = local.stack_arn
       }, {
-      # ecs:ListClusters lists cluster ARNs only and takes no resource scope.
-      Effect   = "Allow", Action = ["cloudformation:ListStacks", "cloudformation:ValidateTemplate", "cloudformation:GetTemplateSummary", "ecs:ListClusters"]
+      # ecs:ListClusters lists cluster ARNs only and takes no resource scope. Validate* is exactly ValidateTemplate and
+      # GetTemplateS* exactly GetTemplateSummary, shortened to keep the lane boundary in quota.
+      Effect   = "Allow", Action = ["cloudformation:ListStacks", "cloudformation:Validate*", "cloudformation:GetTemplateS*", "ecs:ListClusters"]
       Resource = "*"
       }, {
       # Snapshot metadata only: the reaper reports final snapshots deleted gate stacks leave behind.
@@ -175,10 +183,10 @@ resource "aws_iam_policy" "workload_boundary" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat([local.protected_controls, { Effect = "Allow", Action = concat(local.workload_services, local.workload_config_actions, local.workload_stack_reads), Resource = "*" }, {
-      # Gate test Connection roles share this statement to keep the boundary in quota:
-      # ssm actions never match a role ARN and sts:AssumeRole never matches a parameter.
+      # Gate test Connection roles and gate stacks share this statement to keep the boundary in quota:
+      # each service's actions match only that service's ARN here.
       # The task role's own policy also requires the installation tag on the role.
-      Effect = "Allow", Action = ["ssm:*", "sts:AssumeRole"], Resource = [local.watchdog_parameters, local.connection_roles]
+      Effect = "Allow", Action = concat(["ssm:*", "sts:AssumeRole"], local.workload_stack_protection_actions), Resource = [local.watchdog_parameters, local.connection_roles, local.workload_protected_stacks]
       }, {
       # A boundary only restricts: PassRole outside gate roles has no allow here,
       # so it stays denied without a separate statement inside the quota.

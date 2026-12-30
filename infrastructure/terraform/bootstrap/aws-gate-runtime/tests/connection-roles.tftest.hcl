@@ -22,8 +22,8 @@ run "workloads_assume_only_gate_connection_roles" {
     condition = [for statement in jsondecode(aws_iam_policy.workload_boundary.policy).Statement : statement if try(
       anytrue([for action in flatten([statement.Action]) : startswith(action, "sts:")]), false
       )] == [{
-      Effect   = "Allow", Action = ["ssm:*", "sts:AssumeRole"]
-      Resource = ["arn:aws:ssm:us-east-1:000000000002:parameter/honua/honua-gate-*/watchdog/*", "arn:aws:iam::000000000002:role/honua-connection-gate-*"]
+      Effect   = "Allow", Action = ["ssm:*", "sts:AssumeRole", "cloudformation:*tStackPolicy", "cloudformation:UpdateTer*"]
+      Resource = ["arn:aws:ssm:us-east-1:000000000002:parameter/honua/honua-gate-*/watchdog/*", "arn:aws:iam::000000000002:role/honua-connection-gate-*", "arn:aws:cloudformation:*:000000000002:stack/honua-gate-*"]
     }]
     error_message = "The workload boundary must allow sts:AssumeRole only on gate test Connection roles, scoped by name with no condition."
   }
