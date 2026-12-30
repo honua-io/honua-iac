@@ -175,15 +175,15 @@ variable "short_runner_count" {
 variable "trunk_full_runner_count" {
   description = "Ephemeral runners that take only honua-server's trunk full CI run (label and runner group honua-trunk-full), added only when gate_runner_enabled is true. Requires the runner group described in the README."
   type        = number
-  default     = 12
+  default     = 16
   validation {
-    condition     = var.trunk_full_runner_count >= 0 && var.trunk_full_runner_count <= 12 && floor(var.trunk_full_runner_count) == var.trunk_full_runner_count
-    error_message = "trunk_full_runner_count must be an integer between 0 and 12."
+    condition     = var.trunk_full_runner_count >= 0 && var.trunk_full_runner_count <= 16 && floor(var.trunk_full_runner_count) == var.trunk_full_runner_count
+    error_message = "trunk_full_runner_count must be an integer between 0 and 16."
   }
 }
 
 variable "trunk_full_runner_cpu_quota_percent" {
-  description = "CPU ceiling per trunk full-run runner, including its Docker containers (100 = one vCPU). The pool ceiling below binds first when all twelve are busy."
+  description = "CPU ceiling per trunk full-run runner, including its Docker containers (100 = one vCPU). The pool ceiling below binds first when all are busy."
   type        = number
   default     = 800
   validation {

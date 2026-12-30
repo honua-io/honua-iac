@@ -3,9 +3,18 @@
 
 locals {
   gate_runner_count = var.gate_runner_enabled ? 1 : 0
-  # Runner N is element N-1: PR Gate runners first, then heavy test-shard runners,
-  # then trunk full-run runners, then short-job runners. Changing a count renumbers the pools after it,
-  # so drain the runners before a live convergence.
+  trunk_full_runner = {
+    pool               = "trunk-full"
+    service_containers = true
+    group              = "honua-trunk-full"
+    # No generic self-hosted labels: only a job that names this pool can match it.
+    labels            = ["honua-trunk-full"]
+    cpu_quota_percent = var.trunk_full_runner_cpu_quota_percent
+    memory_max_gib    = var.trunk_full_runner_memory_max_gib
+  }
+  # Runner N is element N-1: PR Gate runners first, then heavy test-shard runners, twelve trunk full-run
+  # runners, short-job runners and the other trunk full-run runners. Changing a count renumbers the pools
+  # after it, so drain the runners before a live convergence.
   build_host_runners = concat(
     [for _ in range(var.gate_runner_count) : {
       pool               = "gate"
@@ -25,15 +34,7 @@ locals {
       cpu_quota_percent = var.heavy_runner_cpu_quota_percent
       memory_max_gib    = var.heavy_runner_memory_max_gib
     }],
-    [for _ in range(var.trunk_full_runner_count) : {
-      pool               = "trunk-full"
-      service_containers = true
-      group              = "honua-trunk-full"
-      # No generic self-hosted labels: only a job that names this pool can match it.
-      labels            = ["honua-trunk-full"]
-      cpu_quota_percent = var.trunk_full_runner_cpu_quota_percent
-      memory_max_gib    = var.trunk_full_runner_memory_max_gib
-    }],
+    [for _ in range(min(var.trunk_full_runner_count, 12)) : local.trunk_full_runner],
     [for _ in range(var.short_runner_count) : {
       pool               = "short"
       service_containers = false
@@ -42,7 +43,9 @@ locals {
       labels            = ["honua-short"]
       cpu_quota_percent = 400
       memory_max_gib    = 8
-    }]
+    }],
+    # Last, so that adding them renumbers nobody and needs no drain.
+    [for _ in range(max(var.trunk_full_runner_count - 12, 0)) : local.trunk_full_runner]
   )
   # The last heavy runners keep their numbers but do not start by themselves.
   disabled_heavy_runners = [

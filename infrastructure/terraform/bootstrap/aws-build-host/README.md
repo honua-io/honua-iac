@@ -270,7 +270,7 @@ version 1 and an integer idle count of at least 1 before routing heavy work.
 Missing or rejected proof selects GitHub-hosted compute. This is availability
 observation, not slot reservation; concurrent runs can still queue.
 Heavy runners also carry the label `honua-short` and take the short jobs described below.
-At most 48 runners total fit the host's 512-port ranges (defaults: 3 gate + 20 heavy + 12 trunk-full + 8 short = 43); `terraform plan` rejects larger totals.
+At most 48 runners total fit the host's 512-port ranges (defaults: 3 gate + 20 heavy + 16 trunk-full + 8 short = 47); `terraform plan` rejects larger totals.
 
 **Sizing (measured 26-29 December 2026 on a 128-vCPU, 247 GiB host).** A busy heavy runner used
 3.1 vCPUs and at most 7 GiB of unreclaimable memory, a trunk full-run runner 1.4 vCPUs and at most
@@ -440,7 +440,7 @@ jobs, so their throughput depends on the number of runners. With `gate_runner_en
   which are not reservations. Each slice has a quarter of the default CPU weight, so short
   jobs yield to lane builds and the other runners when the host is busy.
 - **No service containers.** They hide other accounts' processes, like the PR Gate runners.
-- **Numbering.** They come last (`gate-runner-36` to `gate-runner-43` with the defaults), so
+- **Numbering.** They follow the first twelve trunk full-run runners (`gate-runner-36` to `gate-runner-43` with the defaults), so
   adding them renumbers no running runner. Changing the count of an earlier pool shifts
   every pool after it and needs the drain described above.
 - **Heartbeat.** They are not counted in `idle`, `heavy` or `trunk_full`.
@@ -465,10 +465,10 @@ variable back first and let queued `honua-short` jobs finish.
 
 ## Trunk full-run runners
 
-With `gate_runner_enabled`, `trunk_full_runner_count` (default 12, at most 12) adds
+With `gate_runner_enabled`, `trunk_full_runner_count` (default 16, at most 16) adds
 ephemeral runners that take only honua-server's trunk full CI run, with the same
 one-job registration, wipe and isolation as the runners above. They are numbered after
-the heavy runners (`gate-runner-24` to `gate-runner-35` with the defaults).
+the heavy runners (`gate-runner-24` to `gate-runner-35` with the defaults); those above twelve come last (`gate-runner-44` to `gate-runner-47`).
 
 - **Own label.** They carry only `honua-trunk-full`, without `self-hosted`, `linux` or
   `x64`, so no other job can match them.
@@ -478,12 +478,12 @@ the heavy runners (`gate-runner-24` to `gate-runner-35` with the defaults).
   dispatches of it. It recognises the pool by its cgroup, which a job cannot set. The
   runner group (setup below) limits the pool to honua-server and to that workflow file
   before a job is even assigned.
-- **Fixed limits for the pool.** All twelve run under `trunkfull.slice`, capped at
+- **Fixed limits for the pool.** All of them run under `trunkfull.slice`, capped at
   `trunk_full_pool_cpu_quota_percent` (default 4800, 48 vCPUs) and
   `trunk_full_pool_memory_max_gib` (default 64). On a 128-vCPU, 247 GiB host that leaves
   80 vCPUs and about 183 GiB. Within it, one runner may use up to 8 vCPUs and 16 GiB, a
-  hosted runner's memory. All twelve at 16 GiB would need 192 GiB, so the pool limit
-  assumes an average of 5 GiB (measured: 3 GiB, at most 10 GiB in one runner); at the limit the kernel ends a process in this pool, not
+  hosted runner's memory. All sixteen at 16 GiB would need 256 GiB, so the pool limit
+  assumes an average of 4 GiB (measured: 3 GiB, at most 10 GiB in one runner); at the limit the kernel ends a process in this pool, not
   a lane build. The pool has half the CPU weight of the other runners and lane sessions
   together, so it yields first when the host is busy, and systemd's per-user task limit. With the gate, heavy and short-job caps (210 vCPUs, 432 GiB) the ceilings total 258
   vCPUs and 496 GiB, more than a 128-vCPU host has: they are not reservations, and with every pool at its cap lane builds
