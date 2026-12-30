@@ -312,7 +312,7 @@ SSH sessions carry an out-of-memory score of 700, against 500 for the Actions ru
 - If CI alone fills `user.slice`, small SSH sessions go first too, such as an operator's shell or a convergence. A new login still works.
   To protect a repair session, run this in it before anything else: `echo -1000 | sudo tee /proc/$$/oom_score_adj`.
 - A session keeps the score it started with. After the first convergence with this setting, check that a new session shows 700
-  (`cat /proc/self/oom_score_adj`), that the listener shows -1000 (`cat /proc/$(pgrep -xo sshd)/oom_score_adj`), and that no lane process
+  (`cat /proc/self/oom_score_adj`), that the listener shows -1000 (`cat /proc/$(systemctl show -p MainPID --value ssh)/oom_score_adj`), and that no lane process
   is left at 0. An old compiler server is: end it at an idle moment (`pkill -u ubuntu -f VBCSCompiler`).
 
 A runner's containers count against its own

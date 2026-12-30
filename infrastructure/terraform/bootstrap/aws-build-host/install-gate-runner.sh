@@ -754,11 +754,12 @@ if jq -e .memory "$gate_config" > /dev/null; then
   # When user.slice is full, the kernel ends the process with the highest score first. The Actions runner gives its
   # jobs 500, to which their memory adds up to 100. Lanes come in over SSH and inherit this one, so they go first.
   ssh_setting=/etc/systemd/system/ssh.service.d/50-build-host.conf
-  if ! grep -qsx OOMScoreAdjust=700 "$ssh_setting"; then
+  install -d /run/sshd "${ssh_setting%/*}"
+  grep -qsx OOMScoreAdjust=700 "$ssh_setting" || printf '[Service]\nOOMScoreAdjust=700\n' > "$ssh_setting"
+  # Only a service that started before the setting was written lacks it.
+  if (( $(stat -c %Y "$ssh_setting") > $(date -d "$(systemctl show -p ExecMainStartTimestamp --value ssh)" +%s) )); then
     # SSH is the only way into this host: a bad configuration must not stop the listener.
-    install -d /run/sshd "${ssh_setting%/*}"
     /usr/sbin/sshd -t
-    printf '[Service]\nOOMScoreAdjust=700\n' > "$ssh_setting"
     systemctl daemon-reload
     # Open sessions survive the restart and keep their score until they end.
     systemctl restart ssh
