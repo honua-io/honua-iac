@@ -2,7 +2,7 @@
 # It runs as the lane account; the two capabilities only let it read which files other processes hold open.
 cat > /usr/local/sbin/honua-lane-temp-cleanup <<'PYTHON'
 #!/usr/bin/python3 -I
-"""Delete idle temporary files of the calling account. With --dry-run, print them and change nothing."""
+# Delete idle temporary files of the calling account. With --dry-run, print them and change nothing.
 import errno
 import itertools
 import os
@@ -21,9 +21,8 @@ ROOTS = ("/tmp", "/var/tmp")
 SHARED_LOCKS = re.compile(r"NuGetScratch|\.dotnet$|.*lock", re.IGNORECASE)
 
 
+# The paths and socket names that running processes use at one moment.
 class Snapshot:
-    """The paths and socket names that running processes use at one moment."""
-
     def __init__(self):
         self.paths = set()
         with open(f"{PROC}/net/unix", errors="replace") as lines:
@@ -45,8 +44,8 @@ class Snapshot:
             path = os.path.dirname(path)
 
 
+# Each mounted source directory and the place where it is mounted.
 def mounts(process):
-    """Yield each mounted source directory and the place where it is mounted."""
     with open(f"{process}/mountinfo", errors="replace") as lines:
         for line in lines:
             for field in line.split(" ")[3:5]:
@@ -64,8 +63,8 @@ def paths_of_process(process):
     yield from mounts(process)
 
 
+# True if the whole tree is idle, belongs to this account and lies on one device.
 def is_idle(path, since, device, snapshot):
-    """True if the whole tree is idle, belongs to this account and lies on one device."""
     status = os.lstat(path)
     if status.st_uid != os.getuid() or status.st_dev != device or max(status.st_mtime, status.st_ctime) >= since:
         return False
@@ -99,15 +98,15 @@ def delete(path):
     shutil.rmtree(path)
 
 
+# These entries were moved aside. No process can open them by their old path any more, so a process that uses
+# one had it open before the move and appears here under the new path.
 def delete_unused(moved):
-    """Delete entries that were moved aside. No process can open them by their old path any more, so a process
-    that uses one had it open before the move and appears here under the new path."""
     snapshot = Snapshot()
     deleted = failed = 0
     for original, path in moved:
         if path in snapshot.paths:
             if os.path.lexists(original):
-                print(f"In use, and its name is taken again; left at {path}: {original}")
+                print(f"In use, but its name is taken again: {original} is at {path}")
             else:
                 os.rename(path, original)
             continue
@@ -116,7 +115,7 @@ def delete_unused(moved):
             deleted += 1
         except OSError as error:
             failed += 1
-            print(f"Partly deleted; the rest is at {path}: {original}: {error.strerror}")
+            print(f"Partly deleted: {original} is at {path}: {error.strerror}")
     return deleted, failed
 
 

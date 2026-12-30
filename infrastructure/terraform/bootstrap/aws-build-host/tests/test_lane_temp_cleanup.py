@@ -185,7 +185,7 @@ class LaneTempCleanupTests(CleanupTestCase):
         self.program["shutil"] = types.SimpleNamespace(rmtree=fail)
         left, output = self.clean()
         self.assertEqual((len(left), self.status), (1, 1))
-        self.assertIn("Partly deleted; the rest is at ", output)
+        self.assertIn("Partly deleted: ", output)
 
     def test_several_batches_delete_everything(self):
         self.program["BATCH"] = 2
