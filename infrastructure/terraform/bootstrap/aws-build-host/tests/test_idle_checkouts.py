@@ -55,8 +55,9 @@ class IdleCheckoutTests(unittest.TestCase):
         return (PROGRAM.replace("=/home/ubuntu/wt", f"={self.checkouts}").replace("=/home/ubuntu/repos", f"={self.base}/repos")
                 .replace("=/proc", f"={self.base}/proc").replace("# A run marks its checkout", extra + "\n# A run marks its checkout"))
 
-    def clean(self, *arguments, extra=""):
-        self.result = subprocess.run(["/bin/bash", "-c", self.program(extra), "cleanup", *arguments], text=True, capture_output=True, timeout=30)
+    def clean(self, *arguments, extra="", prefix="", patch=("", "")):
+        program = prefix + self.program(extra).replace(*patch)
+        self.result = subprocess.run(["/bin/bash", "-c", program, "cleanup", *arguments], text=True, capture_output=True, timeout=30)
         return sorted(name for name in os.listdir(self.checkouts) if name != ".markers.lock")
 
     def test_a_lane_checkout_goes_after_a_day_and_a_batch_slot_after_six_hours(self):
@@ -148,7 +149,7 @@ class IdleCheckoutTests(unittest.TestCase):
 
     def test_what_cannot_be_deleted_is_named_and_does_not_fail_the_service(self):
         self.checkout("lane", 30)
-        self.clean(extra='rm() { [[ "$2" != */.idle-* ]] || return 1; command rm "$@"; }')
+        self.clean(extra='rm() { [[ "${!#}" != */.idle-* ]] || return 1; command rm "$@"; }')
         self.assertEqual(self.result.returncode, 0, self.result.stderr)
         self.assertRegex(self.result.stdout, r"\.idle-\w+: not everything in it can be deleted\nRemoved 1 checkouts; 1 could not")
 
@@ -181,22 +182,29 @@ class IdleCheckoutTests(unittest.TestCase):
         for number in range(1500):
             (self.process / f"fd/{number}").symlink_to(f"/a/long/path/to/some/file/that/a/process/of/this/host/has/open/right/now/{number}")
         (self.process / "fd/z").symlink_to(self.checkouts / "opened/bin/output.dll")
-        self.assertEqual(self.clean(), ["opened"])
-        self.assertNotIn("<<", PROGRAM)
+        # Like the read-only file system of the service, a size limit of zero lets no temporary file be written.
+        self.assertEqual(self.clean(prefix="ulimit -f 0\n"), ["opened"])
 
-    def test_the_documented_dry_run_has_the_restrictions_of_the_service(self):
+    def test_the_dry_run_service_differs_only_in_its_argument(self):
         service = re.search(r"checkouts\.service <<'SERVICE'\n(.*?)\nSERVICE", INSTALLER, re.S).group(1)
-        documented = (MODULE / "README.md").read_text()
-        command = documented[:documented.index("honua-idle-checkouts --dry-run")].rsplit("sudo systemd-run", 1)[1]
-        for line in service.splitlines():
-            if re.match(r"(NoNewPrivileges|ProtectSystem|ReadWritePaths|AmbientCapabilities|CapabilityBoundingSet|Private\w+)=", line):
-                self.assertIn(line, command)
+        command = re.search(r"^sed .*?dry-run\.service$", INSTALLER, re.M | re.S).group(0)
+        (self.base / "honua-idle-checkouts.service").write_text(service + "\n")
+        subprocess.run(["bash", "-c", command.replace("/etc/systemd/system", str(self.base))], check=True)
+        changed = set((self.base / "honua-idle-checkouts-dry-run.service").read_text().splitlines()) - set(service.splitlines())
+        self.assertEqual(changed, {"Description=List checkouts that lanes no longer use", "ExecStart=/usr/local/sbin/honua-idle-checkouts --dry-run"})
 
     def test_only_old_evictions_are_removed(self):
-        for name, hours in ((".evict-old-1", 25), (".evict-new-2", 23)):
-            (self.checkouts / name / "1").mkdir(parents=True)
-            os.utime(self.checkouts / name, (time.time() - hours * HOUR,) * 2)
-        self.assertEqual(self.clean(), [".evict-new-2"])
+        # Renaming a checkout keeps its modification time and renews its change time, which a test cannot set.
+        (self.checkouts / ".evict-lane-1/bin").mkdir(parents=True)
+        os.utime(self.checkouts / ".evict-lane-1", (0, 0))
+        self.assertEqual(self.clean(), [".evict-lane-1"])
+        self.assertEqual(self.clean(patch=("-cmin +1440", "-cmin -1440")), [])
+
+    def test_a_leftover_with_a_mount_inside_stays(self):
+        (self.checkouts / ".idle-left/checkout/bin").mkdir(parents=True)
+        (self.process / "mountinfo").write_text(f"36 35 8:1 /data {self.checkouts}/.idle-left/checkout/bin rw - ext4 /dev/root rw\n")
+        self.assertEqual(self.clean(), [".idle-left"])
+        self.assertIn(".idle-left: in use or mounted", self.result.stdout)
 
     def test_the_lock_is_held_during_the_move(self):
         self.checkout("lane", 30)
