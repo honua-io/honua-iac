@@ -347,13 +347,20 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
   - A source directory of a stopped container's mount does not count as used.
   - A failed delete makes the service fail: `systemctl status honua-lane-temp-cleanup`. To list without deleting:
     `sudo systemd-run --pipe --wait --uid=ubuntu -p "AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH" honua-lane-temp-cleanup --dry-run`
-- **Idle checkouts of lanes.** `honua-idle-checkouts.timer` runs every three hours and removes whole `remote-run` checkouts:
-  a lane's after 24 idle hours, a batch-queue slot's after 6. The next `remote-run` creates the checkout again and builds from scratch.
-  - **On a new or changed version, look at the dry run (below) before the first removal**: turn the timer off after the boot or convergence
+- **Idle checkouts of lanes.** `honua-idle-checkouts.timer` runs every ten minutes and removes whole `remote-run` checkouts:
+  a lane's after 24 idle hours, a batch-queue slot's after 20 minutes. The next `remote-run` creates the checkout again and builds from scratch.
+  - The queue has up to `HONUA_BATCH_CHECKOUTS_PER_BASE` slots for each trunk commit that a branch starts from. Lanes use a slot every few minutes
+    for about an hour and then hardly ever again. On 30 December the 435 runs of four hours left 55 slots with 905 GiB. In a replay of those runs,
+    20 minutes kept at most 29 slots and needed 66 full builds instead of 63; removing the build output after every run would have needed 435.
+  - **On a changed version, look at the dry run (below) before the first removal**: turn the timer off before the convergence
     (`sudo systemctl disable --now honua-idle-checkouts.timer`), check the list, then turn it on (`sudo systemctl enable --now ...`).
+    A convergence leaves a timer that is off as it is. On a new host the timer is on from the start.
+  - Idle counts from the last start or end of a `remote-run` in the checkout: both change its directory. A request that waits in the queue
+    holds no checkout. If one waits longer than 20 minutes, its slot may be gone; it then builds from scratch and loses nothing else.
   - It keeps a checkout with a `.honua-active.*` marker younger than 12 hours (`remote-run` treats older ones as left by a killed run),
     with a process or an open file in it, or mounted somewhere. If it cannot read every process, it removes nothing more and fails. It takes the lock under which `remote-run` marks a checkout, so no run can start in one that is being removed.
   - It ignores directories that are not worktrees of the repositories in `/home/ubuntu/repos`. A worktree added there by hand counts like a lane's. Files that only exist in a removed checkout are lost.
+    A lane's uncommitted work is not among them: `remote-run` copies it from the lane's own worktree on every run.
   - A tree with files of another account, or in use or mounted when it should be deleted, stays as `/home/ubuntu/wt/.idle-*` or `.evict-*`, and every run names it. Look at it, then remove it as root.
   - It also deletes `.evict-*` directories older than a day, which an interrupted eviction of `remote-run` leaves.
   - To list without removing, under the same restrictions as the service: `sudo systemctl start honua-idle-checkouts-dry-run`,
@@ -409,10 +416,8 @@ Running jobs continue, but the convergence has side effects. Before it:
 - **Pause the batch queue and wait until no lane runs.** The host's Docker restarts when no container is running, which ends a
   `docker build` or pull. Runner jobs have their own Docker.
 - **Note the timers that are off and the runners stopped by hand.** All timers of this section are enabled again: heartbeat, Spot notice,
-  NuGet fill, artifact prune, lane temporary files and idle checkouts. `apt-daily-upgrade.timer` restarts. Stopped runners start again,
+  NuGet fill, artifact prune and lane temporary files. The idle-checkout timer stays on or off as it was. `apt-daily-upgrade.timer` restarts. Stopped runners start again,
   except the disabled ones, unless `/run/honua-quiet-window.hold` exists.
-- **Avoid the 20 minutes before minute 45 of every third hour (00:45, 03:45, ... UTC)** when the idle-checkout timer is off,
-  because it is on until you turn it off again.
 
 ```bash
 # After terraform apply, on the operator machine:

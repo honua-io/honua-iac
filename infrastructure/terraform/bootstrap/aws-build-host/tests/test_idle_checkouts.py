@@ -60,11 +60,11 @@ class IdleCheckoutTests(unittest.TestCase):
         self.result = subprocess.run(["/bin/bash", "-c", program, "cleanup", *arguments], text=True, capture_output=True, timeout=30)
         return sorted(name for name in os.listdir(self.checkouts) if name != ".markers.lock")
 
-    def test_a_lane_checkout_goes_after_a_day_and_a_batch_slot_after_six_hours(self):
+    def test_a_lane_checkout_goes_after_a_day_and_a_batch_slot_after_twenty_minutes(self):
         self.checkout("lane-old", 24)
         self.checkout("lane-recent", 23)
-        self.checkout(SLOT, 6)
-        self.checkout(SLOT[:-1] + "2", 5)
+        self.checkout(SLOT, 20 / 60)
+        self.checkout(SLOT[:-1] + "2", 18 / 60)
         self.assertEqual(self.clean(), [SLOT[:-1] + "2", "lane-recent"])
         self.assertEqual(self.result.returncode, 0, self.result.stderr)
         self.assertIn("Removed 2 checkouts; 0 could not be deleted completely.", self.result.stdout)
@@ -80,7 +80,7 @@ class IdleCheckoutTests(unittest.TestCase):
         (self.checkouts / ".idle-left").mkdir()
         self.assertEqual(self.clean("--dry-run"), [".idle-left", "lane"])
         self.assertTrue((path / "bin/output.dll").exists() and self.git_directory(path).is_dir())
-        self.assertIn(f"{path}: idle for 30 hours\nWould remove 1 checkouts", self.result.stdout)
+        self.assertIn(f"{path}: idle for 1801 minutes\nWould remove 1 checkouts", self.result.stdout)
 
     def test_an_unknown_argument_removes_nothing(self):
         self.checkout("lane", 30)
@@ -217,6 +217,15 @@ class IdleCheckoutTests(unittest.TestCase):
             path = self.checkout(name, 30)
             os.utime(path if name == "directory" else self.git_directory(path) / name)
         self.assertEqual(self.clean(), ["HEAD", "directory", "index"])
+
+    def test_a_timer_that_was_turned_off_stays_off(self):
+        state = re.search(r"^idle_checkouts_timer=.*$", INSTALLER, re.M).group(0)
+        enable = INSTALLER.rstrip().splitlines()[-1]
+        for before, enabled in (("disabled", False), ("enabled", True), ("", True)):
+            with self.subTest(before=before):
+                systemctl = f'systemctl() {{ if [[ $1 == is-enabled ]]; then echo "{before}"; [[ "{before}" == enabled ]]; else echo "called $*"; fi; }}'
+                output = subprocess.run(["bash", "-euo", "pipefail", "-c", f"{systemctl}\n{state}\n{enable}"], check=True, text=True, capture_output=True).stdout
+                self.assertEqual(output, "called enable --now honua-idle-checkouts.timer\n" if enabled else "")
 
     def test_enabling_the_timer_starts_no_run(self):
         timer = re.search(r"checkouts\.timer <<'SERVICE'\n(.*?)\nSERVICE", INSTALLER, re.S).group(1)
