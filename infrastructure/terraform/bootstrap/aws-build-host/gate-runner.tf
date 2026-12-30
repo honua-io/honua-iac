@@ -66,6 +66,19 @@ locals {
       lane_sessions_gib   = var.lane_build_memory_max_gib
       lane_containers_gib = var.lane_container_memory_max_gib
     }
+    # The installer uses these instead on a host with at least this much memory.
+    large_host = {
+      min_memory_gib = 350
+      trunk_full_pool = {
+        cpu_quota_percent = var.trunk_full_pool_cpu_quota_percent
+        memory_max_gib    = var.large_host_memory_max_gib.trunk_full_pool
+      }
+      memory = {
+        user_slice_gib      = var.large_host_memory_max_gib.user_slice
+        lane_sessions_gib   = var.large_host_memory_max_gib.lane_builds
+        lane_containers_gib = var.large_host_memory_max_gib.lane_containers
+      }
+    }
     runner_count                       = length(local.build_host_runners)
     disabled_runners                   = local.disabled_heavy_runners
     disabled_runners_on_threaded_cores = local.disabled_heavy_runners_on_threaded_cores

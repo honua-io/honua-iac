@@ -269,6 +269,28 @@ run "all_heavy_runners_start_unless_cores_are_threaded" {
   }
 }
 
+run "a_large_host_has_its_own_memory_limits" {
+  command = apply
+  variables { gate_runner_enabled = true }
+  assert {
+    condition = local.gate_runner_host_config.large_host == {
+      min_memory_gib  = 350
+      trunk_full_pool = { cpu_quota_percent = 4800, memory_max_gib = 66 }
+      memory          = { user_slice_gib = 240, lane_sessions_gib = 152, lane_containers_gib = 32 }
+    }
+    error_message = "A host with 350 GiB must have room for twelve pre-pr runs and leave 12 GiB to the system."
+  }
+}
+
+run "large_host_limits_must_fit_the_host" {
+  command = plan
+  variables {
+    gate_runner_enabled       = true
+    large_host_memory_max_gib = { user_slice = 241, lane_builds = 152, lane_containers = 32, trunk_full_pool = 66 }
+  }
+  expect_failures = [var.large_host_memory_max_gib]
+}
+
 run "every_heavy_runner_can_start" {
   command = apply
   variables {

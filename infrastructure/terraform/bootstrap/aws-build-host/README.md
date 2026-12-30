@@ -298,6 +298,10 @@ their containers).
 | **Total** | **247** | |
 
 At least 67 GiB is left to the PR runners when lanes are at their limit, about 2.9 GiB for each of the 23 that start.
+A host with at least 350 GiB (`m8a.24xlarge`) uses `large_host_memory_max_gib` instead: 240 for `user.slice`, of which 152 for
+lane sessions, 66 for `trunkfull.slice` and 32 for `lanedocker.slice`. The 152 GiB hold twelve `pre-pr` runs at their peak with
+21 GiB to spare, and the PR runners keep at least 88 GiB. The installer reads the host's memory, so the fallback type gets the table's limits:
+set the batch queue back to eight runs at once when that type starts.
 At a limit the kernel ends a process inside that group. A runner's containers count against its own
 slice, because its Docker is rootless. The host's Docker reads its limit group only when it starts:
 the installer restarts it if no container is running; otherwise restart it yourself during a drain.

@@ -292,3 +292,27 @@ variable "light_runner_heartbeat_parameter" {
     error_message = "Give an absolute SSM parameter name starting with /."
   }
 }
+
+variable "large_host_memory_max_gib" {
+  description = "The same memory ceilings for a host with at least 350 GiB, such as m8a.24xlarge. Lane builds get room for twelve pre-pr runs at once: 12 x 10.2 GiB, 9 GiB for the shared compiler server and 21 GiB of headroom."
+  type = object({
+    user_slice      = number
+    lane_builds     = number
+    lane_containers = number
+    trunk_full_pool = number
+  })
+  default = {
+    user_slice      = 240
+    lane_builds     = 152
+    lane_containers = 32
+    trunk_full_pool = 66
+  }
+  validation {
+    condition     = var.large_host_memory_max_gib.user_slice + var.large_host_memory_max_gib.lane_containers + var.large_host_memory_max_gib.trunk_full_pool <= 338 && var.large_host_memory_max_gib.lane_builds < var.large_host_memory_max_gib.user_slice
+    error_message = "The limits must leave 12 of 350 GiB to the system, and the lane limit must be below the user slice's."
+  }
+  validation {
+    condition     = min(var.large_host_memory_max_gib.lane_builds, var.large_host_memory_max_gib.lane_containers, var.large_host_memory_max_gib.trunk_full_pool) >= 16
+    error_message = "Each limit must be at least 16 GiB."
+  }
+}

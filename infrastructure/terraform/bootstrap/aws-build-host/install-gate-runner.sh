@@ -707,6 +707,16 @@ runner_resource_environment() {
     "[Service]\nEnvironment=\"CODEQL_RAM=\($ram)\" \"CODEQL_THREADS=\($threads)\""' "$gate_config"
 }
 
+# The group limits are set for the smallest instance type; a host with more memory has its own set.
+use_large_host_limits() {
+  local total_gib
+  total_gib=$(( $(awk '/^MemTotal:/ {print $2}' "${meminfo:-/proc/meminfo}") / 1048576 ))
+  jq -e --argjson total "$total_gib" '.large_host // empty | $total >= .min_memory_gib' "$gate_config" > /dev/null || return 0
+  jq '. + (.large_host | {memory, trunk_full_pool})' "$gate_config" > "$gate_config.resolved"
+  mv -f "$gate_config.resolved" "$gate_config"
+}
+use_large_host_limits
+
 limits='"[Slice]\nCPUQuota=\(.cpu_quota_percent)%\nMemoryMax=\(.memory_max_gib)G"'
 if jq -e .trunk_full_pool "$gate_config" > /dev/null; then
   install -d /etc/systemd/system/trunkfull{,-}.slice.d
