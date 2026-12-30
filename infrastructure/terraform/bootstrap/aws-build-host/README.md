@@ -2,11 +2,11 @@
 
 One Ubuntu 24.04 build host for agent lanes whose local disk cannot sustain
 .NET server builds. A Spot-only Auto Scaling group has minimum zero, maximum one,
-and initial desired capacity one. It offers one instance type, `c6i.32xlarge` (128 vCPUs on 64 two-thread cores), the type the runner counts were measured on,
+and initial desired capacity one. It offers `m8a.24xlarge` (96 whole cores) and, as a fallback, `c6i.32xlarge` (128 vCPUs on 64 two-thread cores), the types the runner counts were measured on,
 across one public subnet per available regional availability zone, all amd64 with at
-least 256 GiB RAM, on a gp3 root volume (`root_volume_gib`, 100–2000 GiB) at 16,000 IOPS and 1,500 MiB/s. The `price-capacity-optimized` strategy selects a pool by price
-and available capacity; there is no On-Demand fallback or capacity rebalance surge.
-**With one Spot type, a shortage of it in every zone leaves no build host until capacity returns.** Lane builds
+least 256 GiB RAM, on a gp3 root volume (`root_volume_gib`, 100–2000 GiB) at 16,000 IOPS and 1,500 MiB/s. The `capacity-optimized-prioritized` strategy selects the pool
+with the best capacity and follows this order where it can, so the fallback may start although the first type is available; there is no On-Demand fallback or capacity rebalance surge.
+**A shortage of both types in every zone leaves no build host until capacity returns.** Lane builds
 stop, and trunk full-run and short jobs that name this host wait; PR Gate and heavy shards use hosted runners.
 
 Choose `region` by current Spot prices before deployment and set it explicitly.
@@ -278,14 +278,14 @@ At most 48 runners total fit the host's 512-port ranges (defaults: 3 gate + 20 h
 10 GiB, a short-job runner 0.7 vCPUs, and lane builds 25 vCPUs on average. With every runner busy
 that is about 62 + 17 + 6 + 25 = 110 busy threads. That host has 64 physical cores of two threads,
 and a thread runs at about half speed while its core's other thread is busy. With 110 of 128 threads
-busy a test shard would take about 1.4 times as long as with 51, the measured median. So
-`heavy_runner_started_count` (default 16) limits how many heavy runners start: at boot, on a Spot replacement,
+busy a test shard would take about 1.4 times as long as with 51, the measured median. With sixteen heavy
+runners instead of twenty about 98 are busy, plus those of more batch runs; every shard then gets slower, but jobs wait less for a runner. So
+that type starts at most sixteen heavy runners: at boot, on a Spot replacement,
 after a convergence and on a plain `resume`. The other four (20 to 23) are installed but disabled.
-Sixteen instead of twelve add about 12 busy threads: every shard gets slower while all pools are busy, but jobs wait less for a runner.
-To start all twenty, use a type with a whole core per vCPU. Candidates: `c7a.32xlarge`, `m7a.32xlarge`,
-`r7a.32xlarge`, `m8a.48xlarge`, `c7a.48xlarge`, `m7a.48xlarge`, `r7a.48xlarge`; `m8a.24xlarge` has 96 cores, too few
-for all twenty. Benchmark test shards on one before adding it to the group in `main.tf`, and raise the count
-only when every type offered there has whole cores. The limits are ceilings for single runaway jobs, so
+`m8a.24xlarge` starts `heavy_runner_started_count` (default 20). With twenty busy, three slow test shards took
+140 to 189 s there, against 118 to 125 s alone. That test had no other load: with every pool and lane busy the same sum is
+about 117 busy CPUs on 96 cores. If PR shards slow down, lower the batch queue's total first, then `heavy_runner_started_count`. The installer looks at the host's cores, not at the type name.
+Benchmark test shards on another type before adding it to the group in `main.tf`. The limits are ceilings for single runaway jobs, so
 they may add up to more than the host. A busy heavy runner held 2.4 GiB on average (19 GiB for eight), so sixteen need about 38 GiB; at 7 GiB each
 they would need 112. The three gate runners add about 7 threads (2.4 each, without
 their containers).
@@ -301,7 +301,12 @@ their containers).
 | System, not limited | 12 | 2 |
 | **Total** | **247** | |
 
-At least 67 GiB is left to the PR runners when lanes are at their limit, about 2.9 GiB for each of the 23 that start.
+At least 67 GiB is left to the PR runners when lanes are at their limit, about 2.5 GiB for each of the 27 that start.
+A host with at least 350 GiB (`m8a.24xlarge`) uses `large_host_memory_max_gib` instead: 240 for `user.slice`, of which 152 for
+lane sessions, 66 for `trunkfull.slice` and 32 for `lanedocker.slice`. The 152 GiB hold twelve `pre-pr` runs at their peak with
+21 GiB to spare, and the PR runners keep at least 88 GiB. The installer reads the host's memory, so the fallback type gets the table's limits:
+set the batch queue back to eight runs at once when that type starts (`HONUA_BATCH_PARALLEL` in the lanes' `lane.env`). The installer
+logs which set it chose: `grep 'GiB of memory' /var/log/cloud-init-output.log`.
 At a limit the kernel ends a process inside that group. A runner's containers count against its own
 slice, because its Docker is rootless. The host's Docker reads its limit group only when it starts:
 the installer restarts it if no container is running; otherwise restart it yourself during a drain.
@@ -413,10 +418,10 @@ ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -e
    `sed -n '/^cat > \/usr\/local\/sbin\/honua-build-host-idle-stop/,/^systemctl enable --now honua-build-host-idle-stop.timer/p'`.
 5. **Docker.** If containers kept it running, `sudo systemctl restart docker`, which ends them. Then
    `docker info` must work and a new container's `/proc/<pid>/cgroup` must name `lanedocker.slice`.
-6. **Start:** `sudo honua-quiet-window resume` starts 39 runners, 16 of them heavy. To begin with eight heavy,
+6. **Start:** `sudo honua-quiet-window resume` starts 39 runners, 16 of them heavy (43 and 20 on `m8a.24xlarge`). To begin with eight heavy,
    use `resume {1..11} {24..43}` and add `resume {12..19}` later. Watch shard durations, free memory and
    I/O wait for one PR Gate cycle.
-7. Leave 20 to 23 down on this type (see Sizing). To lower `heavy_runner_started_count` later, drain before
+7. Leave 20 to 23 down on a host with two-thread cores (see Sizing). To lower `heavy_runner_started_count` later, drain before
    converging: the installer disables a runner but does not stop one that is up.
 8. Run the host check below with a trunk full-run runner, 24 to 35.
 
@@ -436,6 +441,65 @@ ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -e
 5. Revert, plan with the same `root_volume_gib`, apply, and converge with the reverted README's command;
    its marker line differs.
 6. `sudo honua-quiet-window resume`. The daily 12:00 UTC drain is back.
+
+### Replacing the host with another instance type
+
+There must never be two build hosts. The group's maximum of one does not ensure that: honua-server's PR Gate and any waiting
+`remote-run` set the capacity back to one when they find zero, and the group then starts a new host while the old one is
+still shutting down. So launches stay suspended until the old host is terminated.
+
+```bash
+group=honua-lane-build-host   # and: export AWS_REGION=<region>
+```
+
+1. **Check** that the region offers the type and that the Spot quota covers its vCPUs:
+   `aws ec2 describe-instance-type-offerings --location-type availability-zone --filters Name=instance-type,Values=m8a.24xlarge`
+   and `aws service-quotas get-service-quota --service-code ec2 --quota-code L-34B43A08`. The live variables must have
+   `root_volume_gib = 2000` and must not override the memory limits or `heavy_runner_started_count`.
+2. **Plan and apply** the saved plan. The running host does not change. **From here on, a Spot interruption or an idle stop
+   brings up the new type unattended**, so go on at once. Do not apply this root again until step 6 is done: an apply can end the suspension.
+3. **Empty the host.** Copy off what is needed: the disk goes, with lane checkouts, uncollected results, package caches and lab data.
+   Pause the batch queue and stop `remote-run` in the lanes. Wait for trunk full runs and PR Gate runs to end, then run
+   `sudo honua-quiet-window drain` until `/run/honua-quiet-window` shows `busy=0`.
+4. **Suspend launches, then end the old host** and wait until it is gone:
+
+   ```bash
+   aws autoscaling suspend-processes --auto-scaling-group-name "$group" --scaling-processes Launch
+   aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$group" \
+     --query 'AutoScalingGroups[0].SuspendedProcesses[].ProcessName' --output text   # must print Launch
+   old=$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$group" \
+     --query 'AutoScalingGroups[0].Instances[].InstanceId' --output text)
+   aws autoscaling terminate-instance-in-auto-scaling-group --instance-id "$old" --should-decrement-desired-capacity
+   aws ec2 wait instance-terminated --instance-ids "$old"
+   ```
+
+   Whoever sets the capacity to one meanwhile starts nothing. PR Gate jobs use hosted runners and `remote-run` waits.
+5. **Allow launches again.** This also undoes step 4 when the replacement is called off:
+
+   ```bash
+   aws autoscaling resume-processes --auto-scaling-group-name "$group" --scaling-processes Launch
+   aws autoscaling set-desired-capacity --auto-scaling-group-name "$group" --desired-capacity 1
+   ```
+
+6. **Boot without runners.** A new host starts all its runners at the end of its boot. As soon as SSH answers, which is minutes earlier, run:
+
+   ```bash
+   ssh ubuntu@"$BUILD_HOST" 'sudo bash -s' <<'HOLD'
+   touch /run/honua-quiet-window.hold
+   install -d /etc/systemd/system/honua-gate-runner@.service.d
+   printf '[Unit]\nConditionPathExists=!/run/honua-quiet-window.hold\n' > /etc/systemd/system/honua-gate-runner@.service.d/quiet-window.conf
+   HOLD
+   ```
+
+   The boot then starts no runner and removes the hold at its end. After `cloud-init status --wait`,
+   `systemctl is-active 'honua-gate-runner@*'` must show none. If it shows some, the hold came too late: drain them.
+7. **Check** `nproc`, `free -g`, the limits (`systemctl show -p MemoryMax user.slice user-1000.slice trunkfull.slice lanedocker.slice`)
+   and `jq .disabled_runners /etc/honua-gate-runner.json`.
+8. **Canary.** `sudo honua-quiet-window resume 4` starts one heavy runner. When its first job has passed,
+   `sudo honua-quiet-window resume` starts the others. Then lift the pause of the batch queue, at eight runs at once.
+
+**Rollback.** Changing the order of the types is not enough, because it is only a preference. Revert the change, which leaves the old type
+as the only one, apply, and repeat steps 3 to 8 with it. A fault that only concerns limits or runner counts needs a convergence, not a replacement.
 
 ### Growing the running host's disk
 
@@ -519,7 +583,7 @@ the heavy runners (`gate-runner-24` to `gate-runner-35` with the defaults).
   assumes an average of 4 GiB (measured: 3 GiB, at most 10 GiB in one runner); at the limit the kernel ends a process in this pool, not
   a lane build. The pool has half the CPU weight of the other runners and lane sessions
   together, so it yields first when the host is busy, and systemd's per-user task limit. With the gate, heavy and short-job caps (210 vCPUs, 432 GiB) the ceilings total 258
-  vCPUs and 496 GiB, more than a 128-vCPU host has: they are not reservations, and with every pool at its cap lane builds
+  vCPUs and 480 GiB, more than a 128-vCPU host has: they are not reservations, and with every pool at its cap lane builds
   would compete for the host.
 - **No shared artifact store.** Pull request jobs write `/var/lib/honua-managed-artifacts`,
   so these runners are not in its group and use GitHub artifacts instead.
