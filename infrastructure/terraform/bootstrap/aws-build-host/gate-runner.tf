@@ -15,13 +15,13 @@ locals {
       cpu_quota_percent  = var.gate_runner_cpu_quota_percent
       memory_max_gib     = var.gate_runner_memory_max_gib
     }],
-    [for _ in range(var.heavy_runner_count) : {
+    [for offset in range(var.heavy_runner_count) : {
       pool = "heavy"
       # Service containers need /proc/1/cgroup, which ProtectProc=invisible hides.
       service_containers = true
       group              = "honua-heavy"
-      # Heavy runners take short jobs too.
-      labels            = ["self-hosted", "linux", "x64", "honua-heavy", "honua-short"]
+      # Heavy runners take short jobs too. From the thirteenth on they also take PR Gate jobs, of which three runners cannot keep up.
+      labels            = concat(["self-hosted", "linux", "x64", "honua-heavy", "honua-short"], offset >= 12 ? ["honua-build"] : [])
       cpu_quota_percent = var.heavy_runner_cpu_quota_percent
       memory_max_gib    = var.heavy_runner_memory_max_gib
     }],
@@ -51,7 +51,7 @@ locals {
   ]
   disabled_heavy_runners_on_threaded_cores = [
     for offset in range(var.heavy_runner_count) : var.gate_runner_count + offset + 1
-    if offset >= min(var.heavy_runner_started_count, 12)
+    if offset >= min(var.heavy_runner_started_count, 16)
   ]
   gate_runner_host_config = {
     region  = var.region
