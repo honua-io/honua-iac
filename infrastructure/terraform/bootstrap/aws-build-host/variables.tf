@@ -133,7 +133,7 @@ variable "heavy_runner_count" {
 }
 
 variable "heavy_runner_started_count" {
-  description = "Heavy runners that start by themselves, at boot, after a convergence and on a plain resume. The others are installed but disabled. A host whose cores run two threads starts at most twelve, its measured limit."
+  description = "Heavy runners that start by themselves, at boot, after a convergence and on a plain resume. The others are installed but disabled. A host whose cores run two threads starts at most sixteen."
   type        = number
   default     = 20
   validation {
@@ -143,7 +143,7 @@ variable "heavy_runner_started_count" {
 }
 
 variable "heavy_runner_cpu_quota_percent" {
-  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Twenty runners at the default are ceilings, not reservations. A host with 64 two-thread cores supports about twelve runners."
+  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Twenty runners at the default are ceilings, not reservations. A host with 64 two-thread cores supports about sixteen runners."
   type        = number
   default     = 800
   validation {

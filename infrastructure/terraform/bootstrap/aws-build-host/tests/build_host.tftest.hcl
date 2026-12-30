@@ -251,7 +251,7 @@ run "heavy_runners_follow_the_gate_runners" {
     error_message = "Runner N is element N-1: the PR Gate runners first, then the heavy, twelve trunk full-run, the short-job and the other trunk full-run runners."
   }
   assert {
-    condition     = alltrue([for runner in local.build_host_runners : runner.group == "honua-heavy" && contains(runner.labels, "honua-heavy") && !contains(runner.labels, "honua-build") && runner.cpu_quota_percent == 800 && runner.memory_max_gib == 16 if runner.pool == "heavy"])
+    condition     = alltrue([for runner in local.build_host_runners : runner.group == "honua-heavy" && contains(runner.labels, "honua-heavy") && runner.cpu_quota_percent == 800 && runner.memory_max_gib == 16 if runner.pool == "heavy"])
     error_message = "Heavy runners join only the honua-heavy group and label with eight vCPUs and 16 GiB each."
   }
   assert {
@@ -268,8 +268,12 @@ run "all_heavy_runners_start_unless_cores_are_threaded" {
     error_message = "A host below 350 GiB must start only twelve trunk full-run runners."
   }
   assert {
-    condition     = length(local.gate_runner_host_config.disabled_runners) == 0 && local.gate_runner_host_config.disabled_runners_on_threaded_cores == [for number in range(16, 24) : number]
-    error_message = "A host with threaded cores must leave heavy runners 13 to 20, numbered 16 to 23, disabled; the preferred type starts all."
+    condition     = length(local.gate_runner_host_config.disabled_runners) == 0 && local.gate_runner_host_config.disabled_runners_on_threaded_cores == [for number in range(20, 24) : number]
+    error_message = "A host with threaded cores must leave heavy runners 17 to 20, numbered 20 to 23, disabled; the preferred type starts all."
+  }
+  assert {
+    condition     = [for index, runner in local.build_host_runners : index + 1 if contains(runner.labels, "honua-build")] == concat([1, 2, 3], range(16, 24))
+    error_message = "PR Gate builds may run on the gate runners and on heavy runners from the thirteenth on only."
   }
 }
 
