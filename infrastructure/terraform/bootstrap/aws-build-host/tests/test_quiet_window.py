@@ -117,6 +117,10 @@ class QuietWindowTests(unittest.TestCase):
     def test_runner_unit_refuses_to_start_while_held(self):
         self.assertIn('ConditionPathExists=!/run/honua-quiet-window.hold', INSTALLER)
 
+    def test_the_installer_leaves_a_hold_in_place(self):
+        # The runners' queued start jobs check it only after the installer has finished.
+        self.assertNotIn('/run/honua-quiet-window.hold', INSTALLER.split('\nDROPIN\n', 1)[1])
+
     def test_the_daily_window_of_earlier_versions_is_removed(self):
         self.assertIn('systemctl disable --now honua-quiet-window-{drain,resume}.timer honua-quiet-window-boot.service', INSTALLER)
         self.assertNotIn('[Install]', INSTALLER)

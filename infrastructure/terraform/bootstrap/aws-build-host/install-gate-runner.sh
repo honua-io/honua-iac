@@ -46,7 +46,12 @@ start_fewer_heavy_runners_on_threaded_cores() {
   jq '.disabled_runners = ((.disabled_runners // []) + .disabled_runners_on_threaded_cores | unique)' "$config" > "$config.resolved"
   mv -f "$config.resolved" "$config"
 }
-(umask 077 && use_large_host_limits "$gate_config.new" && start_fewer_heavy_runners_on_threaded_cores "$gate_config.new")
+# Not joined with &&, which would let a failed jq (a full disk) go on and leave an empty configuration.
+(
+  umask 077
+  use_large_host_limits "$gate_config.new"
+  start_fewer_heavy_runners_on_threaded_cores "$gate_config.new"
+)
 mv -f "$gate_config.new" "$gate_config"
 gate() { jq -r ".$1" "$gate_config"; }
 
