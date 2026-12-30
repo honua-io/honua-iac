@@ -326,10 +326,10 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
   Jobs link to its `externals` (600 of 683 MB) and copy the rest. A new version gets its own directory, so
   running jobs keep theirs; delete the old one after the last such job.
 - **Disk guard.** Lane builds share the root volume. A runner registers for its next
-  job only while at least `runner_min_free_disk_gib` (default 150) is free, because all runners can
+  job only while at least `runner_min_free_disk_gib` (default 200) is free, because all runners can
   pass the check together and one job has used 43 GiB. Homes waiting for deletion count as used. Each runner's home, with its work directory
   and Docker layers, is emptied after its job. `remote-run` removes build output of idle lane
-  checkouts below 150 GiB until 200 GiB is free. A runner
+  checkouts below 400 GiB until 500 GiB is free. A runner
   retries every few seconds otherwise.
 - **Routing.** honua-server sends part of its shard matrix to these runners when the
   repository variable `HONUA_HEAVY_RUNNER` holds the runner JSON

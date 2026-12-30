@@ -161,7 +161,7 @@ run "gate_runner_enabled" {
     error_message = "The enabled host must install the runner services with their configuration."
   }
   assert {
-    condition     = local.gate_runner_host_config.memory == { user_slice_gib = 147, lane_sessions_gib = 72, lane_containers_gib = 24 } && local.gate_runner_host_config.min_free_disk_gib == 150
+    condition     = local.gate_runner_host_config.memory == { user_slice_gib = 147, lane_sessions_gib = 72, lane_containers_gib = 24 } && local.gate_runner_host_config.min_free_disk_gib == 200
     error_message = "The memory limits must fit a 247 GiB host and the disk floor must cover many concurrent jobs."
   }
   assert {
