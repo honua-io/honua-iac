@@ -311,6 +311,9 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
 - **Temporary files.** Each job exports `TMPDIR` inside its private home. Fixed-name
   test directories therefore cannot inherit another runner account’s ownership.
   The temporary root is reset with that home after every job.
+- **Temporary files of lanes.** `honua-lane-temp-cleanup.timer` runs every six hours and deletes what the lane
+  account left in `/tmp` and `/var/tmp`: only top-level entries in which nothing was changed or read for 48 hours
+  and that no process holds open, maps or has mounted. See the last run with `journalctl -u honua-lane-temp-cleanup`.
 - **Workspace cleanup.** When a job ends, the service stops the account's rootless
   Docker and empties its home, including `runner/_work`, images and volumes. The
   next start restores the pristine home before registering again.
