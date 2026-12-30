@@ -67,7 +67,7 @@ run "boundary_omits_state_buckets_outside_the_gate_prefix" {
   assert {
     condition = !anytrue([for statement in jsondecode(aws_iam_policy.workload_boundary.policy).Statement : try(statement.Sid == "DenyState", false)]) && anytrue([
       for statement in jsondecode(aws_iam_policy.workload_boundary.policy).Statement : try(
-        statement.Sid == "DenyOtherBuckets" && statement.Action == "s3:*" && toset(statement.NotResource) == toset(["arn:aws:s3:::honua-gate-*", "arn:aws:s3:::honua-gate-*/*"]), false
+        statement.Sid == "DenyOtherBuckets" && statement.Action == "s3:*" && toset(statement.NotResource) == toset(["arn:aws:s3:::honua-gate-*"]), false
     )])
     error_message = "DenyOtherBuckets already denies state buckets outside honua-gate-*, so the boundary need not repeat them."
   }

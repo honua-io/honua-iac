@@ -122,7 +122,16 @@ create from overwrite, so those calls are limited to `honua-gate-*` names
 CloudFormation: the stack's lookup function reads its own stack's status and
 resource list during an update, so the boundary allows
 `cloudformation:DescribeStacks` and `cloudformation:ListStackResources`, behind
-the stack-tag deny. Workload roles get no other CloudFormation call.
+the stack-tag deny. The stack's protection function sets its own stack policy and
+termination protection after each operation, so the boundary also allows
+`cloudformation:GetStackPolicy`, `cloudformation:SetStackPolicy` and
+`cloudformation:UpdateTerminationProtection`, on `honua-gate-*` stacks only and
+behind the same deny. Workload roles get no other CloudFormation call. The
+function calls them with its own role, so the CloudFormation service role gains
+nothing (it already holds them for nested gate stacks). The lane may call
+`cloudformation:UpdateTerminationProtection` on `honua-gate-*` stacks, because an
+install with the default parameters has it on and cannot be deleted until it is
+off. The reapers skip such a stack.
 
 AWS Config: the stack's recorder function finds the account's recorder or
 creates, starts and (when its create rolls back) removes its own, so the
