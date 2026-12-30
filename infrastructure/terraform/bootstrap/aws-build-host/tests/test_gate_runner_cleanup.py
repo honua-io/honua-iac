@@ -14,8 +14,11 @@ INSTALLER = Path(__file__).resolve().parents[1] / "install-gate-runner.sh"
 
 
 def cleanup_function():
-    source = INSTALLER.read_text()
-    return re.search(r"^end_previous_job\(\) \{\n.*?^\}", source, re.M | re.S).group(0)
+    return re.search(r"^end_previous_job\(\) \{.*\}$", INSTALLER.read_text(), re.M).group(0)
+
+
+def temporary_files_function():
+    return re.search(r"^remove_temporary_files\(\) \{\n.*?^\}", INSTALLER.read_text(), re.M | re.S).group(0)
 
 
 def unit_body(source, unit):
@@ -29,25 +32,13 @@ class CleanupContractTests(unittest.TestCase):
         self.assertNotRegex(body, r"\b(?:pkill|killall)\b")
         self.assertNotIn('systemctl stop "user-${uid}.slice"', body)
 
-    def test_temporary_search_removes_the_jobs_files_and_skips_directories_of_others(self):
-        # An unprivileged test cannot create files of another account, so the name "job" stands for the owner.
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for path in ("job/other/deep", "job-file/x", "shared/job/x", "shared/other", "lane/job", "lane/other"):
-                (root / path).mkdir(parents=True)
-                (root / path / "file").touch()
-            (root / "shared").chmod(0o1777)
-            (root / "job-link").symlink_to(root / "lane")
-            body = cleanup_function().replace("/tmp /var/tmp /dev/shm", f'"{root}"').replace('-user "$user"', '-name "job*"')
-            subprocess.run(["bash", "-euo", "pipefail", "-c", f"""
-index=1 user=fixture
-systemctl() {{ :; }}
-grep() {{ echo fixture:4000000000:1; }}
-{body}
-end_previous_job"""], check=True, timeout=30)
-            left = sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file())
-            self.assertEqual(left, ["lane/job/file", "lane/other/file", "shared/other/file"])
-            self.assertFalse((root / "job-link").is_symlink())
+    def test_complete_search_runs_before_registration_and_not_while_stopping(self):
+        body = re.search(r"<<'PREPARE'\n(.*?)\nPREPARE\n", INSTALLER.read_text(), re.S).group(1)
+        sequence = body.rsplit("\nend_previous_job\n", 1)[1]
+        stop, start = sequence.split("exit 0; }\n", 1)
+        self.assertIn("remove_temporary_files direct;", stop)
+        self.assertNotIn("remove_temporary_files all", stop)
+        self.assertLess(start.index("remove_temporary_files all\n"), start.index("honua-gate-runner-registration register"))
 
     def test_user_manager_stays_outside_logind(self):
         source = INSTALLER.read_text()
@@ -90,7 +81,7 @@ class CleanupCgroupTests(unittest.TestCase):
         self.units = {name: f"{self.prefix}-{name}.service" for name in ("manager", "runner", "foreign")}
         self.addCleanup(self.remove_units)
         self.script = self.root / "cleanup.sh"
-        # Redirect only the manager's name and filesystem cleanup. Process signals
+        # Redirect only the manager's name. Process signals
         # and the service lifecycle use the real kernel/systemd and the real UID.
         self.script.write_text(f'''#!/bin/bash
 set -euo pipefail
@@ -101,8 +92,6 @@ systemctl() {{
   [[ "$*" == "stop honua-gate-user@${{index}}.service" ]] || return 91
   /usr/bin/systemctl stop {self.units['manager']}
 }}
-grep() {{ printf 'fixture:1000000:65536\\n'; }}
-find() {{ :; }}
 {cleanup_function()}
 end_previous_job
 ''')
@@ -158,6 +147,76 @@ end_previous_job
         self.assertFalse(Path(f"/proc/{runner}").exists())
         self.assertFalse(Path(f"/proc/{next_manager}").exists())
         self.assert_running(foreign)
+
+
+@unittest.skipUnless(os.environ.get("HONUA_SYSTEMD_CGROUP_TEST") == "1", "requires root to create accounts")
+class TemporaryFileTests(unittest.TestCase):
+    """Real accounts in a scratch tree; the numeric IDs lie outside the ranges that useradd assigns."""
+
+    RUNNER, OTHER, GROUP = 1_900_000_001, 1_900_000_002, 1_900_000_003
+    SUB_START, SUB_COUNT = 1_950_000_000, 65_536
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="honua-temporary-files-test-"))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(self.root)], check=True))
+        self.root.chmod(0o1777)
+
+    def directory(self, path, owner, mode=0o755, group=None):
+        target = self.root / path
+        target.mkdir()
+        os.chown(target, owner, group or owner)
+        target.chmod(mode)
+
+    def file(self, path, owner):
+        (self.root / path).touch()
+        os.chown(self.root / path, owner, owner)
+
+    def leave_files(self):
+        self.directory("own", self.RUNNER)
+        self.file("own/file", self.RUNNER)
+        self.file("own/container", self.SUB_START + self.SUB_COUNT - 1)
+        self.file("container", self.SUB_START)
+        self.directory("lane", self.OTHER)
+        self.file("lane/file", self.OTHER)
+        for name, mode, group in (("sticky", 0o1777, None), ("open", 0o777, None), ("grouped", 0o770, self.GROUP)):
+            self.directory(f"lane/{name}", self.OTHER, mode, group)
+            self.file(f"lane/{name}/runner", self.RUNNER)
+            self.file(f"lane/{name}/lane", self.OTHER)
+        self.directory("lane/closed", self.OTHER, 0o777)
+        self.file("lane/closed/runner", self.RUNNER)
+        (self.root / "lane/closed").chmod(0o700)
+        self.file("before-range", self.SUB_START - 1)
+        self.file("after-range", self.SUB_START + self.SUB_COUNT)
+        os.symlink(self.root / "lane", self.root / "link")
+        os.chown(self.root / "link", self.RUNNER, self.RUNNER, follow_symlinks=False)
+
+    def remove(self, scope):
+        function = temporary_files_function().replace("/tmp /var/tmp /dev/shm", f'"{self.root}"')
+        script = f"""set -euo pipefail
+user={self.RUNNER}
+grep() {{ echo "fixture:{self.SUB_START}:{self.SUB_COUNT}"; }}
+{function}
+remove_temporary_files {scope}"""
+        subprocess.run(["/bin/bash", "-c", script], check=True, timeout=30)
+
+    def owned_by_the_job(self):
+        owners = {self.RUNNER, *range(self.SUB_START, self.SUB_START + self.SUB_COUNT)}
+        return sorted(str(path.relative_to(self.root)) for path in self.root.rglob("*") if path.lstat().st_uid in owners)
+
+    def test_nothing_of_the_job_is_left_before_the_next_one(self):
+        self.leave_files()
+        others = {path for path in self.root.rglob("*") if path.lstat().st_uid in
+                  (self.OTHER, self.SUB_START - 1, self.SUB_START + self.SUB_COUNT)}
+        self.remove("all")
+        self.assertEqual(self.owned_by_the_job(), [])
+        self.assertEqual({path for path in self.root.rglob("*")}, others)
+
+    def test_the_stop_path_removes_what_lies_directly_in_the_shared_directory(self):
+        self.leave_files()
+        self.remove("direct")
+        self.assertEqual(self.owned_by_the_job(), [f"lane/{name}/runner" for name in ("closed", "grouped", "open", "sticky")])
+        self.assertTrue((self.root / "lane/file").exists())
+        self.assertTrue((self.root / "after-range").exists())
 
 
 if __name__ == "__main__":
