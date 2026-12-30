@@ -165,6 +165,7 @@ group `honua-server-gate`, which only `gate_runner_repository` can use.
   maintenance or a benchmark. There is no daily drain.
   - It creates `/run/honua-quiet-window.hold`. A runner unit does not start while the hold
     exists, so a runner whose job ends stays down.
+  - Only `resume` or a reboot removes it. A convergence does not, so after a forgotten hold the runners stay down.
   - Each idle runner is deregistered first, then stopped. GitHub refuses to delete a runner that
     holds a job, so a job a listener has just accepted is never killed. A busy runner is waited
     for. After two hours the drain ends; run it again if `busy` is not 0.
