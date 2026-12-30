@@ -307,7 +307,15 @@ lane sessions, 66 for `trunkfull.slice` and 32 for `lanedocker.slice`. The 152 G
 21 GiB to spare, and the PR runners keep at least 88 GiB. The installer reads the host's memory, so the fallback type gets the table's limits:
 set the batch queue back to eight runs at once when that type starts (`HONUA_BATCH_PARALLEL` in the lanes' `lane.env`). The installer
 logs which set it chose: `grep 'GiB of memory' /var/log/cloud-init-output.log`.
-At a limit the kernel ends a process inside that group. A runner's containers count against its own
+At a limit the kernel ends a process inside that group. When `user.slice` itself is full, lane processes go first:
+SSH sessions carry an out-of-memory score of 700, against 500 for the Actions runner's jobs and 200 for their containers.
+- If CI alone fills `user.slice`, small SSH sessions go first too, such as an operator's shell or a convergence. A new login still works.
+  To protect a repair session, run this in it before anything else: `echo -1000 | sudo tee /proc/$$/oom_score_adj`.
+- A session keeps the score it started with. After the first convergence with this setting, check that a new session shows 700
+  (`cat /proc/self/oom_score_adj`), that the listener shows -1000 (`cat /proc/$(systemctl show -p MainPID --value ssh)/oom_score_adj`), and that no lane process
+  is left at 0. An old compiler server is: end it at an idle moment (`pkill -u ubuntu -f VBCSCompiler`).
+
+A runner's containers count against its own
 slice, because its Docker is rootless. The host's Docker reads its limit group only when it starts:
 the installer restarts it if no container is running; otherwise restart it yourself during a drain.
 A convergence applies changed limits at once, without restarting runners. Lower one only while its group is idle: the kernel

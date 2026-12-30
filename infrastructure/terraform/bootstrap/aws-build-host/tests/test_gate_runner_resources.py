@@ -102,9 +102,9 @@ class RunnerResourceTests(unittest.TestCase):
         source = INSTALLER.read_text()
         slice_name = re.search(r"runner_slice\(\) \{\n.*?\n\}", source, re.S).group(0)
         limits = source[source.index("limits='"):source.index('\nfor index in $(seq 1 "$(gate runner_count)")')]
-        limits = limits.replace("/etc/systemd/system", str(self.root)).replace("/etc/docker", str(self.root))
+        limits = limits.replace("/etc/systemd/system", str(self.root)).replace("/etc/docker", str(self.root)).replace("/run/sshd", str(self.root / "run")).replace("/usr/sbin/sshd", ":")
         loop_limits = re.search(r'  jq -r --argjson index "\$index" \\\n    "\.runners.*?50-gate-runner\.conf"\n', source, re.S).group(0)
-        script = ('set -euo pipefail\ngate() { jq -r ".$1" "$gate_config"; }\ndocker() { :; }\nsystemctl() { echo "$*" > "$ROOT/systemctl"; }\nid() { [[ "$2" == ubuntu ]] && echo 1000 || echo "100${2##*-}"; }\n' + slice_name + "\n" + limits +
+        script = ('set -euo pipefail\ngate() { jq -r ".$1" "$gate_config"; }\ndocker() { :; }\nsystemctl() { [[ "$1" == show ]] && echo "1 hour ago" || echo "$*" >> "$ROOT/systemctl"; }\nid() { [[ "$2" == ubuntu ]] && echo 1000 || echo "100${2##*-}"; }\n' + slice_name + "\n" + limits +
                   '\nfor index in 1 2 3 4; do slice="$(runner_slice "$index")"; install -d "$ROOT/$slice.d"\n' +
                   loop_limits.replace("/etc/systemd/system", str(self.root)) + "done\n")
         subprocess.run(["/bin/bash", "-c", script], check=True, timeout=5,
@@ -122,7 +122,24 @@ class RunnerResourceTests(unittest.TestCase):
             "trunkfull-1003.slice.d/50-gate-runner.conf": runner_limits,
             "user-1004.slice.d/50-gate-runner.conf": runner_limits + "CPUWeight=25\n"})
         self.assertEqual(json.loads((self.root / "daemon.json").read_text()), {"cgroup-parent": "lanedocker.slice"})
-        self.assertEqual((self.root / "systemctl").read_text(), "restart docker\n")
+        self.assertEqual((self.root / "systemctl").read_text().splitlines(), ["restart docker", "daemon-reload", "restart ssh"])
+        self.assertEqual((self.root / "ssh.service.d/50-build-host.conf").read_text(), "[Service]\nOOMScoreAdjust=700\n")
+
+    def test_ssh_restarts_only_for_a_new_setting_and_a_valid_configuration(self):
+        source = INSTALLER.read_text()
+        block = source[source.index("  ssh_setting="):source.index('\nfi\nfor index in $(seq 1 "$(gate runner_count)")')]
+        block = block.replace("/etc/systemd/system", str(self.root)).replace("/run/sshd", str(self.root / "run")).replace("/usr/sbin/sshd", "check_ssh")
+        calls, setting = self.root / "calls", self.root / "ssh.service.d/50-build-host.conf"
+        restart = ["daemon-reload", "restart ssh"]
+        # A run that a bad configuration or an interruption stopped before the restart leaves it to the next one.
+        for started, valid, expected in (("1 hour ago", False, []), ("1 hour ago", True, restart), ("now + 1 minute", True, []), ("now + 1 minute", False, [])):
+            calls.write_text("")
+            subprocess.run(["/bin/bash", "-c", f'''set -euo pipefail
+check_ssh() {{ {str(valid).lower()}; }}
+systemctl() {{ if [[ "$1" == show ]]; then date -d "{started}"; else echo "$*" >> "{calls}"; fi; }}
+{block}'''], timeout=5)
+            self.assertEqual(setting.read_text(), "[Service]\nOOMScoreAdjust=700\n")
+            self.assertEqual(calls.read_text().splitlines(), expected)
 
     def test_runner_and_its_docker_manager_join_the_same_slice(self):
         source = INSTALLER.read_text()

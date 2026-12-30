@@ -751,6 +751,19 @@ if jq -e .memory "$gate_config" > /dev/null; then
   echo '{"cgroup-parent":"lanedocker.slice"}' > /etc/docker/daemon.json
   # Docker reads it only when it starts, and a start stops running containers.
   [[ -n "$(docker ps -q)" ]] || systemctl restart docker
+  # When user.slice is full, the kernel ends the process with the highest score first. The Actions runner gives its
+  # jobs 500, to which their memory adds up to 100. Lanes come in over SSH and inherit this one, so they go first.
+  ssh_setting=/etc/systemd/system/ssh.service.d/50-build-host.conf
+  install -d /run/sshd "${ssh_setting%/*}"
+  grep -qsx OOMScoreAdjust=700 "$ssh_setting" || printf '[Service]\nOOMScoreAdjust=700\n' > "$ssh_setting"
+  # Only a service that started before the setting was written lacks it.
+  if (( $(stat -c %Y "$ssh_setting") > $(date -d "$(systemctl show -p ExecMainStartTimestamp --value ssh)" +%s) )); then
+    # SSH is the only way into this host: a bad configuration must not stop the listener.
+    /usr/sbin/sshd -t
+    systemctl daemon-reload
+    # Open sessions survive the restart and keep their score until they end.
+    systemctl restart ssh
+  fi
 fi
 for index in $(seq 1 "$(gate runner_count)"); do
   user="gate-runner-${index}"
