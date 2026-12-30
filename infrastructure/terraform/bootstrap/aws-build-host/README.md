@@ -2,11 +2,11 @@
 
 One Ubuntu 24.04 build host for agent lanes whose local disk cannot sustain
 .NET server builds. A Spot-only Auto Scaling group has minimum zero, maximum one,
-and initial desired capacity one. It offers one instance type, `c6i.32xlarge` (128 vCPUs on 64 two-thread cores), the type the runner counts were measured on,
+and initial desired capacity one. It offers `m8a.24xlarge` (96 whole cores) and, as a fallback, `c6i.32xlarge` (128 vCPUs on 64 two-thread cores), the types the runner counts were measured on,
 across one public subnet per available regional availability zone, all amd64 with at
-least 256 GiB RAM, on a gp3 root volume (`root_volume_gib`, 100–2000 GiB) at 16,000 IOPS and 1,500 MiB/s. The `price-capacity-optimized` strategy selects a pool by price
-and available capacity; there is no On-Demand fallback or capacity rebalance surge.
-**With one Spot type, a shortage of it in every zone leaves no build host until capacity returns.** Lane builds
+least 256 GiB RAM, on a gp3 root volume (`root_volume_gib`, 100–2000 GiB) at 16,000 IOPS and 1,500 MiB/s. The `capacity-optimized-prioritized` strategy selects the pool
+with the best capacity and follows this order where it can, so the fallback may start although the first type is available; there is no On-Demand fallback or capacity rebalance surge.
+**A shortage of both types in every zone leaves no build host until capacity returns.** Lane builds
 stop, and trunk full-run and short jobs that name this host wait; PR Gate and heavy shards use hosted runners.
 
 Choose `region` by current Spot prices before deployment and set it explicitly.
@@ -278,12 +278,11 @@ At most 48 runners total fit the host's 512-port ranges (defaults: 3 gate + 20 h
 that is about 62 + 17 + 6 + 25 = 110 busy threads. That host has 64 physical cores of two threads,
 and a thread runs at about half speed while its core's other thread is busy. With 110 of 128 threads
 busy a test shard would take about 1.4 times as long as with 51, the measured median. So
-`heavy_runner_started_count` (default 12) limits how many heavy runners start: at boot, on a Spot replacement,
+that type starts at most twelve heavy runners: at boot, on a Spot replacement,
 after a convergence and on a plain `resume`. The other eight (16 to 23) are installed but disabled.
-To start all twenty, use a type with a whole core per vCPU. Candidates: `c7a.32xlarge`, `m7a.32xlarge`,
-`r7a.32xlarge`, `m8a.48xlarge`, `c7a.48xlarge`, `m7a.48xlarge`, `r7a.48xlarge`; `m8a.24xlarge` has 96 cores, too few
-for all twenty. Benchmark test shards on one before adding it to the group in `main.tf`, and raise the count
-only when every type offered there has whole cores. The limits are ceilings for single runaway jobs, so
+`m8a.24xlarge` starts `heavy_runner_started_count` (default 20). With twenty busy, three slow test shards took
+140 to 189 s there, against 118 to 125 s alone. The installer looks at the host's cores, not at the type name.
+Benchmark test shards on another type before adding it to the group in `main.tf`. The limits are ceilings for single runaway jobs, so
 they may add up to more than the host. The three gate runners add about 7 threads (2.4 each, without
 their containers).
 
@@ -383,7 +382,7 @@ ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -e
 6. **Start:** `sudo honua-quiet-window resume` starts 35 runners, 12 of them heavy. To begin with eight heavy,
    use `resume {1..11} {24..43}` and add `resume {12..15}` later. Watch shard durations, free memory and
    I/O wait for one PR Gate cycle.
-7. Leave 16 to 23 down on this type (see Sizing). To lower `heavy_runner_started_count` later, drain before
+7. Leave 16 to 23 down on a host with two-thread cores (see Sizing). To lower `heavy_runner_started_count` later, drain before
    converging: the installer disables a runner but does not stop one that is up.
 8. Run the host check below with a trunk full-run runner, 24 to 35.
 

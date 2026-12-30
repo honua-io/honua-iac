@@ -67,6 +67,16 @@ class RunnerResourceTests(unittest.TestCase):
                                     env=dict(os.environ, gate_config=str(self.config)))
             self.assertEqual(result.stdout.split("\n")[:-1], expected)
 
+    def test_a_host_with_threaded_cores_starts_fewer_heavy_runners(self):
+        function = re.search(r"^start_fewer_heavy_runners_on_threaded_cores\(\) \{\n.*?^\}", INSTALLER.read_text(), re.M | re.S).group(0)
+        for threads, expected in ((4, []), (8, [2, 3])):
+            self.config.write_text(json.dumps({"disabled_runners": [], "disabled_runners_on_threaded_cores": [2, 3]}))
+            script = (f"set -euo pipefail\nnproc() {{ echo {threads}; }}\n"
+                      "lscpu() { echo '# comment'; for thread in 1 2; do printf '%s,0\\n' 0 1 2 3; done; }\n"
+                      f"{function}\nstart_fewer_heavy_runners_on_threaded_cores")
+            subprocess.run(["/bin/bash", "-c", script], check=True, timeout=5, env=dict(os.environ, gate_config=str(self.config)))
+            self.assertEqual(json.loads(self.config.read_text())["disabled_runners"], expected)
+
     def test_pool_slices_have_their_limits_and_weight(self):
         pool = {"pool": "trunk-full", "memory_max_gib": 16, "cpu_quota_percent": 800}
         self.config.write_text(json.dumps({

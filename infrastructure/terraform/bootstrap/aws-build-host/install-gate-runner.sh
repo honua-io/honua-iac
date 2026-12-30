@@ -744,6 +744,13 @@ for index in $(seq 1 "$(gate runner_count)"); do
   fi
 done
 systemctl daemon-reload
+# Two threads that share a core run at about half speed each, so such a host starts fewer heavy runners.
+start_fewer_heavy_runners_on_threaded_cores() {
+  (( $(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l) < $(nproc --all) )) || return 0
+  jq '.disabled_runners = .disabled_runners_on_threaded_cores' "$gate_config" > "$gate_config.resolved"
+  mv -f "$gate_config.resolved" "$gate_config"
+}
+start_fewer_heavy_runners_on_threaded_cores
 systemctl enable --now honua-gate-runner-heartbeat.timer honua-gate-runner-spot-notice.timer
 for index in $(seq 1 "$(gate runner_count)"); do
   if jq -e --argjson index "$index" '.disabled_runners // [] | any(. == $index)' "$gate_config" > /dev/null; then

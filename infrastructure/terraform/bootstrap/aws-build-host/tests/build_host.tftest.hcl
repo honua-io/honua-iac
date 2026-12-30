@@ -38,11 +38,11 @@ run "spot_host_that_stops_itself" {
     error_message = "The group must support zero or one build host."
   }
   assert {
-    condition     = one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_percentage_above_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).spot_allocation_strategy == "price-capacity-optimized"
-    error_message = "Only price-capacity-optimized Spot capacity is allowed."
+    condition     = one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_percentage_above_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).spot_allocation_strategy == "capacity-optimized-prioritized"
+    error_message = "Only Spot capacity in the order of the listed types is allowed."
   }
   assert {
-    condition     = toset([for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type]) == toset(["c6i.32xlarge"])
+    condition     = [for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type] == ["m8a.24xlarge", "c6i.32xlarge"]
     error_message = "A replacement must be the type the runner counts were measured on."
   }
   assert {
@@ -260,12 +260,12 @@ run "heavy_runners_follow_the_gate_runners" {
   }
 }
 
-run "twelve_heavy_runners_start_by_default" {
+run "all_heavy_runners_start_unless_cores_are_threaded" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = local.gate_runner_host_config.disabled_runners == [for number in range(16, 24) : number]
-    error_message = "Heavy runners 13 to 20, numbered 16 to 23, must be installed but disabled."
+    condition     = length(local.gate_runner_host_config.disabled_runners) == 0 && local.gate_runner_host_config.disabled_runners_on_threaded_cores == [for number in range(16, 24) : number]
+    error_message = "A host with threaded cores must leave heavy runners 13 to 20, numbered 16 to 23, disabled; the preferred type starts all."
   }
 }
 

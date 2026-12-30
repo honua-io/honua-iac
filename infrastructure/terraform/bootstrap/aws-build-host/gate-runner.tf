@@ -49,6 +49,10 @@ locals {
     for offset in range(var.heavy_runner_count) : var.gate_runner_count + offset + 1
     if offset >= var.heavy_runner_started_count
   ]
+  disabled_heavy_runners_on_threaded_cores = [
+    for offset in range(var.heavy_runner_count) : var.gate_runner_count + offset + 1
+    if offset >= min(var.heavy_runner_started_count, 12)
+  ]
   gate_runner_host_config = {
     region  = var.region
     org     = split("/", var.gate_runner_repository)[0]
@@ -62,15 +66,16 @@ locals {
       lane_sessions_gib   = var.lane_build_memory_max_gib
       lane_containers_gib = var.lane_container_memory_max_gib
     }
-    runner_count             = length(local.build_host_runners)
-    disabled_runners         = local.disabled_heavy_runners
-    min_free_disk_gib        = var.runner_min_free_disk_gib
-    artifact_max_gib         = var.managed_artifact_store_max_gib
-    artifact_retention_hours = var.managed_artifact_store_retention_hours
-    runner_version           = "2.338.2"
-    runner_sha256            = "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
-    app_parameter            = "/${local.name}/gate-runner/github-app"
-    heartbeat_parameter      = "/${local.name}/gate-runner/heartbeat"
+    runner_count                       = length(local.build_host_runners)
+    disabled_runners                   = local.disabled_heavy_runners
+    disabled_runners_on_threaded_cores = local.disabled_heavy_runners_on_threaded_cores
+    min_free_disk_gib                  = var.runner_min_free_disk_gib
+    artifact_max_gib                   = var.managed_artifact_store_max_gib
+    artifact_retention_hours           = var.managed_artifact_store_retention_hours
+    runner_version                     = "2.338.2"
+    runner_sha256                      = "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
+    app_parameter                      = "/${local.name}/gate-runner/github-app"
+    heartbeat_parameter                = "/${local.name}/gate-runner/heartbeat"
   }
   # Rerunning this on a provisioned host converges it without a replacement (see the README).
   gate_runner_bootstrap = join("\n", [
