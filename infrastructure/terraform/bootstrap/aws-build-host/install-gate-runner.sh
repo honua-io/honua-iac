@@ -56,15 +56,6 @@ mv -f "$gate_config.new" "$gate_config"
 gate() { jq -r ".$1" "$gate_config"; }
 
 install_prerequisites() {
-
-# The snap store is sometimes unreachable at boot; retry, then fall back to the official AWS CLI bundle.
-aws_cli_ready=0
-for attempt in 1 2 3 4 5; do snap install aws-cli --classic && { aws_cli_ready=1; break; }; sleep 20; done
-if [ "$aws_cli_ready" = 0 ]; then
-  curl -fsSL --retry 5 --retry-all-errors "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip" -o /tmp/awscliv2.zip
-  (cd /tmp && rm -rf aws && python3 -m zipfile -e awscliv2.zip . && chmod -R u+x aws && ./aws/install --bin-dir /usr/local/bin --update)
-  install -d /snap/bin && ln -sf /usr/local/bin/aws /snap/bin/aws
-fi
 . /etc/os-release
 curl -fsSL --retry 5 --retry-all-errors "https://packages.microsoft.com/config/ubuntu/${VERSION_ID}/packages-microsoft-prod.deb" -o /tmp/packages-microsoft-prod.deb
 dpkg -i /tmp/packages-microsoft-prod.deb
@@ -96,9 +87,22 @@ chmod 0750 /home/ubuntu
 }
 packages=(acl gh nodejs zip zstd xz-utils locales tzdata powershell uidmap slirp4netns dbus-user-session docker-ce-rootless-extras
   python3-pip python3-yaml)
-if ! dpkg-query -W "${packages[@]}" > /dev/null 2>&1 || [[ ! -e /snap/bin/aws || ! -f /etc/apparmor.d/usr.bin.rootlesskit ]]; then
+if ! dpkg-query -W "${packages[@]}" > /dev/null 2>&1 || [[ ! -f /etc/apparmor.d/usr.bin.rootlesskit ]]; then
   install_prerequisites
 fi
+
+# The official bundle, not the snap: snap programs cannot start in a job, because runners have NoNewPrivileges.
+install_aws_cli() {
+  local staging
+  staging="$(mktemp -d)"
+  curl -fsSL --retry 5 --retry-all-errors -o "${staging}/aws.zip" \
+    "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-$(gate aws_cli_version).zip"
+  echo "$(gate aws_cli_sha256)  ${staging}/aws.zip" | sha256sum --check --strict
+  unzip -q "${staging}/aws.zip" -d "$staging"
+  "${staging}/aws/install" --update
+  rm -rf "${staging:?}"
+}
+[[ "$(readlink -f /usr/local/bin/aws)" == "/usr/local/aws-cli/v2/$(gate aws_cli_version)/"* ]] || install_aws_cli
 
 # Every job starts from this package, so root installs and owns it. Each version has its own directory, complete
 # once it has its name, because running jobs use the version they started with.
@@ -240,7 +244,7 @@ case "$mode" in
 esac
 secrets="$(mktemp -d -p /run)"
 trap cleanup_credentials EXIT
-/snap/bin/aws ssm get-parameter --region "$(setting region)" --name "$(setting app_parameter)" \
+/usr/local/bin/aws ssm get-parameter --region "$(setting region)" --name "$(setting app_parameter)" \
   --with-decryption --query Parameter.Value --output text > "${secrets}/app.json"
 jq -r .private_key "${secrets}/app.json" > "${secrets}/key.pem"
 header="$(printf '{"alg":"RS256","typ":"JWT"}' | base64url)"
@@ -485,6 +489,7 @@ set -euo pipefail
 for tool in gh jq python3 pwsh docker git zip unzip curl node npm tar gzip xz zstd timeout openssl; do
   command -v "$tool" > /dev/null
 done
+aws --version
 node -e 'if (Number(process.versions.node.split(".")[0]) < 24) process.exit(1)'
 python3 -c 'import yaml; assert int(yaml.__version__.split(".")[0]) == 6'
 python3 -m pip install --dry-run --no-index 'PyYAML>=6,<7'
@@ -543,7 +548,7 @@ heavy_idle_count() {
   pool_idle_count heavy
 }
 heavy_idle="$(heavy_idle_count)"
-/snap/bin/aws ssm put-parameter --region "$(setting region)" --name "$(setting heartbeat_parameter)" \
+/usr/local/bin/aws ssm put-parameter --region "$(setting region)" --name "$(setting heartbeat_parameter)" \
   --type String --overwrite --value \
   "$(jq -cn --arg instance "$instance" --argjson at "$(date +%s)" --argjson idle "$idle" \
     --argjson heavy_idle "$heavy_idle" --argjson trunk_full_idle "$(pool_idle_count trunk-full)" \

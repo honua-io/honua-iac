@@ -93,8 +93,11 @@ locals {
     artifact_retention_hours           = var.managed_artifact_store_retention_hours
     runner_version                     = "2.338.2"
     runner_sha256                      = "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
-    app_parameter                      = "/${local.name}/gate-runner/github-app"
-    heartbeat_parameter                = "/${local.name}/gate-runner/heartbeat"
+    # Checked against the signature that AWS publishes with the bundle.
+    aws_cli_version     = "2.35.21"
+    aws_cli_sha256      = "1fe665267a6149dfb8551cec52b419fa6e82533fab6dd7678939209246e792ee"
+    app_parameter       = "/${local.name}/gate-runner/github-app"
+    heartbeat_parameter = "/${local.name}/gate-runner/heartbeat"
   }
   # Rerunning this on a provisioned host converges it without a replacement (see the README).
   gate_runner_bootstrap = join("\n", [
@@ -115,7 +118,7 @@ locals {
   # User data is limited to 16 KiB and a parameter to 8 KiB, so the last installers come from two parameters named after their content.
   fetch_installers = join("\n", flatten([for index, content in local.installers : [
     "installers=\"$(mktemp)\"",
-    "/snap/bin/aws ssm get-parameter --region ${var.region} --name ${local.installers_parameters[index]} --query Parameter.Value --output text | base64 -d | gunzip > \"$installers\"",
+    "/usr/local/bin/aws ssm get-parameter --region ${var.region} --name ${local.installers_parameters[index]} --query Parameter.Value --output text | base64 -d | gunzip > \"$installers\"",
     "echo \"${sha256(content)}  $installers\" | sha256sum --check --strict",
     ". \"$installers\""
   ]]))

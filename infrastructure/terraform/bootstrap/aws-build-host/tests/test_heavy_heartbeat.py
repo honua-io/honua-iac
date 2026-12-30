@@ -20,7 +20,7 @@ class HeavyHeartbeatTests(unittest.TestCase):
             self.write_stubs(root)
             script = BOOTSTRAP.read_text().split("<<'HEARTBEAT'\n", 1)[1].split('\nHEARTBEAT', 1)[0]
             script = script.replace('/etc/honua-gate-runner.json', str(config))
-            script = script.replace('/snap/bin/aws', str(root / 'aws'))
+            script = script.replace('/usr/local/bin/aws', str(root / 'aws'))
             env = dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}',
                        LISTENERS=scenario.get('listeners', '1 2 3 4'),
                        WORKERS=scenario.get('workers', ''),
