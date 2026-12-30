@@ -299,7 +299,9 @@ their containers).
 | **Total** | **247** | |
 
 At least 67 GiB is left to the PR runners when lanes are at their limit, about 2.9 GiB for each of the 23 that start.
-At a limit the kernel ends a process inside that group. A runner's containers count against its own
+At a limit the kernel ends a process inside that group. When `user.slice` itself is full, lane processes go first:
+SSH sessions carry an out-of-memory score of 700, against 500 for the Actions runner's jobs and 200 for their containers.
+A session keeps the score it started with, so lane processes from before a first convergence stay at 0. A runner's containers count against its own
 slice, because its Docker is rootless. The host's Docker reads its limit group only when it starts:
 the installer restarts it if no container is running; otherwise restart it yourself during a drain.
 A convergence applies changed limits at once, without restarting runners. Lower one only while its group is idle: the kernel
