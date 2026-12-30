@@ -343,6 +343,12 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
   - A source directory of a stopped container's mount does not count as used.
   - A failed delete makes the service fail: `systemctl status honua-lane-temp-cleanup`. To list without deleting:
     `sudo systemd-run --pipe --wait --uid=ubuntu -p "AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH" honua-lane-temp-cleanup --dry-run`
+- **Idle checkouts of lanes.** `honua-idle-checkouts.timer` runs every three hours and removes whole `remote-run` checkouts:
+  a lane's after 24 idle hours, a batch-queue slot's after 6. The next `remote-run` creates the checkout again and builds from scratch.
+  - It keeps a checkout with a `.honua-active.*` marker younger than 12 hours (`remote-run` treats older ones as left by a killed run),
+    with a process in it, or mounted somewhere. It takes the lock under which `remote-run` marks a checkout, so no run can start in one that is being removed.
+  - It ignores directories that `remote-run` did not make. Files that only exist in a removed checkout are lost.
+  - To list without removing: `sudo systemd-run --pipe --wait --uid=ubuntu -p AmbientCapabilities=CAP_SYS_PTRACE honua-idle-checkouts --dry-run`
 - **Workspace cleanup.** When a job ends, the service stops the account's rootless
   Docker and empties its home, including `runner/_work`, images and volumes. The
   next start restores the pristine home before registering again.
