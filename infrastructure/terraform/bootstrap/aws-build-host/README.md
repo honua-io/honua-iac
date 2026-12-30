@@ -404,7 +404,8 @@ for a live convergence; the idle timer still installs before network bootstrap.
 Running jobs continue, but the convergence has side effects. Before it:
 
 - **Compare `/etc/honua-gate-runner.json` with the template.** Limits are rewritten at once, so a value changed on the host is lost.
-  `disabled_runners` differs from the template: the installer adds the runners that this type of host leaves off.
+  Some values differ by design, because the installer adapts them to the host: `disabled_runners`, and on a host with at least
+  350 GiB also `memory` and `trunk_full_pool`.
 - **Pause the batch queue and wait until no lane runs.** The host's Docker restarts when no container is running, which ends a
   `docker build` or pull. Runner jobs have their own Docker.
 - **Note the timers that are off and the runners stopped by hand.** All timers of this section are enabled again: heartbeat, Spot notice,
@@ -423,8 +424,11 @@ aws ec2 describe-launch-template-versions --region "$BUILD_REGION" \
   base64 -d | gunzip |
   sed -n '/^(umask 077 && cat > \/etc\/honua-gate-runner.json.new)/,$p' > runner-bootstrap.sh
 # A failed query leaves an empty file, and an empty script succeeds without doing anything.
-test -s runner-bootstrap.sh &&
+if test -s runner-bootstrap.sh; then
   ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -euo pipefail; source /dev/stdin"' < runner-bootstrap.sh
+else
+  echo "Empty script: nothing was converged." >&2
+fi
 ssh ubuntu@"$BUILD_HOST" 'sudo systemd-run --quiet --pipe --wait --uid=gate-runner-4 -p NoNewPrivileges=yes aws --version; systemctl --failed'
 ```
 
