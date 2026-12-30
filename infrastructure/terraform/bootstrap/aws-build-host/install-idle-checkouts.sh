@@ -6,8 +6,8 @@ cat > /usr/local/sbin/honua-idle-checkouts <<'SCRIPT'
 set -euo pipefail
 checkouts=/home/ubuntu/wt repositories=/home/ubuntu/repos processes=/proc
 [[ $# == 0 || "$*" == --dry-run ]] || { echo "usage: honua-idle-checkouts [--dry-run]" >&2; exit 2; }
-# A batch slot serves one trunk base and is usually idle for good once trunk has moved on.
-idle_limit() { case "$1" in *_batch-queue_checkouts_*) echo 6 ;; *) echo 24 ;; esac; }
+# In minutes. A batch slot serves one trunk base: used every few minutes while lanes work on that base, then never again.
+idle_limit() { case "$1" in *_batch-queue_checkouts_*) echo 20 ;; *) echo 1440 ;; esac; }
 # The Git directory of a checkout that remote-run made; fails for any other directory.
 git_directory() {
   local directory
@@ -16,10 +16,10 @@ git_directory() {
   [[ "$directory" =~ ^"$repositories"/[^/]+\.git/worktrees/[^/]+$ && -d "$directory" ]] && echo "$directory"
 }
 # Every remote-run adds and removes its marker, which changes the time of the directory.
-idle_hours() {
+idle_minutes() {
   local newest
   newest="$(stat -c %Y "$1" "$2/HEAD" "$2/index" "$1"/.honua-active.* 2>/dev/null | sort -rn | head -1)" || true
-  echo $(( ($(date +%s) - newest) / 3600 ))
+  echo $(( ($(date +%s) - newest) / 60 ))
 }
 # remote-run treats a marker as abandoned after 12 hours, because a killed run leaves it behind.
 in_use() {
@@ -40,7 +40,7 @@ unregister() {
   [[ -e "$(cat "$directory/gitdir")" ]] || rm -rf "$directory"
 }
 delete() { rm -rf --one-file-system "$1" 2> /dev/null || { chmod -R u+rwX "$1" && rm -rf --one-file-system "$1"; } 2> /dev/null; }
-removable() { (( $(idle_hours "$1" "$2") >= $(idle_limit "$1") )) && ! in_use "$1"; }
+removable() { (( $(idle_minutes "$1" "$2") >= $(idle_limit "$1") )) && ! in_use "$1"; }
 
 # A run marks its checkout under this lock, so none can start between the last check and the move.
 exec {marker_lock}> "$checkouts/.markers.lock"
@@ -49,7 +49,7 @@ for checkout in "$checkouts"/*/; do
   checkout="${checkout%/}"
   directory="$(git_directory "$checkout")" || continue
   removable "$checkout" "$directory" || continue
-  echo "$checkout: idle for $(idle_hours "$checkout" "$directory") hours"
+  echo "$checkout: idle for $(idle_minutes "$checkout" "$directory") minutes"
   if [[ $# == 1 ]]; then removed=$((removed + 1)); continue; fi
   aside="$(mktemp -d "$checkouts/.idle-XXXXXX")"
   flock "$marker_lock"
@@ -78,6 +78,9 @@ SCRIPT
 chmod 0755 /usr/local/sbin/honua-idle-checkouts
 install -d -o ubuntu -g ubuntu /home/ubuntu/wt /home/ubuntu/repos
 
+# A timer that somebody turned off stays off. A new host has none yet.
+idle_checkouts_timer="$(systemctl is-enabled honua-idle-checkouts.timer 2> /dev/null || true)"
+
 cat > /etc/systemd/system/honua-idle-checkouts.service <<'SERVICE'
 [Unit]
 Description=Remove checkouts that lanes no longer use
@@ -102,15 +105,14 @@ sed -e 's/^Description=.*/Description=List checkouts that lanes no longer use/' 
 # Without Persistent=, enabling the timer starts no run.
 cat > /etc/systemd/system/honua-idle-checkouts.timer <<'SERVICE'
 [Unit]
-Description=Remove checkouts that lanes no longer use, every three hours
+Description=Remove checkouts that lanes no longer use, every ten minutes
 
 [Timer]
-# Not close to the full CI runs at 07:23 and 13:23 or to the temporary-file clean-up at 11:30.
-OnCalendar=*-*-* 00/3:45:00 UTC
+OnCalendar=*:0/10
 
 [Install]
 WantedBy=timers.target
 SERVICE
 
 systemctl daemon-reload
-systemctl enable --now honua-idle-checkouts.timer
+[[ "$idle_checkouts_timer" == disabled ]] || systemctl enable --now honua-idle-checkouts.timer
