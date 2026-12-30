@@ -24,6 +24,29 @@ if [[ -f "$gate_config" ]] && systemctl is-active --quiet 'honua-gate-runner@*.s
   echo 'This configuration renumbers the runners: run "honua-quiet-window drain" first.' >&2
   exit 1
 fi
+# The configuration is made to fit this host before it replaces the live one. The group limits are set for the
+# smallest instance type, which also leaves the trunk runners above twelve down. A host with more memory has its
+# own limits and starts them all.
+use_large_host_limits() {
+  local config="$1" total_gib limits_for="the smallest type"
+  total_gib=$(( $(awk '/^MemTotal:/ {print $2}' "${meminfo:-/proc/meminfo}") / 1048576 ))
+  if jq -e --argjson total "$total_gib" '.large_host // empty | $total >= .min_memory_gib' "$config" > /dev/null; then
+    limits_for="a large host"
+    jq '. + (.large_host | {memory, trunk_full_pool})' "$config" > "$config.resolved"
+  else
+    jq '.disabled_runners = (.disabled_runners // []) + (.disabled_runners_below_large_host // [])' "$config" > "$config.resolved"
+  fi
+  mv -f "$config.resolved" "$config"
+  echo "This host has $total_gib GiB of memory and gets the limits for $limits_for."
+}
+# Two threads that share a core run at about half speed each, so such a host starts fewer heavy runners.
+start_fewer_heavy_runners_on_threaded_cores() {
+  local config="$1"
+  (( $(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l) < $(nproc --all) )) || return 0
+  jq '.disabled_runners = ((.disabled_runners // []) + .disabled_runners_on_threaded_cores | unique)' "$config" > "$config.resolved"
+  mv -f "$config.resolved" "$config"
+}
+(umask 077 && use_large_host_limits "$gate_config.new" && start_fewer_heavy_runners_on_threaded_cores "$gate_config.new")
 mv -f "$gate_config.new" "$gate_config"
 gate() { jq -r ".$1" "$gate_config"; }
 
@@ -707,18 +730,6 @@ runner_resource_environment() {
     "[Service]\nEnvironment=\"CODEQL_RAM=\($ram)\" \"CODEQL_THREADS=\($threads)\""' "$gate_config"
 }
 
-# The group limits are set for the smallest instance type, which leaves the trunk runners above twelve down.
-# A host with more memory has its own limits and starts them all.
-apply_host_memory_size() {
-  local total_gib large=true
-  total_gib=$(( $(awk '/^MemTotal:/ {print $2}' "${meminfo:-/proc/meminfo}") / 1048576 ))
-  jq -e --argjson total "$total_gib" '.large_host // empty | $total >= .min_memory_gib' "$gate_config" > /dev/null || large=false
-  jq --argjson large "$large" 'if $large then . + (.large_host | {memory, trunk_full_pool})
-    else .disabled_runners = (.disabled_runners // []) + (.disabled_runners_below_large_host // []) end' "$gate_config" > "$gate_config.resolved"
-  mv -f "$gate_config.resolved" "$gate_config"
-}
-apply_host_memory_size
-
 limits='"[Slice]\nCPUQuota=\(.cpu_quota_percent)%\nMemoryMax=\(.memory_max_gib)G"'
 if jq -e .trunk_full_pool "$gate_config" > /dev/null; then
   install -d /etc/systemd/system/trunkfull{,-}.slice.d
@@ -764,13 +775,6 @@ for index in $(seq 1 "$(gate runner_count)"); do
   fi
 done
 systemctl daemon-reload
-# Two threads that share a core run at about half speed each, so such a host starts fewer heavy runners.
-start_fewer_heavy_runners_on_threaded_cores() {
-  (( $(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l) < $(nproc --all) )) || return 0
-  jq '.disabled_runners = ((.disabled_runners // []) + .disabled_runners_on_threaded_cores | unique)' "$gate_config" > "$gate_config.resolved"
-  mv -f "$gate_config.resolved" "$gate_config"
-}
-start_fewer_heavy_runners_on_threaded_cores
 systemctl enable --now honua-gate-runner-heartbeat.timer honua-gate-runner-spot-notice.timer
 for index in $(seq 1 "$(gate runner_count)"); do
   if jq -e --argjson index "$index" '.disabled_runners // [] | any(. == $index)' "$gate_config" > /dev/null; then

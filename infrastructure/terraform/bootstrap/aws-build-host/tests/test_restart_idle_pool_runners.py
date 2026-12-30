@@ -73,6 +73,14 @@ pgrep() {{ [[ " {' '.join(map(str, working))} " == *" ${{2##*-}} "* ]]; }}
         self.assertEqual(self.recorded()[0], "registration remove 5")
         self.assertFalse([call for call in self.recorded() if "@3." in call or "@4." in call])
 
+    def test_a_runner_the_host_leaves_down_starts_only_when_named(self):
+        (self.root / "runners.json").write_text(json.dumps({"runners": [{"pool": pool} for pool in POOLS], "disabled_runners": [2, 5]}))
+        result = self.restart()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("restarted=3 4 skipped=none", result.stdout)
+        self.assertFalse([call for call in self.recorded() if call.endswith(" 5") or "@5." in call])
+        self.assertIn("restarted=5 ", self.restart("5").stdout)
+
     def test_a_runner_of_another_pool_is_rejected(self):
         self.assertEqual(self.restart("5", "2").returncode, 2)
         self.assertEqual(self.recorded(), [])

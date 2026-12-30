@@ -43,7 +43,7 @@ run "spot_host_that_stops_itself" {
   }
   assert {
     condition     = [for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type] == ["m8a.24xlarge", "c6i.32xlarge"]
-    error_message = "A replacement must be the type the runner counts were measured on."
+    error_message = "A replacement must be one of the two measured types, with the whole-core type preferred."
   }
   assert {
     condition     = length(aws_subnet.build) == 3 && toset([for subnet in aws_subnet.build : subnet.availability_zone]) == toset(data.aws_availability_zones.build.names) && toset(aws_autoscaling_group.build.vpc_zone_identifier) == toset([for subnet in aws_subnet.build : subnet.id])
