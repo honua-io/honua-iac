@@ -254,7 +254,7 @@ run "heavy_runners_follow_the_gate_runners" {
     error_message = "Runner N is element N-1: the PR Gate runners first, then the heavy, trunk full-run and short-job runners."
   }
   assert {
-    condition     = alltrue([for runner in local.build_host_runners : runner.group == "honua-heavy" && contains(runner.labels, "honua-heavy") && !contains(runner.labels, "honua-build") && runner.cpu_quota_percent == 800 && runner.memory_max_gib == 16 if runner.pool == "heavy"])
+    condition     = alltrue([for runner in local.build_host_runners : runner.group == "honua-heavy" && contains(runner.labels, "honua-heavy") && runner.cpu_quota_percent == 800 && runner.memory_max_gib == 16 if runner.pool == "heavy"])
     error_message = "Heavy runners join only the honua-heavy group and label with eight vCPUs and 16 GiB each."
   }
   assert {
@@ -263,12 +263,16 @@ run "heavy_runners_follow_the_gate_runners" {
   }
 }
 
-run "twelve_heavy_runners_start_by_default" {
+run "sixteen_heavy_runners_start_by_default" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = local.gate_runner_host_config.disabled_runners == [for number in range(16, 24) : number]
-    error_message = "Heavy runners 13 to 20, numbered 16 to 23, must be installed but disabled."
+    condition     = local.gate_runner_host_config.disabled_runners == [for number in range(20, 24) : number]
+    error_message = "Heavy runners 17 to 20, numbered 20 to 23, must be installed but disabled."
+  }
+  assert {
+    condition     = [for index, runner in local.build_host_runners : index + 1 if contains(runner.labels, "honua-build")] == concat([1, 2, 3], range(16, 24))
+    error_message = "PR Gate builds may run on the gate runners and on heavy runners from the thirteenth on only."
   }
 }
 
