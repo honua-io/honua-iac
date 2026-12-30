@@ -287,13 +287,20 @@ end_previous_job() { systemctl stop "honua-gate-user@${index}.service"; }
 # The complete search enters the directories of every account, so its time grows with their files. It runs before a
 # runner takes its next job; the stop timeout leaves room only for what lies directly in the shared directories.
 remove_temporary_files() {
-  local sub_start sub_count owned
+  local sub_start sub_count owned closed searched="/run/honua-gate-runner-searched-${index}"
   IFS=: read -r _ sub_start sub_count < <(grep "^${user}:" /etc/subuid)
   owned=( \( -user "$user" -o \( -uid "+$((sub_start - 1))" -uid "-$((sub_start + sub_count))" \) \) )
   if [[ "$1" == direct ]]; then
     find /tmp /var/tmp /dev/shm -xdev -mindepth 1 -maxdepth 1 "${owned[@]}" -execdir rm -rf --one-file-system -- {} +
   else
-    find /tmp /var/tmp /dev/shm -xdev -mindepth 1 "${owned[@]}" -delete
+    # A directory that was private to another account since the last search was closed to the job, with everything
+    # below it. Any later change of its mode or entries sets its change time, and then it is searched.
+    closed=(-false)
+    [[ ! -e "$searched" ]] || closed=(-type d ! -perm /011 ! -newercm "$searched")
+    touch "$searched.new"
+    find /tmp /var/tmp /dev/shm -xdev -mindepth 1 \( "${owned[@]}" -prune -execdir rm -rf --one-file-system -- {} + \) -o \
+      \( "${closed[@]}" -prune \)
+    mv -f "$searched.new" "$searched"
   fi 2>/dev/null || true
 }
 

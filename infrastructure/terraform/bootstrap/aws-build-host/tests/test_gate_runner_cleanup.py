@@ -160,6 +160,13 @@ class TemporaryFileTests(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="honua-temporary-files-test-"))
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(self.root)], check=True))
         self.root.chmod(0o1777)
+        self.state = Path(tempfile.mkdtemp(prefix="honua-search-state-test-"))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(self.state)], check=True))
+
+    def searched(self, seconds_ago):
+        """Pretend that the runner's last search began at this time, before its job."""
+        (self.state / "searched-7").touch()
+        os.utime(self.state / "searched-7", (time.time() - seconds_ago,) * 2)
 
     def directory(self, path, owner, mode=0o755, group=None):
         target = self.root / path
@@ -191,9 +198,9 @@ class TemporaryFileTests(unittest.TestCase):
         os.chown(self.root / "link", self.RUNNER, self.RUNNER, follow_symlinks=False)
 
     def remove(self, scope):
-        function = temporary_files_function().replace("/tmp /var/tmp /dev/shm", f'"{self.root}"')
+        function = temporary_files_function().replace("/tmp /var/tmp /dev/shm", f'"{self.root}"').replace("/run/honua-gate-runner-searched-", f"{self.state}/searched-")
         script = f"""set -euo pipefail
-user={self.RUNNER}
+user={self.RUNNER} index=7
 grep() {{ echo "fixture:{self.SUB_START}:{self.SUB_COUNT}"; }}
 {function}
 remove_temporary_files {scope}"""
@@ -210,6 +217,24 @@ remove_temporary_files {scope}"""
         self.remove("all")
         self.assertEqual(self.owned_by_the_job(), [])
         self.assertEqual({path for path in self.root.rglob("*")}, others)
+
+    def test_a_directory_closed_during_the_job_is_searched(self):
+        self.searched(seconds_ago=60)
+        self.leave_files()
+        self.remove("all")
+        self.assertEqual(self.owned_by_the_job(), [])
+
+    def test_only_directories_closed_for_the_whole_job_are_skipped(self):
+        self.leave_files()
+        self.searched(seconds_ago=-60)
+        self.remove("all")
+        self.assertEqual(self.owned_by_the_job(), ["lane/closed/runner"])
+
+    def test_a_search_records_when_it_began(self):
+        before = time.time() - 1
+        self.remove("all")
+        self.assertGreaterEqual((self.state / "searched-7").stat().st_mtime, before)
+        self.assertEqual([path.name for path in self.state.iterdir()], ["searched-7"])
 
     def test_the_stop_path_removes_what_lies_directly_in_the_shared_directory(self):
         self.leave_files()

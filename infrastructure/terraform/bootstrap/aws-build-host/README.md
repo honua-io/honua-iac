@@ -314,7 +314,8 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
   Files that a job leaves in `/tmp`, `/var/tmp` or `/dev/shm` are removed in two steps. When the job ends, its
   entries directly in those directories go, with everything inside them. Files it left in directories of other
   accounts go before the same runner takes its next job; until then, or while that runner is stopped, they stay
-  readable to others as their mode allows. That complete search takes longer the more files all accounts keep there.
+  readable to others as their mode allows. That complete search takes longer the more files
+  all accounts keep there. It skips directories that stayed private to another account since the runner's last search, because the job could not enter them.
 - **Temporary files of lanes.** `honua-lane-temp-cleanup.timer` runs daily at 11:30 UTC, between the two full CI
   runs, and deletes what the lane account left in `/tmp` and `/var/tmp`. Enabling the timer starts no run.
   - It judges top-level entries as a whole. One goes when nothing in it was changed for 48 hours or read for at least
