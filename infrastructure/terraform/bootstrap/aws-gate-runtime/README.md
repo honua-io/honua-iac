@@ -1054,7 +1054,8 @@ because neither carries tags when its create is authorized.
 
 - `AWS::FIS::ExperimentTemplate`. FIS authorizes a template write against the
   template and against each action in it, so writes are allowed on exactly
-  `action/aws:ecs:stop-task` and `action/aws:rds:reboot-db-instances`. Three
+  `action/aws:ecs:stop-task`, `action/aws:rds:reboot-db-instances` and
+  `action/aws:ecs:task-kill-process`. Three
   independent denies on templates require the three gate tags on the resource or
   the request; they do not reach the AWS-owned actions, which carry no tags.
   `DenyFisTagTakeover` also requires the CloudFormation-owned stack-name tag on
@@ -1076,6 +1077,41 @@ because neither carries tags when its create is authorized.
 It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
 `HonuaGateFisBoundary`), and `iam:PassRole` to `fis.amazonaws.com` for
 `honua-gate-*-fis-role` only.
+
+### Hard-kill install
+
+One gate case kills the server process with `SIGKILL` while an import runs. AWS
+FIS has no way to do that from outside a Fargate task: it sends a command to an
+SSM agent container inside the task. Only the gate's own copy of the template
+has that container; the published template has none. The rights are in
+`hard-kill.tf`.
+
+- `HonuaGateFaultWorkloadBoundary` (`hard_kill_boundary_arn`) is
+  `HonuaGateWorkloadBoundary` without its Batch entries and with three more
+  rights: pass `HonuaGateFaultAgent` to Systems Manager, create an activation,
+  and tag it. Batch makes room for them inside the 6,144-character quota, so the
+  install must not use the installer's `batch` feature. A test rebuilds the
+  policy from the shared one and fails on any other difference. The shared
+  boundary does not change.
+- CloudFormation may create a role under that boundary only with a
+  `honua-gate-*` name, the tags `HonuaGate=true` and
+  `honua:stack-name=honua-gate-*`, and `honua:gate-variant=hard-kill`. These tag
+  conditions stop mistakes, not intent: whoever may create gate stacks can also
+  set the tags.
+- The task may create an activation only with the first two tags on the request.
+  AWS lists no resource for `ssm:CreateActivation` and no activation resource for
+  `ssm:AddTagsToResource`; which resource AWS checks for the second is unproven
+  until a live run.
+- `HonuaGateFaultAgent` is what the agent acts as once registered. It reports
+  itself, receives commands, deletes its activation and deregisters gate nodes.
+  It opens no session and reads no parameter, secret or object. AWS cannot limit
+  `ssm:DeleteActivation`, so it can delete any activation in this account.
+- Experiment roles may send `AWSFIS-Run-Kill-Process` and no other document, only
+  to a managed node that carries the three gate tags and whose `ECS_TASK_ARN` tag
+  names a task in a `honua-gate-*` cluster. The agent container sets these tags,
+  so a node without them, or with only some, is out of reach.
+- `HonuaGateLeftoverList` may list managed nodes and activations, so that a
+  registration that outlives its stack is found.
 
 ### Lane teardown and restore drill grants
 

@@ -150,14 +150,15 @@ run "fis_boundary_and_cloudformation_chaos_are_least_privilege" {
       Action = ["fis:CreateExperimentTemplate", "fis:UpdateExperimentTemplate"]
       Resource = [
         "arn:aws:fis:us-east-1:000000000002:action/aws:ecs:stop-task",
-        "arn:aws:fis:us-east-1:000000000002:action/aws:rds:reboot-db-instances"
+        "arn:aws:fis:us-east-1:000000000002:action/aws:rds:reboot-db-instances",
+        "arn:aws:fis:us-east-1:000000000002:action/aws:ecs:task-kill-process"
       ]
       } && alltrue([
         for statement in jsondecode(aws_iam_policy.cloudformation_chaos.policy).Statement :
         statement.Resource == "arn:aws:fis:us-east-1:000000000002:experiment-template/*"
         if startswith(try(statement.Sid, ""), "DenyFisWithout")
     ])
-    error_message = "Template writes must be allowed on exactly the two fault actions, and the tag denies must not reach AWS-owned action ARNs, which carry no tags."
+    error_message = "Template writes must be allowed on exactly the three fault actions, and the tag denies must not reach AWS-owned action ARNs, which carry no tags."
   }
   assert {
     condition = alltrue([

@@ -121,6 +121,8 @@ run "list_role_only_reads" {
             "s3:GetEncryptionConfiguration",
             "logs:DescribeLogGroups",
             "ssm:DescribeParameters",
+            "ssm:DescribeInstanceInformation",
+            "ssm:DescribeActivations",
             "secretsmanager:ListSecrets",
             "kms:ListAliases",
             "iam:ListRoles",
@@ -199,7 +201,7 @@ run "release_role_assumes_only_the_lane_and_list_roles" {
     error_message = "The list role is named once, and no role may delete leftovers: the deletion list is not approved."
   }
   assert {
-    condition     = toset(flatten([for file in fileset(path.module, "*.tf") : regexall("resource \"aws_iam_role\" \"(\\w+)\"", file("${path.module}/${file}"))])) == toset(["cloudformation", "idp_callbacks", "lane", "leftover_list", "reaper", "release_actions", "runs_itself"])
+    condition     = toset(flatten([for file in fileset(path.module, "*.tf") : regexall("resource \"aws_iam_role\" \"(\\w+)\"", file("${path.module}/${file}"))])) == toset(["cloudformation", "fault_agent", "idp_callbacks", "lane", "leftover_list", "reaper", "release_actions", "runs_itself"])
     error_message = "A new role in this root must be added here after a check that it is not a role that deletes leftovers."
   }
 }
