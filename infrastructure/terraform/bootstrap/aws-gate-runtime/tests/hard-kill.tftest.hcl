@@ -82,20 +82,20 @@ run "second_boundary_is_the_shared_one_without_batch_and_with_the_agent_rights" 
     condition = alltrue(flatten([
       for statement in jsondecode(aws_iam_policy.hard_kill_boundary.policy).Statement : [
         for resource, reachable in {
-          "arn:aws:ssm:us-east-1:000000000002:parameter/honua/honua-dogfood/watchdog/state"      = false
-          "arn:aws:ssm:us-east-1:000000000002:parameter/name"                                    = false
-          "arn:aws:ssm:us-east-1:000000000002:document/name"                                     = false
-          "arn:aws:ssm:us-east-1:000000000002:managed-instance/mi-0123456789abcdef0"             = false
-          "arn:aws:ssm:us-east-1:000000000002:maintenancewindow/mw-0"                            = false
-          "arn:aws:ssm:us-east-1:000000000002:patchbaseline/pb-0"                                = false
-          "arn:aws:ssm:us-east-1:000000000002:association/a"                                     = false
-          "arn:aws:ssm:us-east-1:000000000002:automation-execution/a"                            = false
-          "arn:aws:ssm:us-east-1:000000000002:opsitem/oi-0"                                      = false
-          "arn:aws:ssm:us-east-1:000000000002:opsmetadata/a"                                     = false
-          "arn:aws:ec2:us-east-1:000000000002:instance/i-0"                                      = false
-          "arn:aws:ecs:us-east-1:000000000002:task/honua-gate-42-Cluster-a/b"                    = false
-          "*"                                                                                    = true
-        } : (can(statement.NotResource) ?
+          "arn:aws:ssm:us-east-1:000000000002:parameter/honua/honua-dogfood/watchdog/state" = false
+          "arn:aws:ssm:us-east-1:000000000002:parameter/name"                               = false
+          "arn:aws:ssm:us-east-1:000000000002:document/name"                                = false
+          "arn:aws:ssm:us-east-1:000000000002:managed-instance/mi-0123456789abcdef0"        = false
+          "arn:aws:ssm:us-east-1:000000000002:maintenancewindow/mw-0"                       = false
+          "arn:aws:ssm:us-east-1:000000000002:patchbaseline/pb-0"                           = false
+          "arn:aws:ssm:us-east-1:000000000002:association/a"                                = false
+          "arn:aws:ssm:us-east-1:000000000002:automation-execution/a"                       = false
+          "arn:aws:ssm:us-east-1:000000000002:opsitem/oi-0"                                 = false
+          "arn:aws:ssm:us-east-1:000000000002:opsmetadata/a"                                = false
+          "arn:aws:ec2:us-east-1:000000000002:instance/i-0"                                 = false
+          "arn:aws:ecs:us-east-1:000000000002:task/honua-gate-42-Cluster-a/b"               = false
+          "*"                                                                               = true
+          } : (can(statement.NotResource) ?
           !anytrue([for pattern in flatten([statement.NotResource]) : can(regex("^${replace(pattern, "*", ".*")}$", resource))]) :
           anytrue([for pattern in flatten([statement.Resource]) : can(regex("^${replace(pattern, "*", ".*")}$", resource))])
         ) == reachable
