@@ -6,6 +6,7 @@ import io
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import subprocess
 import tempfile
@@ -25,6 +26,7 @@ class FakeOs:
 
     def __init__(self):
         self.uid = os.getuid()
+        self.others = set()
 
     def __getattr__(self, name):
         return getattr(os, name)
@@ -36,6 +38,7 @@ class FakeOs:
         real = os.lstat(path)
         status = types.SimpleNamespace(**{name: getattr(real, name) for name in dir(real) if name.startswith("st_")})
         status.st_ctime = real.st_mtime
+        status.st_uid += os.path.basename(path) in self.others
         return status
 
 
@@ -187,6 +190,68 @@ class LaneTempCleanupTests(CleanupTestCase):
         self.assertEqual((len(left), self.status), (1, 1))
         self.assertIn("Partly deleted: ", output)
 
+    def look_again(self, action):
+        """Act at the second look at the processes, when the entries have been moved aside."""
+        look, looks = self.program["Snapshot"], []
+
+        def snapshot():
+            looks.append(None)
+            if len(looks) == 2:
+                action(*self.root.glob(".honua-lane-temp-cleanup-*"))
+            return look()
+        self.program["Snapshot"] = snapshot
+
+    def test_entries_in_use_go_back_before_anything_is_deleted(self):
+        used = self.entry("used")
+        self.entry("idle")
+        used.parent.parent.chmod(0o500)
+        self.addCleanup(used.parent.parent.chmod, 0o700)
+        self.look_again(lambda aside: (self.process / "fd/3").symlink_to(aside / "used/deep/file"))
+        delete, seen = self.program["delete"], []
+        self.program["delete"] = lambda path: (seen.append(used.exists()), delete(path))
+        self.assertEqual(self.clean()[0], ["used"])
+        self.assertEqual(seen, [True])
+        self.assertEqual(used.parent.parent.stat().st_mode & 0o777, 0o500)
+
+    def test_a_run_that_is_stopped_while_it_checks_puts_everything_back(self):
+        for name in ("one", "two"):
+            self.entry(name)
+        self.look_again(lambda aside: os.kill(os.getpid(), signal.SIGTERM))
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        self.assertEqual(self.clean()[0], ["one", "two"])
+        self.assertEqual(self.status, "Stopped.")
+
+    def test_what_a_killed_run_left_goes_back_or_is_deleted(self):
+        for name in ("used", "taken", "unused"):
+            self.entry(name, changed_days=0)
+        checking, unused = self.root / ".honua-lane-temp-cleanup-a", self.root / ".honua-lane-temp-unused-b"
+        for directory, names in ((checking, ("used", "taken")), (unused, ("unused",))):
+            directory.mkdir()
+            for name in names:
+                (self.root / name).rename(directory / name)
+        self.entry("taken", changed_days=0)
+        left, output = self.clean()
+        self.assertEqual(left, [checking.name, "taken", "used"])
+        self.assertEqual(os.listdir(checking), ["taken"])
+        self.assertIn(f"{self.root}/taken is at {checking}/taken", output)
+
+    def test_a_read_only_entry_goes(self):
+        path = self.entry("idle")
+        path.parent.parent.chmod(0o500)
+        self.assertEqual(self.clean()[0], [])
+
+    def test_a_file_of_another_account_inside_an_entry_does_not_keep_it(self):
+        for name in ("entry", "full", "empty", "top-level"):
+            self.entry(name)
+        (self.root / "entry/deep/file").rename(self.root / "entry/deep/theirs")
+        (self.root / "full/their-directory").mkdir()
+        (self.root / "full/their-directory/file").touch()
+        (self.root / "empty/their-directory").mkdir()
+        for path in ("entry/deep", "entry", "full/their-directory/file", "full/their-directory", "full", "empty/their-directory", "empty"):
+            self.age(self.root / path)
+        self.program["os"].others = {"theirs", "their-directory", "top-level"}
+        self.assertEqual(self.clean()[0], ["full", "top-level"])
+
     def test_several_batches_delete_everything(self):
         self.program["BATCH"] = 2
         for number in range(5):
@@ -276,6 +341,7 @@ class RealProcessTests(CleanupTestCase):
         left, output = self.clean()
         self.assertEqual((self.root / "used").read_text(), "new")
         self.assertEqual(len(left), 2)
+        self.assertTrue(left[0].startswith(".honua-lane-temp-cleanup-"))
         self.assertIn("its name is taken again", output)
         self.assertEqual(os.fstat(opened[0].fileno()).st_nlink, 1)
 
