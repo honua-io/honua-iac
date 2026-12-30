@@ -6,6 +6,10 @@
       "applied": false,
       "state_key": "bootstrap/aws-gate-account/terraform.tfstate"
     },
+    "aws-gate-quotas": {
+      "applied": false,
+      "state_key": "bootstrap/aws-gate-quotas/terraform.tfstate"
+    },
     "aws-gate-runtime": {
       "applied": true,
       "state_key": "bootstrap/aws-gate-runtime/terraform.tfstate",
