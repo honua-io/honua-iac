@@ -67,12 +67,38 @@ class RunnerResourceTests(unittest.TestCase):
                                     env=dict(os.environ, gate_config=str(self.config)))
             self.assertEqual(result.stdout.split("\n")[:-1], expected)
 
+    def test_a_host_with_threaded_cores_starts_fewer_heavy_runners(self):
+        function = re.search(r"^start_fewer_heavy_runners_on_threaded_cores\(\) \{\n.*?^\}", INSTALLER.read_text(), re.M | re.S).group(0)
+        for threads, expected in ((4, [3, 9]), (8, [2, 3, 9])):
+            self.config.write_text(json.dumps({"disabled_runners": [3, 9], "disabled_runners_on_threaded_cores": [2, 3]}))
+            script = (f"set -euo pipefail\nnproc() {{ echo {threads}; }}\n"
+                      "lscpu() { echo '# comment'; for thread in 1 2; do printf '%s,0\\n' 0 1 2 3; done; }\n"
+                      f"{function}\nstart_fewer_heavy_runners_on_threaded_cores")
+            subprocess.run(["/bin/bash", "-c", script], check=True, timeout=5, env=dict(os.environ, gate_config=str(self.config)))
+            self.assertEqual(json.loads(self.config.read_text())["disabled_runners"], expected)
+
+    def test_only_a_host_with_enough_memory_uses_the_large_limits(self):
+        source = INSTALLER.read_text()
+        function = re.search(r"^apply_host_memory_size\(\) \{\n.*?^\}", source, re.M | re.S).group(0)
+        self.assertLess(source.index("\napply_host_memory_size\n"), source.index("limits='"))
+        small, large = {"memory": {"a": 1}, "trunk_full_pool": {"b": 1}}, {"memory": {"a": 2}, "trunk_full_pool": {"b": 2}}
+        meminfo = self.root / "meminfo"
+        for total_gib, extra, expected in ((247, True, small), (349, True, small), (350, True, large), (371, True, large), (371, False, small)):
+            meminfo.write_text(f"MemTotal: {total_gib * 1048576 + 5} kB\nMemFree: 1 kB\n")
+            self.config.write_text(json.dumps({**small, "kept": 7, "disabled_runners": [3], "disabled_runners_below_large_host": [9], **({"large_host": {"min_memory_gib": 350, **large}} if extra else {})}))
+            subprocess.run(["/bin/bash", "-c", f"set -euo pipefail\n{function}\napply_host_memory_size"], check=True, timeout=5,
+                           env=dict(os.environ, gate_config=str(self.config), meminfo=str(meminfo)))
+            result = json.loads(self.config.read_text())
+            self.assertEqual({key: result[key] for key in small}, expected, total_gib)
+            self.assertEqual(result["kept"], 7)
+            self.assertEqual(result["disabled_runners"], [3] if expected is large else [3, 9])
+
     def test_pool_slices_have_their_limits_and_weight(self):
         pool = {"pool": "trunk-full", "memory_max_gib": 16, "cpu_quota_percent": 800}
         self.config.write_text(json.dumps({
             "runners": [{**pool, "pool": "heavy"}, pool, pool, {**pool, "pool": "short"}],
-            "trunk_full_pool": {"cpu_quota_percent": 4800, "memory_max_gib": 64},
-            "memory": {"user_slice_gib": 147, "lane_sessions_gib": 72, "lane_containers_gib": 24}}))
+            "trunk_full_pool": {"cpu_quota_percent": 4800, "memory_max_gib": 48},
+            "memory": {"user_slice_gib": 163, "lane_sessions_gib": 96, "lane_containers_gib": 24}}))
         source = INSTALLER.read_text()
         slice_name = re.search(r"runner_slice\(\) \{\n.*?\n\}", source, re.S).group(0)
         limits = source[source.index("limits='"):source.index('\nfor index in $(seq 1 "$(gate runner_count)")')]
@@ -86,10 +112,10 @@ class RunnerResourceTests(unittest.TestCase):
         written = {str(path.relative_to(self.root)): path.read_text() for path in self.root.glob("*.slice.d/*")}
         runner_limits = "[Slice]\nCPUQuota=800%\nMemoryMax=16G\n"
         self.assertEqual(written, {
-            "trunkfull.slice.d/50-pool.conf": "[Slice]\nCPUQuota=4800%\nMemoryMax=64G\nCPUWeight=50\nTasksMax=33%\n",
+            "trunkfull.slice.d/50-pool.conf": "[Slice]\nCPUQuota=4800%\nMemoryMax=48G\nCPUWeight=50\nTasksMax=33%\n",
             "trunkfull-.slice.d/50-pool.conf": "[Slice]\nTasksMax=2%\n",
-            "user.slice.d/50-build-host.conf": "[Slice]\nMemoryMax=147G\n",
-            "user-1000.slice.d/50-build-host.conf": "[Slice]\nMemoryMax=72G\nCPUWeight=400\n",
+            "user.slice.d/50-build-host.conf": "[Slice]\nMemoryMax=163G\n",
+            "user-1000.slice.d/50-build-host.conf": "[Slice]\nMemoryMax=96G\nCPUWeight=400\n",
             "lanedocker.slice.d/50-build-host.conf": "[Slice]\nMemoryMax=24G\nCPUWeight=50\n",
             "user-1001.slice.d/50-gate-runner.conf": runner_limits,
             "trunkfull-1002.slice.d/50-gate-runner.conf": runner_limits,

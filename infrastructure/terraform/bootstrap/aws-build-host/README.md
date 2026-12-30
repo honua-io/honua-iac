@@ -2,11 +2,11 @@
 
 One Ubuntu 24.04 build host for agent lanes whose local disk cannot sustain
 .NET server builds. A Spot-only Auto Scaling group has minimum zero, maximum one,
-and initial desired capacity one. It offers one instance type, `c6i.32xlarge` (128 vCPUs on 64 two-thread cores), the type the runner counts were measured on,
+and initial desired capacity one. It offers `m8a.24xlarge` (96 whole cores) and, as a fallback, `c6i.32xlarge` (128 vCPUs on 64 two-thread cores), the types the runner counts were measured on,
 across one public subnet per available regional availability zone, all amd64 with at
-least 256 GiB RAM, on a gp3 root volume (`root_volume_gib`, 100–2000 GiB) at 16,000 IOPS and 1,500 MiB/s. The `price-capacity-optimized` strategy selects a pool by price
-and available capacity; there is no On-Demand fallback or capacity rebalance surge.
-**With one Spot type, a shortage of it in every zone leaves no build host until capacity returns.** Lane builds
+least 256 GiB RAM, on a gp3 root volume (`root_volume_gib`, 100–2000 GiB) at 16,000 IOPS and 1,500 MiB/s. The `capacity-optimized-prioritized` strategy selects the pool
+with the best capacity and follows this order where it can, so the fallback may start although the first type is available; there is no On-Demand fallback or capacity rebalance surge.
+**A shortage of both types in every zone leaves no build host until capacity returns.** Lane builds
 stop, and trunk full-run and short jobs that name this host wait; PR Gate and heavy shards use hosted runners.
 
 Choose `region` by current Spot prices before deployment and set it explicitly.
@@ -278,12 +278,11 @@ At most 48 runners total fit the host's 512-port ranges (defaults: 3 gate + 20 h
 that is about 62 + 17 + 6 + 25 = 110 busy threads. That host has 64 physical cores of two threads,
 and a thread runs at about half speed while its core's other thread is busy. With 110 of 128 threads
 busy a test shard would take about 1.4 times as long as with 51, the measured median. So
-`heavy_runner_started_count` (default 12) limits how many heavy runners start: at boot, on a Spot replacement,
+that type starts at most twelve heavy runners: at boot, on a Spot replacement,
 after a convergence and on a plain `resume`. The other eight (16 to 23) are installed but disabled.
-To start all twenty, use a type with a whole core per vCPU. Candidates: `c7a.32xlarge`, `m7a.32xlarge`,
-`r7a.32xlarge`, `m8a.48xlarge`, `c7a.48xlarge`, `m7a.48xlarge`, `r7a.48xlarge`; `m8a.24xlarge` has 96 cores, too few
-for all twenty. Benchmark test shards on one before adding it to the group in `main.tf`, and raise the count
-only when every type offered there has whole cores. The limits are ceilings for single runaway jobs, so
+`m8a.24xlarge` starts `heavy_runner_started_count` (default 20). With twenty busy, three slow test shards took
+140 to 189 s there, against 118 to 125 s alone. The installer looks at the host's cores, not at the type name.
+Benchmark test shards on another type before adding it to the group in `main.tf`. The limits are ceilings for single runaway jobs, so
 they may add up to more than the host. The three gate runners add about 7 threads (2.4 each, without
 their containers).
 
@@ -291,17 +290,23 @@ their containers).
 
 | Group | Limit | Measured |
 |---|---:|---|
-| `user.slice`: gate, heavy and short-job runners, plus lane sessions | 147 (`user_slice_memory_max_gib`) | 8 busy heavy runners 19 |
-| of which lane sessions, `user-<ubuntu>.slice` | 72 (`lane_build_memory_max_gib`) | 9; one runaway build took 240 |
-| `trunkfull.slice` | 64 (`trunk_full_pool_memory_max_gib`) | 38 with all twelve running |
+| `user.slice`: gate, heavy and short-job runners, plus lane sessions | 163 (`user_slice_memory_max_gib`) | 8 busy heavy runners 19 |
+| of which lane sessions, `user-<ubuntu>.slice` | 96 (`lane_build_memory_max_gib`) | 10 in one `pre-pr` run at its peak, plus 9 for the shared compiler server; one runaway build took 240 |
+| `trunkfull.slice` | 48 (`trunk_full_pool_memory_max_gib`) | 38 with all twelve running |
 | `lanedocker.slice`: containers and image builds of the host's Docker | 24 (`lane_container_memory_max_gib`) | 1 |
 | System, not limited | 12 | 2 |
 | **Total** | **247** | |
 
-At least 75 GiB is left to the PR runners when lanes are at their limit, about 3.3 GiB for each of the 23 that start.
+At least 67 GiB is left to the PR runners when lanes are at their limit, about 2.9 GiB for each of the 23 that start.
+A host with at least 350 GiB (`m8a.24xlarge`) uses `large_host_memory_max_gib` instead: 240 for `user.slice`, of which 152 for
+lane sessions, 66 for `trunkfull.slice` and 32 for `lanedocker.slice`. The 152 GiB hold twelve `pre-pr` runs at their peak with
+21 GiB to spare, and the PR runners keep at least 88 GiB. The installer reads the host's memory, so the fallback type gets the table's limits:
+set the batch queue back to eight runs at once when that type starts.
 At a limit the kernel ends a process inside that group. A runner's containers count against its own
 slice, because its Docker is rootless. The host's Docker reads its limit group only when it starts:
 the installer restarts it if no container is running; otherwise restart it yourself during a drain.
+A convergence applies changed limits at once, without restarting runners. Lower one only while its group is idle: the kernel
+ends processes in a group that holds more than its new limit.
 
 Heavy jobs start PostGIS as a service container. The Actions runner reads
 `/proc/1/cgroup` before it starts one, so heavy runners use `ProtectProc=default`:
@@ -311,6 +316,10 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
 - **Temporary files.** Each job exports `TMPDIR` inside its private home. Fixed-name
   test directories therefore cannot inherit another runner account’s ownership.
   The temporary root is reset with that home after every job.
+  Files that a job leaves in `/tmp`, `/var/tmp` or `/dev/shm` are removed in two steps. When the job ends, its
+  entries directly in those directories go, with everything inside them. Files it left in directories of other
+  accounts go before the same runner takes its next job; until then, or while that runner is stopped, they stay
+  readable to others as their mode allows. That complete search takes longer the more files all accounts keep there.
 - **Workspace cleanup.** When a job ends, the service stops the account's rootless
   Docker and empties its home, including `runner/_work`, images and volumes. The
   next start restores the pristine home before registering again.
@@ -326,10 +335,10 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
   Jobs link to its `externals` (600 of 683 MB) and copy the rest. A new version gets its own directory, so
   running jobs keep theirs; delete the old one after the last such job.
 - **Disk guard.** Lane builds share the root volume. A runner registers for its next
-  job only while at least `runner_min_free_disk_gib` (default 150) is free, because all runners can
+  job only while at least `runner_min_free_disk_gib` (default 200) is free, because all runners can
   pass the check together and one job has used 43 GiB. Homes waiting for deletion count as used. Each runner's home, with its work directory
   and Docker layers, is emptied after its job. `remote-run` removes build output of idle lane
-  checkouts below 150 GiB until 200 GiB is free. A runner
+  checkouts below 400 GiB until 500 GiB is free. A runner
   retries every few seconds otherwise.
 - **Routing.** honua-server sends part of its shard matrix to these runners when the
   repository variable `HONUA_HEAVY_RUNNER` holds the runner JSON
@@ -371,7 +380,7 @@ ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -e
    the next host gets a smaller disk. Expect 0 to add, 5 to change, 0 to destroy: launch template,
    Auto Scaling group, security group, and two role policies that render unchanged. Apply the saved plan.
 2. **Check first.** The one SSH address must be the operator's current address, or the apply locks you
-   out. Lane memory that cannot be reclaimed must be far below 72 GiB:
+   out. Lane memory that cannot be reclaimed must be far below 96 GiB:
    `grep -E '^(anon|shmem) ' /sys/fs/cgroup/user.slice/user-1000.slice/memory.stat`.
 3. **Drain.** Pause lane builds, wait for any trunk full run to end, then run
    `sudo honua-quiet-window drain` until `busy=0`.
@@ -383,7 +392,7 @@ ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -e
 6. **Start:** `sudo honua-quiet-window resume` starts 35 runners, 12 of them heavy. To begin with eight heavy,
    use `resume {1..11} {24..43}` and add `resume {12..15}` later. Watch shard durations, free memory and
    I/O wait for one PR Gate cycle.
-7. Leave 16 to 23 down on this type (see Sizing). To lower `heavy_runner_started_count` later, drain before
+7. Leave 16 to 23 down on a host with two-thread cores (see Sizing). To lower `heavy_runner_started_count` later, drain before
    converging: the installer disables a runner but does not stop one that is up.
 8. Run the host check below with a trunk full-run runner, 24 to 35.
 
@@ -468,7 +477,7 @@ variable back first and let queued `honua-short` jobs finish.
 With `gate_runner_enabled`, `trunk_full_runner_count` (default 16, at most 16) adds
 ephemeral runners that take only honua-server's trunk full CI run, with the same
 one-job registration, wipe and isolation as the runners above. They are numbered after
-the heavy runners (`gate-runner-24` to `gate-runner-35` with the defaults); those above twelve come last (`gate-runner-44` to `gate-runner-47`).
+the heavy runners (`gate-runner-24` to `gate-runner-35` with the defaults); those above twelve come last (`gate-runner-44` to `gate-runner-47`) and start only on a host with at least 350 GiB: sixteen need about 51 GiB, more than the pool may use on the smaller one.
 
 - **Own label.** They carry only `honua-trunk-full`, without `self-hosted`, `linux` or
   `x64`, so no other job can match them.
@@ -480,9 +489,9 @@ the heavy runners (`gate-runner-24` to `gate-runner-35` with the defaults); thos
   before a job is even assigned.
 - **Fixed limits for the pool.** All of them run under `trunkfull.slice`, capped at
   `trunk_full_pool_cpu_quota_percent` (default 4800, 48 vCPUs) and
-  `trunk_full_pool_memory_max_gib` (default 64). On a 128-vCPU, 247 GiB host that leaves
-  80 vCPUs and about 183 GiB. Within it, one runner may use up to 8 vCPUs and 16 GiB, a
-  hosted runner's memory. All sixteen at 16 GiB would need 256 GiB, so the pool limit
+  `trunk_full_pool_memory_max_gib` (default 48). On a 128-vCPU, 247 GiB host that leaves
+  80 vCPUs and about 199 GiB. Within it, one runner may use up to 8 vCPUs and 16 GiB, a
+  hosted runner's memory. Twelve at 16 GiB would need 192 GiB, so the pool limit
   assumes an average of 4 GiB (measured: 3 GiB, at most 10 GiB in one runner); at the limit the kernel ends a process in this pool, not
   a lane build. The pool has half the CPU weight of the other runners and lane sessions
   together, so it yields first when the host is busy, and systemd's per-user task limit. With the gate, heavy and short-job caps (210 vCPUs, 432 GiB) the ceilings total 258
@@ -503,7 +512,7 @@ the heavy runners (`gate-runner-24` to `gate-runner-35` with the defaults); thos
 - **Disk.** Twelve more job directories share the root volume. Each runner still waits
   while less than `runner_min_free_disk_gib` is free.
 
-**Create the runner group before the live convergence.** Without it all twelve runners
+**Create the runner group before the live convergence.** Without it all trunk full-run runners
 retry every one to three minutes, take no jobs and spend the App's API quota that the other runners
 need:
 

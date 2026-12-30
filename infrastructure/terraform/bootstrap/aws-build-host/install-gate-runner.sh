@@ -280,14 +280,21 @@ home="/home/${user}"
 config=/etc/honua-gate-runner.json
 setting() { jq -r ".$1" "$config"; }
 
+# The runner unit kills its job cgroup; this stops only its rootless Docker cgroup.
+end_previous_job() { systemctl stop "honua-gate-user@${index}.service"; }
+
 # Container users map to the account's subordinate UIDs, so their files count as the job's too.
-end_previous_job() {
-  local sub_start sub_count
-  # The runner unit kills its job cgroup; this stops only its rootless Docker cgroup.
-  systemctl stop "honua-gate-user@${index}.service"
+# The complete search enters the directories of every account, so its time grows with their files. It runs before a
+# runner takes its next job; the stop timeout leaves room only for what lies directly in the shared directories.
+remove_temporary_files() {
+  local sub_start sub_count owned
   IFS=: read -r _ sub_start sub_count < <(grep "^${user}:" /etc/subuid)
-  find /tmp /var/tmp /dev/shm -xdev -mindepth 1 \( -user "$user" -o \
-    \( -uid "+$((sub_start - 1))" -uid "-$((sub_start + sub_count))" \) \) -delete 2>/dev/null || true
+  owned=( \( -user "$user" -o \( -uid "+$((sub_start - 1))" -uid "-$((sub_start + sub_count))" \) \) )
+  if [[ "$1" == direct ]]; then
+    find /tmp /var/tmp /dev/shm -xdev -mindepth 1 -maxdepth 1 "${owned[@]}" -execdir rm -rf --one-file-system -- {} +
+  else
+    find /tmp /var/tmp /dev/shm -xdev -mindepth 1 "${owned[@]}" -delete
+  fi 2>/dev/null || true
 }
 
 free_gib() { df -BG --output=avail / | tail -1 | tr -dc 0-9; }
@@ -343,7 +350,8 @@ check_prerequisites() {
 }
 
 end_previous_job
-[[ "${2:-}" != --clean ]] || { empty_home; exit 0; }
+[[ "${2:-}" != --clean ]] || { remove_temporary_files direct; empty_home; exit 0; }
+remove_temporary_files all
 [[ ! -e /run/honua-gate-runner-draining ]] || exit 1
 require_free_disk
 restore_pristine_home
@@ -699,6 +707,18 @@ runner_resource_environment() {
     "[Service]\nEnvironment=\"CODEQL_RAM=\($ram)\" \"CODEQL_THREADS=\($threads)\""' "$gate_config"
 }
 
+# The group limits are set for the smallest instance type, which leaves the trunk runners above twelve down.
+# A host with more memory has its own limits and starts them all.
+apply_host_memory_size() {
+  local total_gib large=true
+  total_gib=$(( $(awk '/^MemTotal:/ {print $2}' "${meminfo:-/proc/meminfo}") / 1048576 ))
+  jq -e --argjson total "$total_gib" '.large_host // empty | $total >= .min_memory_gib' "$gate_config" > /dev/null || large=false
+  jq --argjson large "$large" 'if $large then . + (.large_host | {memory, trunk_full_pool})
+    else .disabled_runners = (.disabled_runners // []) + (.disabled_runners_below_large_host // []) end' "$gate_config" > "$gate_config.resolved"
+  mv -f "$gate_config.resolved" "$gate_config"
+}
+apply_host_memory_size
+
 limits='"[Slice]\nCPUQuota=\(.cpu_quota_percent)%\nMemoryMax=\(.memory_max_gib)G"'
 if jq -e .trunk_full_pool "$gate_config" > /dev/null; then
   install -d /etc/systemd/system/trunkfull{,-}.slice.d
@@ -744,6 +764,13 @@ for index in $(seq 1 "$(gate runner_count)"); do
   fi
 done
 systemctl daemon-reload
+# Two threads that share a core run at about half speed each, so such a host starts fewer heavy runners.
+start_fewer_heavy_runners_on_threaded_cores() {
+  (( $(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l) < $(nproc --all) )) || return 0
+  jq '.disabled_runners = ((.disabled_runners // []) + .disabled_runners_on_threaded_cores | unique)' "$gate_config" > "$gate_config.resolved"
+  mv -f "$gate_config.resolved" "$gate_config"
+}
+start_fewer_heavy_runners_on_threaded_cores
 systemctl enable --now honua-gate-runner-heartbeat.timer honua-gate-runner-spot-notice.timer
 for index in $(seq 1 "$(gate runner_count)"); do
   if jq -e --argjson index "$index" '.disabled_runners // [] | any(. == $index)' "$gate_config" > /dev/null; then

@@ -38,11 +38,11 @@ run "spot_host_that_stops_itself" {
     error_message = "The group must support zero or one build host."
   }
   assert {
-    condition     = one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_percentage_above_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).spot_allocation_strategy == "price-capacity-optimized"
-    error_message = "Only price-capacity-optimized Spot capacity is allowed."
+    condition     = one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_percentage_above_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).spot_allocation_strategy == "capacity-optimized-prioritized"
+    error_message = "Only Spot capacity in the order of the listed types is allowed."
   }
   assert {
-    condition     = toset([for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type]) == toset(["c6i.32xlarge"])
+    condition     = [for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type] == ["m8a.24xlarge", "c6i.32xlarge"]
     error_message = "A replacement must be the type the runner counts were measured on."
   }
   assert {
@@ -161,7 +161,7 @@ run "gate_runner_enabled" {
     error_message = "The enabled host must install the runner services with their configuration."
   }
   assert {
-    condition     = local.gate_runner_host_config.memory == { user_slice_gib = 147, lane_sessions_gib = 72, lane_containers_gib = 24 } && local.gate_runner_host_config.min_free_disk_gib == 150
+    condition     = local.gate_runner_host_config.memory == { user_slice_gib = 163, lane_sessions_gib = 96, lane_containers_gib = 24 } && local.gate_runner_host_config.min_free_disk_gib == 200
     error_message = "The memory limits must fit a 247 GiB host and the disk floor must cover many concurrent jobs."
   }
   assert {
@@ -215,7 +215,7 @@ run "maximum_runner_pool_fits_user_data" {
 
 run "reject_memory_limits_that_do_not_fit_the_host" {
   command = plan
-  variables { user_slice_memory_max_gib = 148 }
+  variables { user_slice_memory_max_gib = 164 }
   expect_failures = [aws_launch_template.build]
 }
 
@@ -260,13 +260,39 @@ run "heavy_runners_follow_the_gate_runners" {
   }
 }
 
-run "twelve_heavy_runners_start_by_default" {
+run "all_heavy_runners_start_unless_cores_are_threaded" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = local.gate_runner_host_config.disabled_runners == [for number in range(16, 24) : number]
-    error_message = "Heavy runners 13 to 20, numbered 16 to 23, must be installed but disabled."
+    condition     = local.gate_runner_host_config.disabled_runners_below_large_host == [44, 45, 46, 47]
+    error_message = "A host below 350 GiB must start only twelve trunk full-run runners."
   }
+  assert {
+    condition     = length(local.gate_runner_host_config.disabled_runners) == 0 && local.gate_runner_host_config.disabled_runners_on_threaded_cores == [for number in range(16, 24) : number]
+    error_message = "A host with threaded cores must leave heavy runners 13 to 20, numbered 16 to 23, disabled; the preferred type starts all."
+  }
+}
+
+run "a_large_host_has_its_own_memory_limits" {
+  command = apply
+  variables { gate_runner_enabled = true }
+  assert {
+    condition = local.gate_runner_host_config.large_host == {
+      min_memory_gib  = 350
+      trunk_full_pool = { cpu_quota_percent = 4800, memory_max_gib = 66 }
+      memory          = { user_slice_gib = 240, lane_sessions_gib = 152, lane_containers_gib = 32 }
+    }
+    error_message = "A host with 350 GiB must have room for twelve pre-pr runs and leave 12 GiB to the system."
+  }
+}
+
+run "large_host_limits_must_fit_the_host" {
+  command = plan
+  variables {
+    gate_runner_enabled       = true
+    large_host_memory_max_gib = { user_slice = 241, lane_builds = 152, lane_containers = 32, trunk_full_pool = 66 }
+  }
+  expect_failures = [var.large_host_memory_max_gib]
 }
 
 run "every_heavy_runner_can_start" {
@@ -293,8 +319,8 @@ run "trunk_full_runners_have_their_own_pool" {
     error_message = "No other runner may take trunk full-run work."
   }
   assert {
-    condition     = local.gate_runner_host_config.trunk_full_pool == { cpu_quota_percent = 4800, memory_max_gib = 64 }
-    error_message = "The pool must stay within 48 vCPUs and 64 GiB, leaving 80 vCPUs and about 183 GiB of a 128-vCPU, 247 GiB host."
+    condition     = local.gate_runner_host_config.trunk_full_pool == { cpu_quota_percent = 4800, memory_max_gib = 48 }
+    error_message = "The pool must stay within 48 vCPUs and 48 GiB, leaving 80 vCPUs and about 199 GiB of a 128-vCPU, 247 GiB host."
   }
 }
 
