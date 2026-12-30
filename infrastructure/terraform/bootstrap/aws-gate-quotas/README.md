@@ -39,7 +39,9 @@ Quotas → Amazon Virtual Private Cloud in the console.
 | was declined or closed by AWS | the plan shows a change again, and an apply files a new request |
 
 After a decline, answer AWS in the support case before you apply again. If the limit has to stay, lower the installs that
-run side by side and remove this root from the state and from `../drift-roots.json`; that leaves the quota as it is.
+run side by side and remove the quota from the state (`terraform state rm`), which leaves the quota as it is. Then
+delete the state object and, in `../drift-roots.json`, set `applied` to `false` and delete the `operator` entry. Keep the
+root in that list: the drift check refuses a root that is not listed.
 
 ## Drift
 

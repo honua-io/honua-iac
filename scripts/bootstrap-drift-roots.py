@@ -35,6 +35,23 @@ def declared_variables(root: Path) -> set[str]:
             for name in re.findall(r'^variable\s+"([^"]+)"', path.read_text(encoding="utf-8"), re.MULTILINE)}
 
 
+def required_variables(root: Path) -> set[str]:
+    """Declared without a default. A block ends on its own line, or with a brace in the first column."""
+    block = re.compile(r'^variable\s+"([^"]+)"\s*\{(?:([^\n]*)\}[ \t]*$|(.*?)^\})', re.MULTILINE | re.DOTALL)
+    return {name for path in root.glob("*.tf")
+            for name, line, body in block.findall(path.read_text(encoding="utf-8"))
+            if not re.search(r"(?:^|\{)\s*default\s*=", line or body, re.MULTILINE)}
+
+
+def missing_inputs_problems(name: str, operator: dict, root: Path) -> list[str]:
+    """A root without an SSM parameter runs on its defaults, so each of its inputs needs one."""
+    if operator.get("tfvars_parameter", "") is not None:
+        return []
+    values = operator.get("vars", {})
+    missing = sorted(required_variables(root) - set(values if isinstance(values, dict) else {}))
+    return [f"{name}: tfvars_parameter is null, but the root requires {', '.join(missing)}"] if missing else []
+
+
 def is_plain_value(value) -> bool:
     """One line only: the drift script passes one Terraform argument per line, so a second line would be a flag."""
     return isinstance(value, (bool, int, float)) or isinstance(value, str) and value.isprintable()
@@ -75,6 +92,7 @@ def problems(manifest: dict, base: Path = BOOTSTRAP) -> list[str]:
                 found.append(f"{name}: operator needs tfvars_parameter (an SSM name, or null for the defaults) and region")
             if isinstance(operator, dict):
                 found += operator_vars_problems(name, operator, base / name)
+                found += missing_inputs_problems(name, operator, base / name)
         elif entry.get("applied") and not isinstance(entry.get("vars"), dict):
             found.append(f"{name}: applied roots need a vars object (may be empty)")
     return found

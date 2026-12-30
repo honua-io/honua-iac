@@ -202,6 +202,26 @@ class RootCoverage(unittest.TestCase):
                 manifest['roots']['aws-a'] = {**entry, **broken}
                 self.assertTrue(roots.problems(manifest, base), broken)
 
+    def test_a_root_on_its_defaults_may_require_no_input(self):
+        optional = 'variable "size" {\n  type    = number\n  default = 1\n}\nvariable "zone" { default = "a" }\n'
+        required = 'variable "account" {\n  description = "No default = none."\n  type = string\n}\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'aws-a'
+            root.mkdir()
+
+            def problems(source, **operator):
+                (root / 'variables.tf').write_text(source)
+                operator = {'tfvars_parameter': None, 'region': 'eu-north-1', **operator}
+                entry = {'applied': True, 'state_key': 'bootstrap/aws-a/terraform.tfstate', 'operator': operator}
+                return roots.problems({'state_key_prefix': 'bootstrap/', 'roots': {'aws-a': entry}}, root.parent)
+
+            self.assertEqual([], problems(optional))
+            self.assertEqual([], problems(optional + required, vars={'account': '1'}))
+            self.assertEqual([], problems(optional + required, tfvars_parameter='/honua/a/tfvars'))
+            for source in (required, 'variable "account" { type = string }\n', 'variable "account" {}\n'):
+                self.assertEqual(['aws-a: tfvars_parameter is null, but the root requires account'],
+                                 problems(optional + source), source)
+
     def test_operator_vars_are_plain_values_of_declared_variables(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
