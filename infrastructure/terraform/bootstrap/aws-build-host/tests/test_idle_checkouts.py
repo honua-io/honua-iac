@@ -174,6 +174,30 @@ class IdleCheckoutTests(unittest.TestCase):
                 self.assertEqual(self.result.returncode, 1)
                 self.assertIn("Not every process could be read", self.result.stderr)
 
+    def test_a_long_list_of_open_files_needs_no_temporary_file(self):
+        for name in ("opened", "idle"):
+            self.checkout(name, 30)
+        (self.process / "fd").mkdir()
+        for number in range(1500):
+            (self.process / f"fd/{number}").symlink_to(f"/a/long/path/to/some/file/that/a/process/of/this/host/has/open/right/now/{number}")
+        (self.process / "fd/z").symlink_to(self.checkouts / "opened/bin/output.dll")
+        self.assertEqual(self.clean(), ["opened"])
+        self.assertNotIn("<<", PROGRAM)
+
+    def test_the_documented_dry_run_has_the_restrictions_of_the_service(self):
+        service = re.search(r"checkouts\.service <<'SERVICE'\n(.*?)\nSERVICE", INSTALLER, re.S).group(1)
+        documented = (MODULE / "README.md").read_text()
+        command = documented[:documented.index("honua-idle-checkouts --dry-run")].rsplit("sudo systemd-run", 1)[1]
+        for line in service.splitlines():
+            if re.match(r"(NoNewPrivileges|ProtectSystem|ReadWritePaths|AmbientCapabilities|CapabilityBoundingSet|Private\w+)=", line):
+                self.assertIn(line, command)
+
+    def test_only_old_evictions_are_removed(self):
+        for name, hours in ((".evict-old-1", 25), (".evict-new-2", 23)):
+            (self.checkouts / name / "1").mkdir(parents=True)
+            os.utime(self.checkouts / name, (time.time() - hours * HOUR,) * 2)
+        self.assertEqual(self.clean(), [".evict-new-2"])
+
     def test_the_lock_is_held_during_the_move(self):
         self.checkout("lane", 30)
         self.clean(extra=f'mv() {{ if (exec 8> "$checkouts/.markers.lock"; command flock -n 8); then touch "{self.base}/unlocked"; fi; command mv "$@"; }}')

@@ -29,8 +29,9 @@ in_use() {
     { find "$processes"/[0-9]*/{cwd,exe,fd} -maxdepth 1 -type l -printf '%l\n' || true
       cat "$processes"/[0-9]*/mountinfo | cut -d ' ' -f 4,5 | tr ' ' '\n' || true; } 2>&1)"
   # Processes that end meanwhile are normal. One that cannot be read might use the checkout.
-  if [[ "$used" == *"Permission denied"* ]] || ! grep -q '^/' <<< "$used"; then unreadable=1; return; fi
-  grep -qE "^$1(/|\$)" <<< "$used"
+  # Not a here-string: Bash writes a long one to a temporary file, and the service has no writable place for it.
+  if [[ "$used" == *"Permission denied"* || $'\n'"$used" != *$'\n/'* ]]; then unreadable=1; return; fi
+  printf '%s\n' "$used" | grep -E "^$1(/|\$)" > /dev/null
 }
 # Git refuses to create a checkout again while the old one is still registered.
 unregister() {
@@ -60,14 +61,14 @@ for checkout in "$checkouts"/*/; do
   flock -u "$marker_lock"
 done
 if [[ $# == 0 ]]; then
-  # Also what an interrupted run left behind.
-  for aside in "$checkouts"/.idle-*/; do
-    [[ -d "$aside" ]] || continue
+  # Also what an interrupted run left behind, or an interrupted eviction of remote-run.
+  while IFS= read -r -d '' aside; do
     flock "$marker_lock"
     unregister "$aside/checkout"
+    unregister "$aside"
     flock -u "$marker_lock"
-    delete "$aside" || { left=$((left + 1)); echo "${aside%/}: not everything in it can be deleted"; }
-  done
+    delete "$aside" || { left=$((left + 1)); echo "$aside: not everything in it can be deleted"; }
+  done < <(find "$checkouts" -maxdepth 1 -type d \( -name '.idle-*' -o -name '.evict-*' -mmin +1440 \) -print0)
 fi
 [[ $# == 1 ]] && result="Would remove" || result="Removed"
 echo "$result $removed checkouts; $left could not be deleted completely. Free: $(df -BG --output=avail "$checkouts" | tail -1 | tr -d ' ')"
