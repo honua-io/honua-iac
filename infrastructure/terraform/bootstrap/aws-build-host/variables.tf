@@ -255,7 +255,7 @@ variable "lane_container_memory_max_gib" {
 variable "runner_min_free_disk_gib" {
   description = "A runner takes its next job only while the root volume has at least this much free space; lane builds share the disk."
   type        = number
-  default     = 150
+  default     = 200
   validation {
     condition     = var.runner_min_free_disk_gib >= 10 && var.runner_min_free_disk_gib <= 200
     error_message = "runner_min_free_disk_gib must be between 10 and 200."
