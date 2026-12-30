@@ -56,7 +56,8 @@ locals {
     for offset in range(var.heavy_runner_count) : var.gate_runner_count + offset + 1
     if offset >= min(var.heavy_runner_started_count, 16)
   ]
-  gate_runner_host_config = {
+  # The light runner host uses the same package versions. The checksum of the AWS CLI comes from a bundle whose vendor signature was checked.
+  gate_runner_host_config = merge(jsondecode(file("${path.module}/gate-runner-packages.json")), {
     region  = var.region
     org     = split("/", var.gate_runner_repository)[0]
     runners = local.build_host_runners
@@ -91,11 +92,9 @@ locals {
     min_free_disk_gib                  = var.runner_min_free_disk_gib
     artifact_max_gib                   = var.managed_artifact_store_max_gib
     artifact_retention_hours           = var.managed_artifact_store_retention_hours
-    runner_version                     = "2.338.2"
-    runner_sha256                      = "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
     app_parameter                      = "/${local.name}/gate-runner/github-app"
     heartbeat_parameter                = "/${local.name}/gate-runner/heartbeat"
-  }
+  })
   # Rerunning this on a provisioned host converges it without a replacement (see the README).
   gate_runner_bootstrap = join("\n", [
     "(umask 077 && cat > /etc/honua-gate-runner.json.new) <<'CONFIG'",
@@ -115,7 +114,7 @@ locals {
   # User data is limited to 16 KiB and a parameter to 8 KiB, so the last installers come from two parameters named after their content.
   fetch_installers = join("\n", flatten([for index, content in local.installers : [
     "installers=\"$(mktemp)\"",
-    "/snap/bin/aws ssm get-parameter --region ${var.region} --name ${local.installers_parameters[index]} --query Parameter.Value --output text | base64 -d | gunzip > \"$installers\"",
+    "/usr/local/bin/aws ssm get-parameter --region ${var.region} --name ${local.installers_parameters[index]} --query Parameter.Value --output text | base64 -d | gunzip > \"$installers\"",
     "echo \"${sha256(content)}  $installers\" | sha256sum --check --strict",
     ". \"$installers\""
   ]]))

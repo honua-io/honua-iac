@@ -29,6 +29,7 @@ class RunnerReadinessTests(unittest.TestCase):
         stub = self.bin / "stub"
         stub.write_text("""#!/bin/bash
 case "${0##*/}" in
+  aws) [[ "${BROKEN_AWS:-0}" != 1 ]] ;;
   node) [[ "${OLD_NODE:-0}" != 1 ]] ;;
   python3) [[ "${BAD_PYTHON:-0}" != 1 ]] ;;
   locale) echo "${CHARMAP:-UTF-8}" ;;
@@ -44,7 +45,7 @@ case "${0##*/}" in
 esac
 """)
         stub.chmod(0o755)
-        tools = "gh python3 pwsh docker git zip unzip curl node npm tar gzip xz zstd timeout openssl locale date"
+        tools = "aws gh python3 pwsh docker git zip unzip curl node npm tar gzip xz zstd timeout openssl locale date"
         for tool in tools.split():
             (self.bin / tool).symlink_to(stub)
         (self.bin / "jq").symlink_to(shutil.which("jq"))
@@ -69,6 +70,9 @@ esac
     def test_missing_admission_cli_is_rejected(self):
         (self.bin / "gh").unlink()
         self.assertNotEqual(self.run_check().returncode, 0)
+
+    def test_aws_cli_that_cannot_start_is_rejected(self):
+        self.assertNotEqual(self.run_check(BROKEN_AWS="1").returncode, 0)
 
     def test_incompatible_node_is_rejected(self):
         self.assertNotEqual(self.run_check(OLD_NODE="1").returncode, 0)
