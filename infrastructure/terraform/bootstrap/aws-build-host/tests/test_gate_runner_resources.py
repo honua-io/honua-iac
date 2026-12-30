@@ -78,7 +78,7 @@ class RunnerResourceTests(unittest.TestCase):
         limits = source[source.index("limits='"):source.index('\nfor index in $(seq 1 "$(gate runner_count)")')]
         limits = limits.replace("/etc/systemd/system", str(self.root)).replace("/etc/docker", str(self.root))
         loop_limits = re.search(r'  jq -r --argjson index "\$index" \\\n    "\.runners.*?50-gate-runner\.conf"\n', source, re.S).group(0)
-        script = ('set -euo pipefail\ngate() { jq -r ".$1" "$gate_config"; }\ndocker() { :; }\nsystemctl() { echo "$*" > "$ROOT/systemctl"; }\nid() { [[ "$2" == ubuntu ]] && echo 1000 || echo "100${2##*-}"; }\n' + slice_name + "\n" + limits +
+        script = ('set -euo pipefail\ngate() { jq -r ".$1" "$gate_config"; }\ndocker() { :; }\nsystemctl() { echo "$*" >> "$ROOT/systemctl"; }\nid() { [[ "$2" == ubuntu ]] && echo 1000 || echo "100${2##*-}"; }\n' + slice_name + "\n" + limits +
                   '\nfor index in 1 2 3 4; do slice="$(runner_slice "$index")"; install -d "$ROOT/$slice.d"\n' +
                   loop_limits.replace("/etc/systemd/system", str(self.root)) + "done\n")
         subprocess.run(["/bin/bash", "-c", script], check=True, timeout=5,
@@ -96,7 +96,8 @@ class RunnerResourceTests(unittest.TestCase):
             "trunkfull-1003.slice.d/50-gate-runner.conf": runner_limits,
             "user-1004.slice.d/50-gate-runner.conf": runner_limits + "CPUWeight=25\n"})
         self.assertEqual(json.loads((self.root / "daemon.json").read_text()), {"cgroup-parent": "lanedocker.slice"})
-        self.assertEqual((self.root / "systemctl").read_text(), "restart docker\n")
+        self.assertEqual((self.root / "systemctl").read_text().splitlines(), ["restart docker", "daemon-reload", "restart ssh"])
+        self.assertEqual((self.root / "ssh.service.d/50-build-host.conf").read_text(), "[Service]\nOOMScoreAdjust=700\n")
 
     def test_runner_and_its_docker_manager_join_the_same_slice(self):
         source = INSTALLER.read_text()
