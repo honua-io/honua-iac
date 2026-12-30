@@ -1110,8 +1110,9 @@ has that container; the published template has none. The rights are in
   to a managed node that carries the three gate tags and whose `ECS_TASK_ARN` tag
   names a task in a `honua-gate-*` cluster. The agent container sets these tags,
   so a node without them, or with only some, is out of reach.
-- `HonuaGateLeftoverList` may list managed nodes and activations, so that a
-  registration that outlives its stack is found.
+- `HonuaGateRunsItself`, which runs the case, and `HonuaGateLeftoverList` may list
+  managed nodes and activations: the case fails if its registration is still there
+  at the end, and one that outlives its stack is found later.
 
 ### Lane teardown and restore drill grants
 

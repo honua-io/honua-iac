@@ -176,3 +176,16 @@ run "kill_command_reaches_gate_tasks_only" {
     error_message = "The experiment boundary must fit its quota and templates may contain the kill action."
   }
 }
+
+run "the_case_and_the_leftover_list_can_see_registrations" {
+  command = plan
+  assert {
+    condition = alltrue([
+      for policy in [aws_iam_role_policy.runs_itself.policy, aws_iam_role_policy.leftover_list.policy] : [
+        for action in flatten([for statement in jsondecode(policy).Statement : try(statement.Action, []) if statement.Effect == "Allow"]) :
+        action if contains(["ssm:DescribeInstanceInformation", "ssm:DescribeActivations", "ssm:CreateActivation", "ssm:SendCommand"], action)
+      ] == ["ssm:DescribeInstanceInformation", "ssm:DescribeActivations"]
+    ])
+    error_message = "Both roles must see registrations and activations, and may create or use neither."
+  }
+}

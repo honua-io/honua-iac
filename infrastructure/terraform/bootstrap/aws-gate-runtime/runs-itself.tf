@@ -67,8 +67,9 @@ locals {
         Condition = { ArnLike = { "ecs:cluster" = "arn:aws:ecs:us-east-1:${var.member_account_id}:cluster/honua-gate-*-Cluster-*" } }
       },
       {
-        # Reads that AWS scopes to no resource, or that name none here: health states, database events, metrics and the
-        # list of experiment templates. One statement keeps the managed boundary within its quota.
+        # Reads that AWS scopes to no resource, or that name none here: health states, database events, metrics, the
+        # list of experiment templates, and the managed nodes and activations of a hard-kill install. One statement
+        # keeps the managed boundary within its quota.
         Sid    = "GateUnscopedReads"
         Effect = "Allow"
         Action = [
@@ -76,7 +77,9 @@ locals {
           "rds:DescribeEvents",
           "cloudwatch:GetMetricStatistics",
           "cloudwatch:GetMetricData",
-          "fis:ListExperimentTemplates"
+          "fis:ListExperimentTemplates",
+          "ssm:DescribeInstanceInformation",
+          "ssm:DescribeActivations"
         ]
         Resource = "*"
       },
