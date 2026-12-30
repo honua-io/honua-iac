@@ -3,6 +3,7 @@
 cat > /usr/local/sbin/honua-lane-temp-cleanup <<'PYTHON'
 #!/usr/bin/python3 -I
 # Delete idle temporary files of the calling account. With --dry-run, print them and change nothing.
+import collections
 import contextlib
 import ctypes
 import errno
@@ -22,6 +23,7 @@ BATCH = 2000
 # A process that uses an entry misses it from its move until the end of the batch.
 BATCH_SECONDS = 2
 LIBC = ctypes.CDLL(None, use_errno=True)
+MOVES = collections.Counter()
 PROC = "/proc"
 ROOTS = ("/tmp", "/var/tmp")
 # Directories of this program, for entries that may still be in use and for those that are not.
@@ -199,7 +201,11 @@ def delete_unused(root, entries):
             if original:
                 try:
                     move(original, f"{aside}/{os.path.basename(original)}")
+                    MOVES["done"] += 1
+                except FileNotFoundError:
+                    continue
                 except OSError as error:
+                    MOVES["refused"] += 1
                     print(f"Kept {original}: {error.strerror}")
             if time.monotonic() >= end:
                 break
@@ -259,6 +265,8 @@ def main():
                 counts = clean(root, since)
                 deleted, failed = deleted + counts[0], failed + counts[1]
     print(f"{'Would delete' if dry_run else 'Deleted'} {deleted} entries; {failed} only partly.")
+    if MOVES["refused"] and not MOVES["done"]:
+        sys.exit(f"None of the {MOVES['refused']} idle entries could be moved, so nothing was cleaned up.")
     sys.exit(1 if failed else 0)
 
 

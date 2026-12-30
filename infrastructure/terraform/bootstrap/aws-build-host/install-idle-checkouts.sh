@@ -31,7 +31,8 @@ in_use() {
   # Processes that end meanwhile are normal. One that cannot be read might use the checkout.
   # Not a here-string: Bash writes a long one to a temporary file, and the service has no writable place for it.
   if [[ "$used" == *"Permission denied"* || $'\n'"$used" != *$'\n/'* ]]; then unreadable=1; return; fi
-  printf '%s\n' "$used" | grep -E "^$1(/|\$)" > /dev/null
+  # A fixed string: as a pattern, a name with a parenthesis would be an error, and so look unused.
+  printf '%s\n' "$used" | sed 's|$|/|' | grep -F -- "$1/" > /dev/null
 }
 # Git refuses to create a checkout again while the old one is still registered.
 unregister() {
@@ -60,17 +61,17 @@ for checkout in "$checkouts"/*/; do
   fi
   flock -u "$marker_lock"
 done
-if [[ $# == 0 ]]; then
-  # Also what an interrupted run left behind, or an interrupted eviction of remote-run.
-  while IFS= read -r -d '' aside; do
-    if in_use "$aside"; then left=$((left + 1)); echo "$aside: in use or mounted"; continue; fi
-    flock "$marker_lock"
-    unregister "$aside/checkout"
-    unregister "$aside"
-    flock -u "$marker_lock"
-    delete "$aside" || { left=$((left + 1)); echo "$aside: not everything in it can be deleted"; }
-  done < <(find "$checkouts" -maxdepth 1 -type d \( -name '.idle-*' -o -name '.evict-*' -cmin +1440 \) -print0)
-fi
+# Also what an interrupted run left behind, or an interrupted eviction of remote-run.
+while IFS= read -r -d '' aside; do
+  if [[ $# == 1 ]]; then echo "$aside: left by an interrupted run, to be deleted unless in use"; continue; fi
+  flock "$marker_lock"
+  unregister "$aside/checkout"
+  unregister "$aside"
+  flock -u "$marker_lock"
+  # Directly before the deletion, because the lock can take a while.
+  if in_use "$aside"; then left=$((left + 1)); echo "$aside: in use or mounted"; continue; fi
+  delete "$aside" || { left=$((left + 1)); echo "$aside: not everything in it can be deleted"; }
+done < <(find "$checkouts" -maxdepth 1 -type d \( -name '.idle-*' -o -name '.evict-*' -cmin +1440 \) -print0)
 [[ $# == 1 ]] && result="Would remove" || result="Removed"
 echo "$result $removed checkouts; $left could not be deleted completely. Free: $(df -BG --output=avail "$checkouts" | tail -1 | tr -d ' ')"
 (( unreadable == 0 )) || { echo "Not every process could be read, so checkouts were kept." >&2; exit 1; }
