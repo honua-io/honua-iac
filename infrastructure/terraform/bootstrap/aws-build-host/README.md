@@ -291,17 +291,19 @@ their containers).
 
 | Group | Limit | Measured |
 |---|---:|---|
-| `user.slice`: gate, heavy and short-job runners, plus lane sessions | 147 (`user_slice_memory_max_gib`) | 8 busy heavy runners 19 |
-| of which lane sessions, `user-<ubuntu>.slice` | 72 (`lane_build_memory_max_gib`) | 9; one runaway build took 240 |
-| `trunkfull.slice` | 64 (`trunk_full_pool_memory_max_gib`) | 38 with all twelve running |
+| `user.slice`: gate, heavy and short-job runners, plus lane sessions | 163 (`user_slice_memory_max_gib`) | 8 busy heavy runners 19 |
+| of which lane sessions, `user-<ubuntu>.slice` | 96 (`lane_build_memory_max_gib`) | 10 in one `pre-pr` run at its peak, plus 9 for the shared compiler server; one runaway build took 240 |
+| `trunkfull.slice` | 48 (`trunk_full_pool_memory_max_gib`) | 38 with all twelve running |
 | `lanedocker.slice`: containers and image builds of the host's Docker | 24 (`lane_container_memory_max_gib`) | 1 |
 | System, not limited | 12 | 2 |
 | **Total** | **247** | |
 
-At least 75 GiB is left to the PR runners when lanes are at their limit, about 3.3 GiB for each of the 23 that start.
+At least 67 GiB is left to the PR runners when lanes are at their limit, about 2.9 GiB for each of the 23 that start.
 At a limit the kernel ends a process inside that group. A runner's containers count against its own
 slice, because its Docker is rootless. The host's Docker reads its limit group only when it starts:
 the installer restarts it if no container is running; otherwise restart it yourself during a drain.
+A convergence applies changed limits at once, without restarting runners. Lower one only while its group is idle: the kernel
+ends processes in a group that holds more than its new limit.
 
 Heavy jobs start PostGIS as a service container. The Actions runner reads
 `/proc/1/cgroup` before it starts one, so heavy runners use `ProtectProc=default`:
@@ -385,7 +387,7 @@ ssh ubuntu@"$BUILD_HOST" 'sudo bash -c "apt_retry() { apt-get \"\$@\"; }; set -e
    the next host gets a smaller disk. Expect 0 to add, 5 to change, 0 to destroy: launch template,
    Auto Scaling group, security group, and two role policies that render unchanged. Apply the saved plan.
 2. **Check first.** The one SSH address must be the operator's current address, or the apply locks you
-   out. Lane memory that cannot be reclaimed must be far below 72 GiB:
+   out. Lane memory that cannot be reclaimed must be far below 96 GiB:
    `grep -E '^(anon|shmem) ' /sys/fs/cgroup/user.slice/user-1000.slice/memory.stat`.
 3. **Drain.** Pause lane builds, wait for any trunk full run to end, then run
    `sudo honua-quiet-window drain` until `busy=0`.
@@ -494,10 +496,10 @@ the heavy runners (`gate-runner-24` to `gate-runner-35` with the defaults).
   before a job is even assigned.
 - **Fixed limits for the pool.** All twelve run under `trunkfull.slice`, capped at
   `trunk_full_pool_cpu_quota_percent` (default 4800, 48 vCPUs) and
-  `trunk_full_pool_memory_max_gib` (default 64). On a 128-vCPU, 247 GiB host that leaves
-  80 vCPUs and about 183 GiB. Within it, one runner may use up to 8 vCPUs and 16 GiB, a
+  `trunk_full_pool_memory_max_gib` (default 48). On a 128-vCPU, 247 GiB host that leaves
+  80 vCPUs and about 199 GiB. Within it, one runner may use up to 8 vCPUs and 16 GiB, a
   hosted runner's memory. All twelve at 16 GiB would need 192 GiB, so the pool limit
-  assumes an average of 5 GiB (measured: 3 GiB, at most 10 GiB in one runner); at the limit the kernel ends a process in this pool, not
+  assumes an average of 4 GiB (measured: 3 GiB, at most 10 GiB in one runner); at the limit the kernel ends a process in this pool, not
   a lane build. The pool has half the CPU weight of the other runners and lane sessions
   together, so it yields first when the host is busy, and systemd's per-user task limit. With the gate, heavy and short-job caps (210 vCPUs, 432 GiB) the ceilings total 258
   vCPUs and 496 GiB, more than a 128-vCPU host has: they are not reservations, and with every pool at its cap lane builds
