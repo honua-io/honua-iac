@@ -333,9 +333,17 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
 - **Idle checkouts of lanes.** `honua-idle-checkouts.timer` runs every three hours and removes whole `remote-run` checkouts:
   a lane's after 24 idle hours, a batch-queue slot's after 6. The next `remote-run` creates the checkout again and builds from scratch.
   - It keeps a checkout with a `.honua-active.*` marker younger than 12 hours (`remote-run` treats older ones as left by a killed run),
-    with a process in it, or mounted somewhere. It takes the lock under which `remote-run` marks a checkout, so no run can start in one that is being removed.
-  - It ignores directories that `remote-run` did not make. Files that only exist in a removed checkout are lost.
-  - To list without removing: `sudo systemd-run --pipe --wait --uid=ubuntu -p AmbientCapabilities=CAP_SYS_PTRACE honua-idle-checkouts --dry-run`
+    with a process or an open file in it, or mounted somewhere. If it cannot read every process, it removes nothing more and fails. It takes the lock under which `remote-run` marks a checkout, so no run can start in one that is being removed.
+  - It ignores directories that are not worktrees of the repositories in `/home/ubuntu/repos`. A worktree added there by hand counts like a lane's. Files that only exist in a removed checkout are lost.
+  - A tree with files of another account stays as `/home/ubuntu/wt/.idle-*`, and every run names it. Look at it, then remove it as root.
+  - It also deletes `.evict-*` directories older than a day, which an interrupted eviction of `remote-run` leaves.
+  - To list without removing, under the same restrictions as the service:
+
+    ```bash
+    sudo systemd-run --pipe --wait --uid=ubuntu -p NoNewPrivileges=yes -p ProtectSystem=strict \
+      -p "ReadWritePaths=/home/ubuntu/wt /home/ubuntu/repos" -p "AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH" \
+      -p "CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH" honua-idle-checkouts --dry-run
+    ```
 - **Workspace cleanup.** When a job ends, the service stops the account's rootless
   Docker and empties its home, including `runner/_work`, images and volumes. The
   next start restores the pristine home before registering again.

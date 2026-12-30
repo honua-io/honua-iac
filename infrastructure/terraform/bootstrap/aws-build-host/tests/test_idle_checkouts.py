@@ -26,6 +26,7 @@ class IdleCheckoutTests(unittest.TestCase):
         for path in (self.checkouts, self.repository, self.process):
             path.mkdir(parents=True)
         (self.process / "mountinfo").touch()
+        (self.process / "cwd").symlink_to("/")
         self.git("init", "-q", "--bare")
         tree = self.git("hash-object", "-t", "tree", "-w", "/dev/null")
         self.commit = self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit-tree", "-m", "snapshot", tree)
@@ -65,7 +66,7 @@ class IdleCheckoutTests(unittest.TestCase):
         self.checkout(SLOT[:-1] + "2", 5)
         self.assertEqual(self.clean(), [SLOT[:-1] + "2", "lane-recent"])
         self.assertEqual(self.result.returncode, 0, self.result.stderr)
-        self.assertIn("Removed 2 checkouts; 0 only partly.", self.result.stdout)
+        self.assertIn("Removed 2 checkouts; 0 could not be deleted completely.", self.result.stdout)
 
     def test_a_removed_checkout_can_be_created_again(self):
         path = self.checkout("lane", 30)
@@ -100,6 +101,7 @@ class IdleCheckoutTests(unittest.TestCase):
     def test_a_checkout_with_a_process_or_a_mount_stays(self):
         for name in ("directory", "mounted", "mount", "idle"):
             self.checkout(name, 30)
+        (self.process / "cwd").unlink()
         (self.process / "cwd").symlink_to(self.checkouts / "directory/bin")
         (self.base / "proc/124").mkdir()
         (self.process / "mountinfo").write_text(f"36 35 8:1 {self.checkouts}/mounted/bin /data rw - ext4 /dev/root rw\n")
@@ -125,11 +127,88 @@ class IdleCheckoutTests(unittest.TestCase):
         (self.checkouts / ".idle-left/checkout").mkdir(parents=True)
         self.assertEqual(self.clean(), [])
 
-    def test_a_failed_delete_is_reported_and_fails_the_service(self):
+    def test_a_checkout_that_was_moved_but_not_unregistered_can_be_created_again(self):
+        path = self.checkout("lane", 30)
+        (self.checkouts / ".idle-left").mkdir()
+        path.rename(self.checkouts / ".idle-left/checkout")
+        self.assertEqual(self.clean(), [])
+        self.checkout("lane", 0)
+
+    def test_the_registration_of_a_checkout_created_again_stays(self):
+        path = self.checkout("lane", 1)
+        (self.checkouts / ".idle-left/checkout").mkdir(parents=True)
+        (self.checkouts / ".idle-left/checkout/.git").write_text((path / ".git").read_text())
+        self.assertEqual(self.clean(), ["lane"])
+        self.assertTrue(self.git_directory(path).is_dir())
+
+    def test_a_read_only_directory_is_deleted(self):
+        path = self.checkout("lane", 30)
+        (path / "bin").chmod(0o500)
+        self.assertEqual(self.clean(), [])
+
+    def test_what_cannot_be_deleted_is_named_and_does_not_fail_the_service(self):
         self.checkout("lane", 30)
         self.clean(extra='rm() { [[ "$2" != */.idle-* ]] || return 1; command rm "$@"; }')
-        self.assertEqual(self.result.returncode, 1)
-        self.assertIn("Removed 1 checkouts; 1 only partly.", self.result.stdout)
+        self.assertEqual(self.result.returncode, 0, self.result.stderr)
+        self.assertRegex(self.result.stdout, r"\.idle-\w+: not everything in it can be deleted\nRemoved 1 checkouts; 1 could not")
+
+    def test_an_open_file_or_a_program_from_a_checkout_keeps_it(self):
+        for name in ("opened", "program", "inside", "idle"):
+            self.checkout(name, 30)
+        (self.process / "fd").mkdir()
+        (self.process / "fd/7").symlink_to(self.checkouts / "opened/bin/output.dll")
+        (self.process / "exe").symlink_to(self.checkouts / "program/bin/output.dll")
+        (self.process / "mountinfo").write_text(f"36 35 8:1 /data {self.checkouts}/inside/bin rw - ext4 /dev/root rw\n")
+        self.assertEqual(self.clean(), ["inside", "opened", "program"])
+
+    def test_an_unreadable_process_keeps_everything_and_fails(self):
+        self.checkout("lane", 30)
+        for case in ("closed", "empty"):
+            with self.subTest(case=case):
+                if case == "closed":
+                    (self.process / "fd").mkdir(mode=0)
+                else:
+                    (self.process / "fd").rmdir()
+                    (self.process / "cwd").unlink()
+                self.assertEqual(self.clean(), ["lane"])
+                self.assertEqual(self.result.returncode, 1)
+                self.assertIn("Not every process could be read", self.result.stderr)
+
+    def test_a_long_list_of_open_files_needs_no_temporary_file(self):
+        for name in ("opened", "idle"):
+            self.checkout(name, 30)
+        (self.process / "fd").mkdir()
+        for number in range(1500):
+            (self.process / f"fd/{number}").symlink_to(f"/a/long/path/to/some/file/that/a/process/of/this/host/has/open/right/now/{number}")
+        (self.process / "fd/z").symlink_to(self.checkouts / "opened/bin/output.dll")
+        self.assertEqual(self.clean(), ["opened"])
+        self.assertNotIn("<<", PROGRAM)
+
+    def test_the_documented_dry_run_has_the_restrictions_of_the_service(self):
+        service = re.search(r"checkouts\.service <<'SERVICE'\n(.*?)\nSERVICE", INSTALLER, re.S).group(1)
+        documented = (MODULE / "README.md").read_text()
+        command = documented[:documented.index("honua-idle-checkouts --dry-run")].rsplit("sudo systemd-run", 1)[1]
+        for line in service.splitlines():
+            if re.match(r"(NoNewPrivileges|ProtectSystem|ReadWritePaths|AmbientCapabilities|CapabilityBoundingSet|Private\w+)=", line):
+                self.assertIn(line, command)
+
+    def test_only_old_evictions_are_removed(self):
+        for name, hours in ((".evict-old-1", 25), (".evict-new-2", 23)):
+            (self.checkouts / name / "1").mkdir(parents=True)
+            os.utime(self.checkouts / name, (time.time() - hours * HOUR,) * 2)
+        self.assertEqual(self.clean(), [".evict-new-2"])
+
+    def test_the_lock_is_held_during_the_move(self):
+        self.checkout("lane", 30)
+        self.clean(extra=f'mv() {{ if (exec 8> "$checkouts/.markers.lock"; command flock -n 8); then touch "{self.base}/unlocked"; fi; command mv "$@"; }}')
+        self.assertIn("Removed 1 checkouts", self.result.stdout)
+        self.assertFalse((self.base / "unlocked").exists())
+
+    def test_each_sign_of_use_counts(self):
+        for name in ("directory", "HEAD", "index"):
+            path = self.checkout(name, 30)
+            os.utime(path if name == "directory" else self.git_directory(path) / name)
+        self.assertEqual(self.clean(), ["HEAD", "directory", "index"])
 
     def test_enabling_the_timer_starts_no_run(self):
         timer = re.search(r"checkouts\.timer <<'SERVICE'\n(.*?)\nSERVICE", INSTALLER, re.S).group(1)
