@@ -133,9 +133,9 @@ variable "heavy_runner_count" {
 }
 
 variable "heavy_runner_started_count" {
-  description = "Heavy runners that start by themselves, at boot, after a convergence and on a plain resume. The others are installed but disabled. Twelve is the measured limit of a host with 64 two-thread cores; raise it only on a host with a whole core per vCPU."
+  description = "Heavy runners that start by themselves, at boot, after a convergence and on a plain resume. The others are installed but disabled. A host whose cores run two threads starts at most sixteen."
   type        = number
-  default     = 12
+  default     = 20
   validation {
     condition     = var.heavy_runner_started_count >= 0 && var.heavy_runner_started_count <= 20 && floor(var.heavy_runner_started_count) == var.heavy_runner_started_count
     error_message = "heavy_runner_started_count must be an integer between 0 and 20."
@@ -143,7 +143,7 @@ variable "heavy_runner_started_count" {
 }
 
 variable "heavy_runner_cpu_quota_percent" {
-  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Twenty runners at the default are ceilings, not reservations. A host with 64 two-thread cores supports about twelve runners."
+  description = "CPU ceiling per heavy runner, including its Docker containers (100 = one vCPU). Twenty runners at the default are ceilings, not reservations. A host with 64 two-thread cores supports about sixteen runners."
   type        = number
   default     = 800
   validation {
@@ -175,15 +175,15 @@ variable "short_runner_count" {
 variable "trunk_full_runner_count" {
   description = "Ephemeral runners that take only honua-server's trunk full CI run (label and runner group honua-trunk-full), added only when gate_runner_enabled is true. Requires the runner group described in the README."
   type        = number
-  default     = 12
+  default     = 16
   validation {
-    condition     = var.trunk_full_runner_count >= 0 && var.trunk_full_runner_count <= 12 && floor(var.trunk_full_runner_count) == var.trunk_full_runner_count
-    error_message = "trunk_full_runner_count must be an integer between 0 and 12."
+    condition     = var.trunk_full_runner_count >= 0 && var.trunk_full_runner_count <= 16 && floor(var.trunk_full_runner_count) == var.trunk_full_runner_count
+    error_message = "trunk_full_runner_count must be an integer between 0 and 16."
   }
 }
 
 variable "trunk_full_runner_cpu_quota_percent" {
-  description = "CPU ceiling per trunk full-run runner, including its Docker containers (100 = one vCPU). The pool ceiling below binds first when all twelve are busy."
+  description = "CPU ceiling per trunk full-run runner, including its Docker containers (100 = one vCPU). The pool ceiling below binds first when all are busy."
   type        = number
   default     = 800
   validation {
@@ -203,7 +203,7 @@ variable "trunk_full_runner_memory_max_gib" {
 }
 
 variable "trunk_full_pool_cpu_quota_percent" {
-  description = "CPU ceiling for all trunk full-run runners together (100 = one vCPU). The default, 48 vCPUs, leaves 80 of a 128-vCPU host to lane builds and the other runners."
+  description = "CPU ceiling for all trunk full-run runners together (100 = one vCPU). The default, 48 vCPUs, leaves 80 of a 128-vCPU host, or 48 of a 96-core one, to lane builds and the other runners."
   type        = number
   default     = 4800
   validation {
@@ -290,5 +290,29 @@ variable "light_runner_heartbeat_parameter" {
   validation {
     condition     = can(regex("^/[A-Za-z0-9_./-]+$", var.light_runner_heartbeat_parameter))
     error_message = "Give an absolute SSM parameter name starting with /."
+  }
+}
+
+variable "large_host_memory_max_gib" {
+  description = "The same memory ceilings for a host with at least 350 GiB, such as m8a.24xlarge. Lane builds get room for twelve pre-pr runs at once: 12 x 10.2 GiB, 9 GiB for the shared compiler server and 21 GiB of headroom."
+  type = object({
+    user_slice      = number
+    lane_builds     = number
+    lane_containers = number
+    trunk_full_pool = number
+  })
+  default = {
+    user_slice      = 240
+    lane_builds     = 152
+    lane_containers = 32
+    trunk_full_pool = 66
+  }
+  validation {
+    condition     = var.large_host_memory_max_gib.user_slice + var.large_host_memory_max_gib.lane_containers + var.large_host_memory_max_gib.trunk_full_pool <= 338 && var.large_host_memory_max_gib.lane_builds < var.large_host_memory_max_gib.user_slice
+    error_message = "The limits must leave 12 of 350 GiB to the system, and the lane limit must be below the user slice's."
+  }
+  validation {
+    condition     = min(var.large_host_memory_max_gib.lane_builds, var.large_host_memory_max_gib.lane_containers, var.large_host_memory_max_gib.trunk_full_pool) >= 16
+    error_message = "Each limit must be at least 16 GiB."
   }
 }

@@ -67,6 +67,32 @@ class RunnerResourceTests(unittest.TestCase):
                                     env=dict(os.environ, gate_config=str(self.config)))
             self.assertEqual(result.stdout.split("\n")[:-1], expected)
 
+    def test_a_host_with_threaded_cores_starts_fewer_heavy_runners(self):
+        function = re.search(r"^start_fewer_heavy_runners_on_threaded_cores\(\) \{\n.*?^\}", INSTALLER.read_text(), re.M | re.S).group(0)
+        for threads, expected in ((4, [3, 9]), (8, [2, 3, 9])):
+            self.config.write_text(json.dumps({"disabled_runners": [3, 9], "disabled_runners_on_threaded_cores": [2, 3]}))
+            script = (f"set -euo pipefail\nnproc() {{ echo {threads}; }}\n"
+                      "lscpu() { echo '# comment'; for thread in 1 2; do printf '%s,0\\n' 0 1 2 3; done; }\n"
+                      f"{function}\nstart_fewer_heavy_runners_on_threaded_cores \"$gate_config\"")
+            subprocess.run(["/bin/bash", "-c", script], check=True, timeout=5, env=dict(os.environ, gate_config=str(self.config)))
+            self.assertEqual(json.loads(self.config.read_text())["disabled_runners"], expected)
+
+    def test_only_a_host_with_enough_memory_uses_the_large_limits(self):
+        source = INSTALLER.read_text()
+        function = re.search(r"^use_large_host_limits\(\) \{\n.*?^\}", source, re.M | re.S).group(0)
+        self.assertLess(source.index('use_large_host_limits "$gate_config.new"'), source.index('mv -f "$gate_config.new" "$gate_config"'))
+        small, large = {"memory": {"a": 1}, "trunk_full_pool": {"b": 1}}, {"memory": {"a": 2}, "trunk_full_pool": {"b": 2}}
+        meminfo = self.root / "meminfo"
+        for total_gib, extra, expected in ((247, True, small), (349, True, small), (350, True, large), (371, True, large), (371, False, small)):
+            meminfo.write_text(f"MemTotal: {total_gib * 1048576 + 5} kB\nMemFree: 1 kB\n")
+            self.config.write_text(json.dumps({**small, "kept": 7, "disabled_runners": [3], "disabled_runners_below_large_host": [9], **({"large_host": {"min_memory_gib": 350, **large}} if extra else {})}))
+            subprocess.run(["/bin/bash", "-c", f"set -euo pipefail\n{function}\nuse_large_host_limits \"$gate_config\""], check=True, timeout=5,
+                           env=dict(os.environ, gate_config=str(self.config), meminfo=str(meminfo)))
+            result = json.loads(self.config.read_text())
+            self.assertEqual({key: result[key] for key in small}, expected, total_gib)
+            self.assertEqual(result["kept"], 7)
+            self.assertEqual(result["disabled_runners"], [3] if expected is large else [3, 9])
+
     def test_pool_slices_have_their_limits_and_weight(self):
         pool = {"pool": "trunk-full", "memory_max_gib": 16, "cpu_quota_percent": 800}
         self.config.write_text(json.dumps({
@@ -76,7 +102,7 @@ class RunnerResourceTests(unittest.TestCase):
         source = INSTALLER.read_text()
         slice_name = re.search(r"runner_slice\(\) \{\n.*?\n\}", source, re.S).group(0)
         limits = source[source.index("limits='"):source.index('\nfor index in $(seq 1 "$(gate runner_count)")')]
-        limits = limits.replace("/etc/systemd/system", str(self.root)).replace("/etc/docker", str(self.root))
+        limits = limits.replace("/etc/systemd/system", str(self.root)).replace("/etc/docker", str(self.root)).replace("/run/sshd", str(self.root / "run")).replace("/usr/sbin/sshd", ":")
         loop_limits = re.search(r'  jq -r --argjson index "\$index" \\\n    "\.runners.*?50-gate-runner\.conf"\n', source, re.S).group(0)
         script = ('set -euo pipefail\ngate() { jq -r ".$1" "$gate_config"; }\ndocker() { :; }\nsystemctl() { echo "$*" >> "$ROOT/systemctl"; }\nid() { [[ "$2" == ubuntu ]] && echo 1000 || echo "100${2##*-}"; }\n' + slice_name + "\n" + limits +
                   '\nfor index in 1 2 3 4; do slice="$(runner_slice "$index")"; install -d "$ROOT/$slice.d"\n' +
@@ -98,6 +124,16 @@ class RunnerResourceTests(unittest.TestCase):
         self.assertEqual(json.loads((self.root / "daemon.json").read_text()), {"cgroup-parent": "lanedocker.slice"})
         self.assertEqual((self.root / "systemctl").read_text().splitlines(), ["restart docker", "daemon-reload", "restart ssh"])
         self.assertEqual((self.root / "ssh.service.d/50-build-host.conf").read_text(), "[Service]\nOOMScoreAdjust=700\n")
+
+    def test_ssh_restarts_only_for_a_new_setting_and_a_valid_configuration(self):
+        source = INSTALLER.read_text()
+        block = source[source.index("  ssh_setting="):source.index('\nfi\nfor index in $(seq 1 "$(gate runner_count)")')]
+        block = block.replace("/etc/systemd/system", str(self.root)).replace("/run/sshd", str(self.root / "run")).replace("/usr/sbin/sshd", "check_ssh")
+        for valid, expected in ((False, []), (True, ["daemon-reload", "restart ssh"]), (True, []), (False, [])):
+            calls = self.root / "calls"
+            calls.write_text("")
+            subprocess.run(["/bin/bash", "-c", f'set -euo pipefail\ncheck_ssh() {{ {str(valid).lower()}; }}\nsystemctl() {{ echo "$*" >> "{calls}"; }}\n{block}'], timeout=5)
+            self.assertEqual(calls.read_text().splitlines(), expected)
 
     def test_runner_and_its_docker_manager_join_the_same_slice(self):
         source = INSTALLER.read_text()

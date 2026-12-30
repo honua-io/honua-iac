@@ -175,16 +175,16 @@ resource "aws_autoscaling_group" "build" {
     instances_distribution {
       on_demand_base_capacity                  = 0
       on_demand_percentage_above_base_capacity = 0
-      spot_allocation_strategy                 = "price-capacity-optimized"
+      spot_allocation_strategy                 = "capacity-optimized-prioritized"
     }
     launch_template {
       launch_template_specification {
         launch_template_id = aws_launch_template.build.id
         version            = aws_launch_template.build.latest_version
       }
-      # The runner counts are measured on this type. The README lists candidates to benchmark.
+      # In order of preference. The runner counts are measured on both; the second one starts fewer heavy runners.
       dynamic "override" {
-        for_each = toset(["c6i.32xlarge"])
+        for_each = ["m8a.24xlarge", "c6i.32xlarge"]
         content { instance_type = override.value }
       }
     }

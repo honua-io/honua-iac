@@ -24,6 +24,29 @@ if [[ -f "$gate_config" ]] && systemctl is-active --quiet 'honua-gate-runner@*.s
   echo 'This configuration renumbers the runners: run "honua-quiet-window drain" first.' >&2
   exit 1
 fi
+# The configuration is made to fit this host before it replaces the live one. The group limits are set for the
+# smallest instance type, which also leaves the trunk runners above twelve down. A host with more memory has its
+# own limits and starts them all.
+use_large_host_limits() {
+  local config="$1" total_gib limits_for="the smallest type"
+  total_gib=$(( $(awk '/^MemTotal:/ {print $2}' "${meminfo:-/proc/meminfo}") / 1048576 ))
+  if jq -e --argjson total "$total_gib" '.large_host // empty | $total >= .min_memory_gib' "$config" > /dev/null; then
+    limits_for="a large host"
+    jq '. + (.large_host | {memory, trunk_full_pool})' "$config" > "$config.resolved"
+  else
+    jq '.disabled_runners = (.disabled_runners // []) + (.disabled_runners_below_large_host // [])' "$config" > "$config.resolved"
+  fi
+  mv -f "$config.resolved" "$config"
+  echo "This host has $total_gib GiB of memory and gets the limits for $limits_for."
+}
+# Two threads that share a core run at about half speed each, so such a host starts fewer heavy runners.
+start_fewer_heavy_runners_on_threaded_cores() {
+  local config="$1"
+  (( $(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l) < $(nproc --all) )) || return 0
+  jq '.disabled_runners = ((.disabled_runners // []) + .disabled_runners_on_threaded_cores | unique)' "$config" > "$config.resolved"
+  mv -f "$config.resolved" "$config"
+}
+(umask 077 && use_large_host_limits "$gate_config.new" && start_fewer_heavy_runners_on_threaded_cores "$gate_config.new")
 mv -f "$gate_config.new" "$gate_config"
 gate() { jq -r ".$1" "$gate_config"; }
 
@@ -730,11 +753,16 @@ if jq -e .memory "$gate_config" > /dev/null; then
   [[ -n "$(docker ps -q)" ]] || systemctl restart docker
   # When user.slice is full, the kernel ends the process with the highest score first. The Actions runner gives its
   # jobs 500, to which their memory adds up to 100. Lanes come in over SSH and inherit this one, so they go first.
-  install -d /etc/systemd/system/ssh.service.d
-  printf '[Service]\nOOMScoreAdjust=700\n' > /etc/systemd/system/ssh.service.d/50-build-host.conf
-  systemctl daemon-reload
-  # Open sessions survive the restart and keep their score until they end.
-  systemctl restart ssh
+  ssh_setting=/etc/systemd/system/ssh.service.d/50-build-host.conf
+  if ! grep -qsx OOMScoreAdjust=700 "$ssh_setting"; then
+    # SSH is the only way into this host: a bad configuration must not stop the listener.
+    install -d /run/sshd "${ssh_setting%/*}"
+    /usr/sbin/sshd -t
+    printf '[Service]\nOOMScoreAdjust=700\n' > "$ssh_setting"
+    systemctl daemon-reload
+    # Open sessions survive the restart and keep their score until they end.
+    systemctl restart ssh
+  fi
 fi
 for index in $(seq 1 "$(gate runner_count)"); do
   user="gate-runner-${index}"

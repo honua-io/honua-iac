@@ -38,12 +38,12 @@ run "spot_host_that_stops_itself" {
     error_message = "The group must support zero or one build host."
   }
   assert {
-    condition     = one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_percentage_above_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).spot_allocation_strategy == "price-capacity-optimized"
-    error_message = "Only price-capacity-optimized Spot capacity is allowed."
+    condition     = one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_percentage_above_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).spot_allocation_strategy == "capacity-optimized-prioritized"
+    error_message = "Only Spot capacity in the order of the listed types is allowed."
   }
   assert {
-    condition     = toset([for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type]) == toset(["c6i.32xlarge"])
-    error_message = "A replacement must be the type the runner counts were measured on."
+    condition     = [for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type] == ["m8a.24xlarge", "c6i.32xlarge"]
+    error_message = "A replacement must be one of the two measured types, with the whole-core type preferred."
   }
   assert {
     condition     = length(aws_subnet.build) == 3 && toset([for subnet in aws_subnet.build : subnet.availability_zone]) == toset(data.aws_availability_zones.build.names) && toset(aws_autoscaling_group.build.vpc_zone_identifier) == toset([for subnet in aws_subnet.build : subnet.id])
@@ -247,11 +247,11 @@ run "heavy_runners_follow_the_gate_runners" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 43 && [for runner in local.build_host_runners : runner.pool] == concat(["gate", "gate", "gate"], [for _ in range(20) : "heavy"], [for _ in range(12) : "trunk-full"], [for _ in range(8) : "short"])
-    error_message = "Runner N is element N-1: the PR Gate runners first, then the heavy, trunk full-run and short-job runners."
+    condition     = local.gate_runner_host_config.runner_count == 47 && [for runner in local.build_host_runners : runner.pool] == concat(["gate", "gate", "gate"], [for _ in range(20) : "heavy"], [for _ in range(12) : "trunk-full"], [for _ in range(8) : "short"], [for _ in range(4) : "trunk-full"])
+    error_message = "Runner N is element N-1: the PR Gate runners first, then the heavy, twelve trunk full-run, the short-job and the other trunk full-run runners."
   }
   assert {
-    condition     = alltrue([for runner in local.build_host_runners : runner.group == "honua-heavy" && contains(runner.labels, "honua-heavy") && !contains(runner.labels, "honua-build") && runner.cpu_quota_percent == 800 && runner.memory_max_gib == 16 if runner.pool == "heavy"])
+    condition     = alltrue([for runner in local.build_host_runners : runner.group == "honua-heavy" && contains(runner.labels, "honua-heavy") && runner.cpu_quota_percent == 800 && runner.memory_max_gib == 16 if runner.pool == "heavy"])
     error_message = "Heavy runners join only the honua-heavy group and label with eight vCPUs and 16 GiB each."
   }
   assert {
@@ -260,13 +260,43 @@ run "heavy_runners_follow_the_gate_runners" {
   }
 }
 
-run "twelve_heavy_runners_start_by_default" {
+run "all_heavy_runners_start_unless_cores_are_threaded" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = local.gate_runner_host_config.disabled_runners == [for number in range(16, 24) : number]
-    error_message = "Heavy runners 13 to 20, numbered 16 to 23, must be installed but disabled."
+    condition     = local.gate_runner_host_config.disabled_runners_below_large_host == [44, 45, 46, 47]
+    error_message = "A host below 350 GiB must start only twelve trunk full-run runners."
   }
+  assert {
+    condition     = length(local.gate_runner_host_config.disabled_runners) == 0 && local.gate_runner_host_config.disabled_runners_on_threaded_cores == [for number in range(20, 24) : number]
+    error_message = "A host with threaded cores must leave heavy runners 17 to 20, numbered 20 to 23, disabled; the preferred type starts all."
+  }
+  assert {
+    condition     = [for index, runner in local.build_host_runners : index + 1 if contains(runner.labels, "honua-build")] == concat([1, 2, 3], range(16, 24))
+    error_message = "PR Gate builds may run on the gate runners and on heavy runners from the thirteenth on only."
+  }
+}
+
+run "a_large_host_has_its_own_memory_limits" {
+  command = apply
+  variables { gate_runner_enabled = true }
+  assert {
+    condition = local.gate_runner_host_config.large_host == {
+      min_memory_gib  = 350
+      trunk_full_pool = { cpu_quota_percent = 4800, memory_max_gib = 66 }
+      memory          = { user_slice_gib = 240, lane_sessions_gib = 152, lane_containers_gib = 32 }
+    }
+    error_message = "A host with 350 GiB must have room for twelve pre-pr runs and leave 12 GiB to the system."
+  }
+}
+
+run "large_host_limits_must_fit_the_host" {
+  command = plan
+  variables {
+    gate_runner_enabled       = true
+    large_host_memory_max_gib = { user_slice = 241, lane_builds = 152, lane_containers = 32, trunk_full_pool = 66 }
+  }
+  expect_failures = [var.large_host_memory_max_gib]
 }
 
 run "every_heavy_runner_can_start" {
@@ -285,8 +315,8 @@ run "trunk_full_runners_have_their_own_pool" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = length([for runner in local.build_host_runners : runner if runner.pool == "trunk-full"]) == 12 && alltrue([for runner in local.build_host_runners : runner.group == "honua-trunk-full" && runner.labels == ["honua-trunk-full"] if runner.pool == "trunk-full"])
-    error_message = "Twelve trunk full-run runners must join only their own group, with their own label and nothing generic that another job could match."
+    condition     = length([for runner in local.build_host_runners : runner if runner.pool == "trunk-full"]) == 16 && alltrue([for runner in local.build_host_runners : runner.group == "honua-trunk-full" && runner.labels == ["honua-trunk-full"] if runner.pool == "trunk-full"])
+    error_message = "Sixteen trunk full-run runners must join only their own group, with their own label and nothing generic that another job could match."
   }
   assert {
     condition     = alltrue([for runner in local.build_host_runners : !contains(runner.labels, "honua-trunk-full") && runner.group != "honua-trunk-full" if runner.pool != "trunk-full"])
@@ -312,16 +342,16 @@ run "trunk_full_runners_can_be_turned_off" {
 
 run "reject_more_trunk_full_runners_than_port_ranges" {
   command = plan
-  variables { trunk_full_runner_count = 13 }
+  variables { trunk_full_runner_count = 17 }
   expect_failures = [var.trunk_full_runner_count]
 }
 
-run "short_job_runners_are_numbered_last_and_take_only_short_jobs" {
+run "short_job_runners_keep_their_numbers_and_take_only_short_jobs" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
     condition     = [for runner in slice(local.build_host_runners, 35, 43) : runner.pool] == [for _ in range(8) : "short"]
-    error_message = "Short-job runners must follow every other pool, so a live convergence renumbers nothing."
+    error_message = "Short-job runners must keep numbers 36 to 43, so a live convergence renumbers nothing."
   }
   assert {
     condition     = alltrue([for runner in local.build_host_runners : runner.labels == ["honua-short"] && runner.group == "honua-heavy" && runner.cpu_quota_percent == 400 && runner.memory_max_gib == 8 if runner.pool == "short"])
@@ -340,7 +370,7 @@ run "short_job_runners_can_be_turned_off" {
     short_runner_count  = 0
   }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 35 && !contains([for runner in local.build_host_runners : runner.pool], "short")
+    condition     = local.gate_runner_host_config.runner_count == 39 && !contains([for runner in local.build_host_runners : runner.pool], "short")
     error_message = "A count of zero must leave the other pools as they are."
   }
 }
