@@ -116,7 +116,8 @@ locals {
   installers = join("\n", [
     local.bootstrap_scripts["install-nuget-fallback.sh"],
     local.bootstrap_scripts["install-managed-artifact-store.sh"],
-    local.bootstrap_scripts["install-quiet-window.sh"]
+    local.bootstrap_scripts["install-quiet-window.sh"],
+    local.bootstrap_scripts["install-lane-temp-cleanup.sh"]
   ])
   installers_parameter = "/${local.name}/gate-runner/installers-${substr(sha256(local.installers), 0, 16)}"
   github_oidc_host     = "token.actions.githubusercontent.com"
