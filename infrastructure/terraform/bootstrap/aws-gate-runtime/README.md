@@ -1105,7 +1105,8 @@ has that container; the published template has none. The rights are in
   created with tags. If it is an ARN, the creation fails, and that one ARN type
   has to be added.
 - No condition limits how many nodes an activation allows or how long it lives.
-  The agent script asks for one node and 10 minutes.
+  The agent script asks for one node and 10 minutes. Planned in
+  honua-io/honua-release#2141: the case refuses to start if an activation is wider.
 - `HonuaGateFaultAgent` is what the agent acts as once registered. It reports
   itself, receives commands, deletes its activation and deregisters gate nodes.
   It opens no session and reads no parameter, secret or object, and Terraform
@@ -1131,9 +1132,11 @@ has that container; the published template has none. The rights are in
   -replace=aws_cognito_user_pool_client.hard_kill`, update the client ID that the
   gate passes, and call the callback function.
 - `HonuaGateRunsItself`, which runs the case, and `HonuaGateLeftoverList` may list
-  managed nodes and activations: the case fails if its registration is still there
-  at the end, and one that outlives its stack is found later. Nothing removes such
-  a registration by itself: an operator has to deregister the node.
+  managed nodes and activations. Planned in honua-io/honua-release#2141 and
+  honua-io/honua-release#2150, and not there yet: the case fails if its registration
+  is still there at the end, and the leftover report lists one that outlives its
+  stack. Nothing removes such a registration by itself: an operator has to
+  deregister the node.
 
 What AWS cannot limit, so it holds for the whole account:
 
