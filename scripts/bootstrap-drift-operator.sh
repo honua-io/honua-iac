@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Drift plan for the operator-applied bootstrap roots (drift-roots.json entries with "operator").
-# Their inputs are SSM SecureStrings and their plans read EC2, CloudTrail, Config and SSM, which
+# Their inputs are SSM SecureStrings, or the defaults of the root, and their plans read EC2, CloudTrail, Config and SSM, which
 # the nightly CI role cannot, so this runs with the operator's AWS credentials from a trunk checkout.
 #
 # Read-only: `terraform plan -lock=false`, a private TF_DATA_DIR, tfvars in a mode-700 temp dir.
@@ -34,6 +34,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# A failure inside the process substitution below would go unnoticed and look like "no roots, no drift".
+manifest --check >/dev/null
 mapfile -t roots < <(manifest --operator-roots)
 
 result=0
@@ -42,13 +44,13 @@ echo "Operator drift plan $(date -u +%Y-%m-%dT%H:%MZ), trunk \`$(git -C "$repo" 
 for root in "${roots[@]}"; do
   dir="$repo/infrastructure/terraform/bootstrap/$root"
   operator="$(manifest --get "$root" operator)"
-  parameter="$(jq -r .tfvars_parameter <<<"$operator")"
+  parameter="$(jq -r '.tfvars_parameter // empty' <<<"$operator")"
   region="$(jq -r .region <<<"$operator")"
   if [[ ! -f "$dir/backend.tf" ]]; then
     cp "$dir/backend.tf.example" "$dir/backend.tf"
     activated_backends+=("$dir/backend.tf")
   fi
-  # The bucket and key come from -backend-config; a placeholder access role (aws-gate-runtime) does not.
+  # The bucket and key come from -backend-config; a placeholder access role does not.
   if grep -Eq 'role_arn *= *"REPLACE_WITH_' "$dir/backend.tf"; then
     echo "bootstrap/$root: needs the private backend.tf with its backend access role" >&2
     printf '\n### bootstrap/%s: plan not run (needs the private backend.tf)\n' "$root" >> "$body"
@@ -56,12 +58,26 @@ for root in "${roots[@]}"; do
     continue
   fi
 
-  aws ssm get-parameter --region "$region" --name "$parameter" --with-decryption \
-    --query Parameter.Value --output text > "$work/$root.raw"
-  # Terraform picks the tfvars syntax from the file name: a JSON object (aws-gate-runtime) needs .tfvars.json.
-  tfvars="$work/$root.tfvars"
-  if jq -e 'type == "object"' "$work/$root.raw" >/dev/null 2>&1; then tfvars="$tfvars.json"; fi
-  mv "$work/$root.raw" "$tfvars"
+  # With -backend-config, Terraform ignores an assume_role block instead of refusing it.
+  if grep -Eq '^[[:space:]]*assume_role[[:space:]]*\{' "$dir/backend.tf"; then
+    echo "bootstrap/$root: backend.tf must set assume_role as an argument: assume_role = { ... }" >&2
+    printf '\n### bootstrap/%s: plan not run (backend.tf uses the assume_role block form)\n' "$root" >> "$body"
+    result=1
+    continue
+  fi
+
+  inputs=()
+  if [[ -n "$parameter" ]]; then
+    aws ssm get-parameter --region "$region" --name "$parameter" --with-decryption \
+      --query Parameter.Value --output text > "$work/$root.raw"
+    # Terraform picks the tfvars syntax from the file name: a JSON object (aws-gate-runtime) needs .tfvars.json.
+    tfvars="$work/$root.tfvars"
+    if jq -e 'type == "object"' "$work/$root.raw" >/dev/null 2>&1; then tfvars="$tfvars.json"; fi
+    mv "$work/$root.raw" "$tfvars"
+    inputs=(-var-file="$tfvars")
+  fi
+  # Public values the live root was applied with, where they differ from the variable defaults.
+  mapfile -t live_vars < <(jq -r '.vars // {} | to_entries[] | "-var=\(.key)=\(.value)"' <<<"$operator")
   export TF_DATA_DIR="$work/$root.terraform"
   if ! "$terraform" -chdir="$dir" init -input=false -no-color -reconfigure \
       -backend-config="bucket=$state_bucket" \
@@ -73,7 +89,7 @@ for root in "${roots[@]}"; do
   fi
   set +e
   "$terraform" -chdir="$dir" plan -input=false -no-color -lock=false -detailed-exitcode \
-    -var-file="$tfvars" -out="$work/$root.tfplan" >"$work/$root.plan" 2>&1
+    "${inputs[@]}" "${live_vars[@]}" -out="$work/$root.tfplan" >"$work/$root.plan" 2>&1
   code=$?
   set -e
   case "$code" in

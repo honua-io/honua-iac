@@ -470,6 +470,9 @@ group=honua-lane-build-host   # and: export AWS_REGION=<region>
 3. **Empty the host.** Copy off what is needed: the disk goes, with lane checkouts, uncollected results, package caches and lab data.
    Pause the batch queue and stop `remote-run` in the lanes. Wait for trunk full runs and PR Gate runs to end, then run
    `sudo honua-quiet-window drain` until `/run/honua-quiet-window` shows `busy=0`.
+   **Then list the PR Gate runs that are still unfinished**, for step 8. Their remaining shards need test files that earlier jobs
+   built and left on the old disk; without these a shard builds them itself and can run into its time limit:
+   `gh run list -R honua-io/honua-server --workflow pr-gate.yml --status in_progress --limit 100`, and the same with `--status queued`.
 4. **Suspend launches, then end the old host** and wait until it is gone:
 
    ```bash
@@ -509,6 +512,9 @@ group=honua-lane-build-host   # and: export AWS_REGION=<region>
    and `jq .disabled_runners /etc/honua-gate-runner.json`.
 8. **Canary.** `sudo honua-quiet-window resume 4` starts one heavy runner. When its first job has passed,
    `sudo honua-quiet-window resume` starts the others. Then lift the pause of the batch queue, at eight runs at once.
+   Wait until every run listed in step 3 has ended; one failed 40 minutes after its first job on the new host.
+   Then rerun each one that failed in `Build missing managed test outputs`, with all its jobs:
+   `gh run rerun <run id> -R honua-io/honua-server`. `--failed` is not enough, because it does not build the files again.
 
 **Rollback.** Changing the order of the types is not enough, because it is only a preference. Revert the change, which leaves the old type
 as the only one, apply, and repeat steps 3 to 8 with it. A fault that only concerns limits or runner counts needs a convergence, not a replacement.

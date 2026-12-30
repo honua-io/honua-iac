@@ -127,6 +127,7 @@ run "list_role_only_reads" {
             "cloudtrail:DescribeTrails",
             "config:DescribeConfigurationRecorders",
             "config:DescribeDeliveryChannels",
+            "guardduty:ListDetectors",
             "tag:GetResources"
           ]
         },
