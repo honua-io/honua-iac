@@ -14,6 +14,10 @@ locals {
 
   lane_recovery_statements = [
     {
+      # CancelUpdateStack takes no cloudformation:RoleArn condition; the rollback keeps the role of the update.
+      Sid = "CancelGateUpdate", Effect = "Allow", Action = "cloudformation:CancelUpdateStack", Resource = local.stack_arn
+    },
+    {
       # The deletes below match names, not tags. A repeated teardown meets resources that are already gone and have no
       # tags; a tag condition would answer those with AccessDenied instead of not found, and the teardown would fail.
       Sid      = "DeleteRetainedTrail", Effect = "Allow", Action = "cloudtrail:DeleteTrail"
@@ -56,7 +60,11 @@ locals {
       Sid = "ManageDrillSnapshot", Effect = "Allow", Action = ["rds:CreateDBSnapshot", "rds:DeleteDBSnapshot"], Resource = local.drill_snapshot_arn
     },
     {
-      # A gate database copies its tags to its snapshots.
+      # A gate database copies its tags to its snapshots, and RDS checks that as a call of the lane. AWS does not say
+      # whether it then sends the tags as request tags, so only the name fences this.
+      Sid = "TagDrillSnapshot", Effect = "Allow", Action = "rds:AddTagsToResource", Resource = local.drill_snapshot_arn
+    },
+    {
       Sid       = "RestoreDrillSnapshot", Effect = "Allow", Action = local.snapshot_restore_action, Resource = local.drill_snapshot_arn
       Condition = { StringEquals = { "aws:ResourceTag/HonuaGate" = "true" } }
     },
@@ -105,19 +113,22 @@ locals {
       "cloudtrail:DeleteTrail", "s3:ListBucketVersions", "s3:DeleteBucket", "s3:DeleteObject", "s3:DeleteObjectVersion",
       # Create, Describe, Execute and DeleteChangeSet; the lane's own policy leaves the last one out.
       "cloudformation:*ChangeSet",
-      "rds:DescribeDBSnapshots", "rds:DescribeDBInstances", "rds:CreateDBSnapshot", "rds:DeleteDBSnapshot",
-      local.snapshot_restore_action, "rds:DeleteDBInstance", "kms:DescribeKey", "kms:CreateGrant"
+      # Exactly CancelUpdateStack, and below exactly CreateDBSnapshot and DeleteDBSnapshot, shortened for the quota.
+      "cloudformation:CancelUp*",
+      "rds:DescribeDBSnapshots", "rds:DescribeDBInstances", "rds:*teDBSnapshot", "rds:AddTagsToResource",
+      local.snapshot_restore_action, "rds:DeleteDBInstance", "kms:DescribeKey", "kms:CreateGrant",
+      "kms:ListResourceTags", "cloudfront:GetVpcOrigin", "cloudfront:ListTagsForResource"
     ]
     Resource = [
       local.protection_trail_arn, local.protection_trail_bucket_arn, local.stack_arn,
       "arn:aws:rds:us-east-1:${var.member_account_id}:*:honua-gate-*",
       "arn:aws:rds:us-east-1:${var.member_account_id}:?g:default*",
-      "arn:aws:kms:us-east-1:${var.member_account_id}:key/*"
+      "arn:aws:kms:us-east-1:${var.member_account_id}:key/*", "arn:aws:cloudfront::${var.member_account_id}:vpcorigin/*"
     ]
   }
-  # The ceiling covers ListGateSnapshots. DenyOtherSecretReads stays in the lane's own policy, where it is just as
+  # The ceiling covers the three grants. DenyOtherSecretReads stays in the lane's own policy, where it is just as
   # final; the boundary allows reading no other secret value, so repeating the deny there would only spend quota.
-  lane_boundary_omits = ["ListGateSnapshots", "DenyOtherSecretReads"]
+  lane_boundary_omits = ["ListGateSnapshots", "InspectKeyOwnership", "InspectVpcOrigins", "DenyOtherSecretReads"]
   lane_boundary_policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat(

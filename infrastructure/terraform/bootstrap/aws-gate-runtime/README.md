@@ -969,6 +969,9 @@ Its trust policy pins `aud` (`sts.amazonaws.com`), `sub`
 and `honua-io/honua-release/.github/workflows/live-failure-suite.yml@refs/heads/trunk`)
 with `StringEquals`.
 
+It may read log events (`logs:FilterLogEvents`) only in `/honua/honua-gate-*/*/server`, the
+server log groups of gate stacks, for the evidence of the live failure suite.
+
 Every mutating permission (CloudFormation change-set updates, ECS task stops,
 RDS stop/start, CloudWatch alarm state changes, AWS FIS experiment start/stop
 and tagging, and reading and deleting messages from the producer's own
@@ -1083,8 +1086,10 @@ It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
 | `cloudtrail:DeleteTrail` | `trail/honua-protection-*`, unless another stack owns the trail | `reap_gate_stacks.py`: a customer-package stack keeps its trail |
 | `s3:ListBucketVersions`, `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:DeleteBucket` | `honua-gate-*-protectiontrail*` | the same teardown, for the trail's bucket |
 | `cloudformation:CreateChangeSet`, `DescribeChangeSet`, `ExecuteChangeSet` | gate stacks; change sets named `upgrade-` or `rollback-` plus eight characters | `cfn_upgrade_dr_aws.py`, the image upgrade and its reversal |
+| `cloudformation:CancelUpdateStack` | gate stacks, by name; the action takes no service-role condition | a teardown that meets a hanging update |
 | `rds:DescribeDBInstances` | `db:honua-gate-*` | the drill's checks and waiters |
 | `rds:CreateDBSnapshot`, `rds:RestoreDBInstanceFromDBSnapshot` | from a gate-tagged database or snapshot to `*-snap-????????` and `*-rst-????????` names | the drill's restore |
+| `rds:AddTagsToResource` | `snapshot:honua-gate-*-snap-????????` | the drill's snapshot: a gate database copies its tags to it |
 | `rds:DeleteDBInstance`, `rds:DeleteDBSnapshot` | only those two name patterns | the drill and `gate_restored_databases.py` |
 | `kms:CreateGrant` | gate-tagged keys, only through RDS | encrypted snapshots and restores |
 | `kms:DescribeKey` | every key in the account | the same, and the check of what a deleted stack left |
