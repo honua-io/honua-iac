@@ -34,6 +34,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# A failure inside the process substitution below would go unnoticed and look like "no roots, no drift".
+manifest --check >/dev/null
 mapfile -t roots < <(manifest --operator-roots)
 
 result=0

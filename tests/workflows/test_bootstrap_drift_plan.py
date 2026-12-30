@@ -200,6 +200,28 @@ class RootCoverage(unittest.TestCase):
                 manifest['roots']['aws-a'] = {**entry, **broken}
                 self.assertTrue(roots.problems(manifest, base), broken)
 
+    def test_operator_vars_are_plain_values_of_declared_variables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / 'aws-a').mkdir()
+            (base / 'aws-a' / 'variables.tf').write_text('variable "clean_up" {\n  type = bool\n}\n')
+
+            def problems(values):
+                operator = {'tfvars_parameter': '/honua/a/tfvars', 'region': 'eu-north-1', 'vars': values}
+                entry = {'applied': True, 'state_key': 'bootstrap/aws-a/terraform.tfstate', 'operator': operator}
+                return roots.problems({'state_key_prefix': 'bootstrap/', 'roots': {'aws-a': entry}}, base)
+
+            for accepted in ({}, *({'clean_up': value} for value in (False, True, 3, 0.5, 'one line', ''))):
+                self.assertEqual([], problems(accepted), accepted)
+            for refused in ('-destroy', ['-destroy'], None, {'undeclared': 1}, {'clean_up\n-destroy': 1},
+                            *({'clean_up': value} for value in (
+                                'x\n-refresh-only', 'x\r-refresh-only', None, ['x'], {'x': 1}))):
+                self.assertTrue(problems(refused), refused)
+
+    def test_the_operator_script_stops_on_a_refused_manifest_instead_of_reporting_no_drift(self):
+        script = (ROOT / 'scripts' / 'bootstrap-drift-operator.sh').read_text()
+        self.assertLess(script.index('\nmanifest --check'), script.index('manifest --operator-roots'))
+
     def test_gate_runtime_is_an_applied_operator_root(self):
         entry = roots.load_manifest()['roots']['aws-gate-runtime']
         self.assertTrue(entry['applied'])
