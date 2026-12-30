@@ -161,6 +161,7 @@ jobs:
             "infrastructure/terraform/bootstrap/aws-build-host"
             "infrastructure/terraform/bootstrap/aws-lane-host"
             "infrastructure/terraform/bootstrap/aws-ci-events"
+            "infrastructure/terraform/bootstrap/aws-ci-on-demand-runners"
             "infrastructure/terraform/bootstrap/aws-gate-account"
             "infrastructure/terraform/bootstrap/aws-gate-runtime"
             "infrastructure/terraform/bootstrap/aws-audit"
@@ -359,6 +360,7 @@ jobs:
           sudo env HONUA_SYSTEMD_CGROUP_TEST=1 python3 -m unittest discover -s infrastructure/terraform/bootstrap/aws-build-host/tests -p test_lane_temp_cleanup.py -v
           terraform -chdir=infrastructure/terraform/bootstrap/aws-lane-host test -no-color
           terraform -chdir=infrastructure/terraform/bootstrap/aws-ci-events test -no-color
+          terraform -chdir=infrastructure/terraform/bootstrap/aws-ci-on-demand-runners test -no-color
           python3 -m unittest discover -s infrastructure/terraform/bootstrap/aws-ci-events/lambda -p 'test_*.py'
           terraform -chdir=infrastructure/terraform/components/operator-host-access test -no-color
           terraform -chdir=infrastructure/terraform/modules/aws-managed-key-custody test -no-color
