@@ -247,5 +247,22 @@ class PlanReport(unittest.TestCase):
         self.assertNotIn('new-value', text)
 
 
+class BackendExamples(unittest.TestCase):
+    BOOTSTRAP = ROOT / 'infrastructure' / 'terraform' / 'bootstrap'
+
+    def test_assume_role_is_an_argument_because_the_s3_backend_refuses_a_block(self):
+        for example in self.BOOTSTRAP.glob('*/backend.tf.example'):
+            with self.subTest(root=example.parent.name):
+                self.assertNotRegex(example.read_text(), r'assume_role\s*\{')
+
+    def test_the_operator_drift_plan_can_use_the_example_of_every_operator_root(self):
+        operator_roots = [name for name, root in json.loads((self.BOOTSTRAP / 'drift-roots.json').read_text())['roots'].items()
+                          if 'operator' in root]
+        self.assertIn('aws-gate-runtime', operator_roots)
+        for name in operator_roots:
+            with self.subTest(root=name):
+                self.assertNotIn('role_arn = "REPLACE_WITH_', (self.BOOTSTRAP / name / 'backend.tf.example').read_text())
+
+
 if __name__ == '__main__':
     unittest.main()

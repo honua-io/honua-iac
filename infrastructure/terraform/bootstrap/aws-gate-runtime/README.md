@@ -27,14 +27,15 @@ fields (actual identifiers and recipient stay out of repository text):
 | `budget_alert_email` | Recipient for actual-cost alerts |
 
 The loader's bootstrap identity needs SSM GetParameter, KMS Decrypt if applicable,
-and access to the separate encrypted backend. The lane identity gets neither.
+and access to the separate encrypted backend, directly or through a role that
+`backend.tf` names. The lane identity gets neither.
 From this directory, main runs:
 
 ```bash
 umask 077
 python3 ../aws-gate-tools/gate_tools.py load-config "$GATE_RUNTIME_PARAMETER" terraform.tfvars.json
 cp backend.tf.example backend.tf
-# Edit the private backend copy: existing bucket, access role and a dedicated state key.
+# Edit the private backend copy: existing bucket; add assume_role only if you reach it through a separate role.
 terraform init
 terraform fmt -check
 terraform validate
@@ -45,7 +46,8 @@ terraform apply gate.tfplan
 
 This root is recorded applied as an operator root in `../drift-roots.json`: the nightly drift plan
 only checks that its state exists, and `scripts/bootstrap-drift-operator.sh` plans it with operator
-credentials, the SSM input above and the private `backend.tf`.
+credentials and the SSM input above. It fills in the state bucket and key itself, so it needs a private
+`backend.tf` only if the operator reaches the bucket through a separate role.
 Use the sensitive outputs privately for the lane assume-role target,
 CloudFormation RoleARN and template permissions boundary, as described above.
 No apply is performed by this change.
