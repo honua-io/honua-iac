@@ -43,7 +43,7 @@ run "second_boundary_is_the_shared_one_without_batch_and_with_the_agent_rights" 
       )).Statement,
       [
         {
-          Effect = "Allow", Action = "iam:PassRole"
+          Effect    = "Allow", Action = "iam:PassRole"
           Resource  = "arn:aws:iam::000000000002:role/HonuaGateFaultAgent"
           Condition = { StringEquals = { "iam:PassedToService" = "ssm.amazonaws.com" } }
         },
@@ -163,7 +163,7 @@ run "kill_command_reaches_gate_tasks_only" {
     condition = [
       for stack in ["honua-gate-42", "honua-dogfood", "honua-r11", "honua-gate", ""] : alltrue([
         for pattern, value in {
-          "honua-gate-*"                                                           = stack
+          "honua-gate-*"                                                     = stack
           "arn:aws:ecs:us-east-1:000000000002:task/honua-gate-*-Cluster-*/*" = "arn:aws:ecs:us-east-1:000000000002:task/${stack}-Cluster-a/b"
         } : contains(values(local.fis_kill_statements[1].Condition.StringLike), pattern) && can(regex("^${replace(pattern, "*", ".*")}$", value))
       ])
