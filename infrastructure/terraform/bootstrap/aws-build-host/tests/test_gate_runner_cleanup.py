@@ -29,6 +29,26 @@ class CleanupContractTests(unittest.TestCase):
         self.assertNotRegex(body, r"\b(?:pkill|killall)\b")
         self.assertNotIn('systemctl stop "user-${uid}.slice"', body)
 
+    def test_temporary_search_removes_the_jobs_files_and_skips_directories_of_others(self):
+        # An unprivileged test cannot create files of another account, so the name "job" stands for the owner.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for path in ("job/other/deep", "job-file/x", "shared/job/x", "shared/other", "lane/job", "lane/other"):
+                (root / path).mkdir(parents=True)
+                (root / path / "file").touch()
+            (root / "shared").chmod(0o1777)
+            (root / "job-link").symlink_to(root / "lane")
+            body = cleanup_function().replace("/tmp /var/tmp /dev/shm", f'"{root}"').replace('-user "$user"', '-name "job*"')
+            subprocess.run(["bash", "-euo", "pipefail", "-c", f"""
+index=1 user=fixture
+systemctl() {{ :; }}
+grep() {{ echo fixture:4000000000:1; }}
+{body}
+end_previous_job"""], check=True, timeout=30)
+            left = sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file())
+            self.assertEqual(left, ["lane/job/file", "lane/other/file", "shared/other/file"])
+            self.assertFalse((root / "job-link").is_symlink())
+
     def test_user_manager_stays_outside_logind(self):
         source = INSTALLER.read_text()
         unit = unit_body(source, "honua-gate-user@.service")

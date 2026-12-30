@@ -286,8 +286,12 @@ end_previous_job() {
   # The runner unit kills its job cgroup; this stops only its rootless Docker cgroup.
   systemctl stop "honua-gate-user@${index}.service"
   IFS=: read -r _ sub_start sub_count < <(grep "^${user}:" /etc/subuid)
-  find /tmp /var/tmp /dev/shm -xdev -mindepth 1 \( -user "$user" -o \
-    \( -uid "+$((sub_start - 1))" -uid "-$((sub_start + sub_count))" \) \) -delete 2>/dev/null || true
+  # A job can create files only at the top, in its own directories or in world-writable ones. Entering the
+  # directories of others took longer than the unit's stop timeout once lanes had left a million files here.
+  find /tmp /var/tmp /dev/shm -xdev -mindepth 1 \( \( -user "$user" -o \
+    \( -uid "+$((sub_start - 1))" -uid "-$((sub_start + sub_count))" \) \) \
+    -prune -execdir rm -rf --one-file-system -- {} + \) -o \
+    \( -type d ! -perm -0002 -prune \) 2>/dev/null || true
 }
 
 free_gib() { df -BG --output=avail / | tail -1 | tr -dc 0-9; }

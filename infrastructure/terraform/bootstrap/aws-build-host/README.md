@@ -311,6 +311,8 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
 - **Temporary files.** Each job exports `TMPDIR` inside its private home. Fixed-name
   test directories therefore cannot inherit another runner account’s ownership.
   The temporary root is reset with that home after every job.
+  Files that a job still leaves in `/tmp`, `/var/tmp` or `/dev/shm` are removed too. The search enters only
+  directories where the account can create files, so its time does not grow with what lanes leave there.
 - **Workspace cleanup.** When a job ends, the service stops the account's rootless
   Docker and empties its home, including `runner/_work`, images and volumes. The
   next start restores the pristine home before registering again.
