@@ -9,7 +9,10 @@ variable "nat_gateways_per_availability_zone" {
   type        = number
   default     = 10
   validation {
-    condition     = var.nat_gateways_per_availability_zone > 5 && var.nat_gateways_per_availability_zone <= 20
-    error_message = "nat_gateways_per_availability_zone must be above the AWS default of 5 and at most 20."
+    condition = (
+      var.nat_gateways_per_availability_zone > 5 && var.nat_gateways_per_availability_zone <= 20 &&
+      floor(var.nat_gateways_per_availability_zone) == var.nat_gateways_per_availability_zone
+    )
+    error_message = "nat_gateways_per_availability_zone must be a whole number above the AWS default of 5 and at most 20."
   }
 }

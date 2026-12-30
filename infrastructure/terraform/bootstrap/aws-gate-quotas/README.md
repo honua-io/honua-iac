@@ -9,11 +9,15 @@ Raises the limits of the gate account that decide how many release-gate installs
 ## Why 10
 
 A gate install creates one NAT gateway in each zone it uses, and the account's standing installs already hold two in the
-busiest zone. With 5, at most three gate installs fit beside them, and then no other gate can start. The live failure
-soak needs five installs to inject every fault once. 10 leaves room for those and for other gates.
+busiest zone. With 5, at most three gate installs fit beside them, and then no other gate can start. With 10, NAT
+gateways stop being the tightest limit.
 
-CloudTrail then becomes the tightest limit: a region allows five trails, one is standing and each install creates one,
-so at most four installs fit side by side.
+**At most four installs fit side by side**, because a region allows five CloudTrail trails, one is standing and each
+install creates one. AWS does not raise that limit. The live failure soak needs five installs to inject every fault
+once, so it runs them in groups.
+
+Each install also creates one VPC, and one Elastic IP address for each NAT gateway. The account's limits already leave
+room for four: 10 VPCs and 30 addresses in the region. This root therefore does not request them.
 
 A raised quota costs nothing. Each NAT gateway is billed while its install exists.
 
@@ -27,5 +31,18 @@ terraform apply
 ```
 
 Applying files a Service Quotas increase request, and AWS may hold it for review. Check `terraform output`, or Service
-Quotas → Amazon Virtual Private Cloud in the console. Set `applied` to `true` for this root in `../drift-roots.json`
-once its state exists.
+Quotas → Amazon Virtual Private Cloud in the console.
+
+| The request | What another plan or apply does |
+|---|---|
+| is pending or approved | nothing |
+| was declined or closed by AWS | the plan shows a change again, and an apply files a new request |
+
+After a decline, answer AWS in the support case before you apply again. If the limit has to stay, lower the installs that
+run side by side and remove this root from the state and from `../drift-roots.json`; that leaves the quota as it is.
+
+## Drift
+
+The nightly check's role cannot read quotas, so `../drift-roots.json` lists this root as an operator root on its default
+inputs. The nightly check only asks whether its state exists, and is red until the first apply.
+`scripts/bootstrap-drift-operator.sh` plans it with the operator's credentials.

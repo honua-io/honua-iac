@@ -19,3 +19,11 @@ run "a_value_at_the_aws_default_is_refused" {
   }
   expect_failures = [var.nat_gateways_per_availability_zone]
 }
+
+run "a_fraction_is_refused" {
+  command = plan
+  variables {
+    nat_gateways_per_availability_zone = 7.5
+  }
+  expect_failures = [var.nat_gateways_per_availability_zone]
+}
