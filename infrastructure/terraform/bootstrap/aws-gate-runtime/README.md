@@ -27,28 +27,32 @@ fields (actual identifiers and recipient stay out of repository text):
 | `budget_alert_email` | Recipient for actual-cost alerts |
 
 The loader's bootstrap identity needs SSM GetParameter, KMS Decrypt if applicable,
-and access to the separate encrypted backend. The lane identity gets neither.
+and access to the separate encrypted backend, directly or through a role that
+`backend.tf` names. The lane identity gets neither.
 From this directory, main runs:
 
 ```bash
 umask 077
 python3 ../aws-gate-tools/gate_tools.py load-config "$GATE_RUNTIME_PARAMETER" terraform.tfvars.json
 cp backend.tf.example backend.tf
-# Edit the private backend copy: existing bucket, access role and a dedicated state key.
+# Edit the private backend copy: existing bucket; add assume_role only if you reach it through a separate role.
 terraform init
 terraform fmt -check
 terraform validate
-terraform plan -out=gate.tfplan
+# The live reaper deletes retained gate trails. Without this flag the plan switches that off.
+# In a new account, leave the flag out until you have reviewed the reaper's dry-run log.
+terraform plan -var protection_trail_cleanup_dry_run=false -out=gate.tfplan
 # Review the saved plan privately, including account, trust, denies and cost filter.
 terraform apply gate.tfplan
 ```
 
 This root is recorded applied as an operator root in `../drift-roots.json`: the nightly drift plan
 only checks that its state exists, and `scripts/bootstrap-drift-operator.sh` plans it with operator
-credentials, the SSM input above and the private `backend.tf`.
+credentials and the SSM input above. It passes the same flag, from `operator.vars` in
+`drift-roots.json`, and fills in the state bucket and key itself, so it needs a private
+`backend.tf` only if the operator reaches the bucket through a separate role.
 Use the sensitive outputs privately for the lane assume-role target,
 CloudFormation RoleARN and template permissions boundary, as described above.
-No apply is performed by this change.
 
 Every gate stack must carry the user tag `HonuaGate=true` (for example, supply
 `--tags Key=HonuaGate,Value=true` to CloudFormation create and update commands). The lane policy denies creates
@@ -887,7 +891,7 @@ does not keep its credentials. To restore a gate snapshot, restore within the
 recovery window (`aws secretsmanager restore-secret`) or pass the secret to the
 new stack as a parameter before the next nightly run.
 
-The same invocation also plans retained `honua-protection-<stack guid>` trails whose log bucket name starts with `honua-gate-`, whose home region is the gate region, and which no live stack still owns or references. It then empties and deletes that bucket, including a leftover `honua-gate-*-protectiontrailbucket-*` bucket after its stack is gone. `honua-audit` trails and buckets are denied, and so are deletes in the Launch Stack template bucket. Trails in another region, with any other name, or logging to any other bucket are left alone. The ownership check reads only live `honua-gate-*` stacks, which is the set this role can list. More than 50 of those fails the invocation before any deletion. A bucket still used by a trail that is not deleted is left in place. This pass follows `protection_trail_cleanup_dry_run` (default true). Main sets it to false and applies before invoking the reaper. Lanes do not apply. The CloudFormation service-role rollback of a trail that was never created is a separate fence.
+The same invocation also plans retained `honua-protection-<stack guid>` trails whose log bucket name starts with `honua-gate-`, whose home region is the gate region, and which no live stack still owns or references. It then empties and deletes that bucket, including a leftover `honua-gate-*-protectiontrailbucket-*` bucket after its stack is gone. `honua-audit` trails and buckets are denied, and so are deletes in the Launch Stack template bucket. Trails in another region, with any other name, or logging to any other bucket are left alone. The ownership check reads only live `honua-gate-*` stacks, which is the set this role can list. More than 50 of those fails the invocation before any deletion. A bucket still used by a trail that is not deleted is left in place. This pass follows `protection_trail_cleanup_dry_run` (default true, log only). It checks names and live stacks, not tags or age, so review the log of a dry run before the first apply with false in an account. The current gate account has it on. Lanes do not apply. The CloudFormation service-role rollback of a trail that was never created is a separate fence.
 
 ## Authenticated release producers
 

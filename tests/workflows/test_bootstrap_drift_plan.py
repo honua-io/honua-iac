@@ -11,6 +11,7 @@ from pathlib import Path
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -201,10 +202,44 @@ class RootCoverage(unittest.TestCase):
                 manifest['roots']['aws-a'] = {**entry, **broken}
                 self.assertTrue(roots.problems(manifest, base), broken)
 
+    def test_operator_vars_are_plain_values_of_declared_variables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / 'aws-a').mkdir()
+            (base / 'aws-a' / 'variables.tf').write_text('variable "clean_up" {\n  type = bool\n}\n')
+
+            def problems(values):
+                operator = {'tfvars_parameter': '/honua/a/tfvars', 'region': 'eu-north-1', 'vars': values}
+                entry = {'applied': True, 'state_key': 'bootstrap/aws-a/terraform.tfstate', 'operator': operator}
+                return roots.problems({'state_key_prefix': 'bootstrap/', 'roots': {'aws-a': entry}}, base)
+
+            for accepted in ({}, *({'clean_up': value} for value in (False, True, 3, 0.5, 'one line', ''))):
+                self.assertEqual([], problems(accepted), accepted)
+            for refused in ('-destroy', ['-destroy'], None, {'undeclared': 1}, {'clean_up\n-destroy': 1},
+                            *({'clean_up': value} for value in (
+                                'x\n-refresh-only', 'x\r-refresh-only', None, ['x'], {'x': 1}))):
+                self.assertTrue(problems(refused), refused)
+
+    def test_the_operator_script_stops_on_a_refused_manifest_instead_of_reporting_no_drift(self):
+        script = (ROOT / 'scripts' / 'bootstrap-drift-operator.sh').read_text()
+        self.assertLess(script.index('\nmanifest --check'), script.index('manifest --operator-roots'))
+
     def test_gate_runtime_is_an_applied_operator_root(self):
         entry = roots.load_manifest()['roots']['aws-gate-runtime']
         self.assertTrue(entry['applied'])
-        self.assertEqual(entry['operator'], {'tfvars_parameter': '/honua/gate-runtime/tfvars', 'region': 'us-east-1'})
+        self.assertEqual(entry['operator'], {'tfvars_parameter': '/honua/gate-runtime/tfvars', 'region': 'us-east-1',
+                                             'vars': {'protection_trail_cleanup_dry_run': False}})
+
+    def test_operator_plan_and_readme_use_the_live_trail_cleanup_value(self):
+        script = (ROOT / 'scripts' / 'bootstrap-drift-operator.sh').read_text()
+        jq_filter = re.search(r"mapfile -t live_vars < <\(jq -r '(.*)' <<<", script)[1]
+        self.assertIn('"${live_vars[@]}" -out', script)
+        for operator, expected in (({'vars': {'protection_trail_cleanup_dry_run': False}},
+                                    '-var=protection_trail_cleanup_dry_run=false\n'), ({}, '')):
+            rendered = subprocess.run(['jq', '-r', jq_filter], input=json.dumps(operator), text=True, capture_output=True, check=True)
+            self.assertEqual(expected, rendered.stdout)
+        readme = (ROOT / 'infrastructure' / 'terraform' / 'bootstrap' / 'aws-gate-runtime' / 'README.md').read_text()
+        self.assertIn('terraform plan -var protection_trail_cleanup_dry_run=false -out', readme)
 
     def test_the_gate_quotas_are_planned_by_an_operator_because_ci_cannot_read_quotas(self):
         entry = roots.load_manifest()['roots']['aws-gate-quotas']
@@ -216,6 +251,14 @@ class RootCoverage(unittest.TestCase):
         self.assertIn("jq -e 'type == \"object\"'", script)
         self.assertIn('tfvars="$tfvars.json"', script)
         self.assertIn('-var-file="$tfvars"', script)
+
+    def test_operator_plan_refuses_an_assume_role_block_terraform_would_ignore(self):
+        script = (ROOT / 'scripts' / 'bootstrap-drift-operator.sh').read_text()
+        pattern = re.search(r"grep -Eq '([^']*assume_role[^']*)'", script)[1]
+        for line, refused in (('    assume_role { role_arn = "x" }', True), ('    assume_role = { role_arn = "x" }', False),
+                              ('    # assume_role = { role_arn = "x" }', False)):
+            result = subprocess.run(['grep', '-Eq', pattern], input=line, text=True)
+            self.assertEqual(refused, result.returncode == 0, line)
 
     def test_operator_roots_are_never_planned_in_ci(self):
         for name in ('Setup Terraform', 'terraform init', 'terraform plan', 'Classify and report'):
@@ -252,6 +295,23 @@ class PlanReport(unittest.TestCase):
         text = report.render(report.classify(self.plan(c), []), 't')
         self.assertNotIn('old-value', text)
         self.assertNotIn('new-value', text)
+
+
+class BackendExamples(unittest.TestCase):
+    BOOTSTRAP = ROOT / 'infrastructure' / 'terraform' / 'bootstrap'
+
+    def test_assume_role_is_an_argument_because_the_s3_backend_refuses_a_block(self):
+        for example in self.BOOTSTRAP.glob('*/backend.tf.example'):
+            with self.subTest(root=example.parent.name):
+                self.assertNotRegex(example.read_text(), r'assume_role\s*\{')
+
+    def test_the_operator_drift_plan_can_use_the_example_of_every_operator_root(self):
+        operator_roots = [name for name, root in json.loads((self.BOOTSTRAP / 'drift-roots.json').read_text())['roots'].items()
+                          if 'operator' in root]
+        self.assertIn('aws-gate-runtime', operator_roots)
+        for name in operator_roots:
+            with self.subTest(root=name):
+                self.assertNotIn('role_arn = "REPLACE_WITH_', (self.BOOTSTRAP / name / 'backend.tf.example').read_text())
 
 
 if __name__ == '__main__':

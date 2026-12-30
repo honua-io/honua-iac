@@ -1,5 +1,5 @@
 {
-  "comment": "Every root under infrastructure/terraform/bootstrap and how .github/workflows/bootstrap-drift-plan.yml treats it (honua-iac#320). scripts/bootstrap-drift-roots.py refuses an unlisted root. applied=true: planned nightly against its state with the inputs below ({account_id} and {state_bucket} are filled in at run time); any change is drift. applied=false: the job asserts that no state object exists under its key. An operator entry (applied, inputs in SSM `tfvars_parameter` or null for the defaults of the root, plans needing reads the CI role lacks) is planned by scripts/bootstrap-drift-operator.sh with operator credentials; CI only checks that its state exists. A standing entry tolerates ONE exact provider artifact and must link the issue that removes it.",
+  "comment": "Every root under infrastructure/terraform/bootstrap and how .github/workflows/bootstrap-drift-plan.yml treats it (honua-iac#320). scripts/bootstrap-drift-roots.py refuses an unlisted root. applied=true: planned nightly against its state with the inputs below ({account_id} and {state_bucket} are filled in at run time); any change is drift. applied=false: the job asserts that no state object exists under its key. An operator entry (applied, inputs in SSM `tfvars_parameter` or null for the defaults of the root, plans needing reads the CI role lacks) is planned by scripts/bootstrap-drift-operator.sh with operator credentials, plus its public `vars` when the live value differs from the default; CI only checks that its state exists. A standing entry tolerates ONE exact provider artifact and must link the issue that removes it.",
   "state_key_prefix": "bootstrap/",
   "roots": {
     "aws-gate-account": {
@@ -14,8 +14,8 @@
     "aws-gate-runtime": {
       "applied": true,
       "state_key": "bootstrap/aws-gate-runtime/terraform.tfstate",
-      "operator": { "tfvars_parameter": "/honua/gate-runtime/tfvars", "region": "us-east-1" },
-      "note": "Its backend assumes a separate backend access role: the operator run needs main's private backend.tf (gitignored) in the checkout, because backend.tf.example only holds placeholders."
+      "operator": { "tfvars_parameter": "/honua/gate-runtime/tfvars", "region": "us-east-1", "vars": { "protection_trail_cleanup_dry_run": false } },
+      "note": "The operator reads the state bucket directly. An operator who needs a separate backend access role puts a private backend.tf (gitignored) in the checkout."
     },
     "aws-bedrock-quotas": {
       "applied": true,
