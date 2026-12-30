@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Drift plan for the operator-applied bootstrap roots (drift-roots.json entries with "operator").
-# Their inputs are SSM SecureStrings and their plans read EC2, CloudTrail, Config and SSM, which
+# Their inputs are SSM SecureStrings, or the defaults of the root, and their plans read EC2, CloudTrail, Config and SSM, which
 # the nightly CI role cannot, so this runs with the operator's AWS credentials from a trunk checkout.
 #
 # Read-only: `terraform plan -lock=false`, a private TF_DATA_DIR, tfvars in a mode-700 temp dir.
@@ -44,7 +44,7 @@ echo "Operator drift plan $(date -u +%Y-%m-%dT%H:%MZ), trunk \`$(git -C "$repo" 
 for root in "${roots[@]}"; do
   dir="$repo/infrastructure/terraform/bootstrap/$root"
   operator="$(manifest --get "$root" operator)"
-  parameter="$(jq -r .tfvars_parameter <<<"$operator")"
+  parameter="$(jq -r '.tfvars_parameter // empty' <<<"$operator")"
   region="$(jq -r .region <<<"$operator")"
   if [[ ! -f "$dir/backend.tf" ]]; then
     cp "$dir/backend.tf.example" "$dir/backend.tf"
@@ -66,12 +66,16 @@ for root in "${roots[@]}"; do
     continue
   fi
 
-  aws ssm get-parameter --region "$region" --name "$parameter" --with-decryption \
-    --query Parameter.Value --output text > "$work/$root.raw"
-  # Terraform picks the tfvars syntax from the file name: a JSON object (aws-gate-runtime) needs .tfvars.json.
-  tfvars="$work/$root.tfvars"
-  if jq -e 'type == "object"' "$work/$root.raw" >/dev/null 2>&1; then tfvars="$tfvars.json"; fi
-  mv "$work/$root.raw" "$tfvars"
+  inputs=()
+  if [[ -n "$parameter" ]]; then
+    aws ssm get-parameter --region "$region" --name "$parameter" --with-decryption \
+      --query Parameter.Value --output text > "$work/$root.raw"
+    # Terraform picks the tfvars syntax from the file name: a JSON object (aws-gate-runtime) needs .tfvars.json.
+    tfvars="$work/$root.tfvars"
+    if jq -e 'type == "object"' "$work/$root.raw" >/dev/null 2>&1; then tfvars="$tfvars.json"; fi
+    mv "$work/$root.raw" "$tfvars"
+    inputs=(-var-file="$tfvars")
+  fi
   # Public values the live root was applied with, where they differ from the variable defaults.
   mapfile -t live_vars < <(jq -r '.vars // {} | to_entries[] | "-var=\(.key)=\(.value)"' <<<"$operator")
   export TF_DATA_DIR="$work/$root.terraform"
@@ -85,7 +89,7 @@ for root in "${roots[@]}"; do
   fi
   set +e
   "$terraform" -chdir="$dir" plan -input=false -no-color -lock=false -detailed-exitcode \
-    -var-file="$tfvars" "${live_vars[@]}" -out="$work/$root.tfplan" >"$work/$root.plan" 2>&1
+    "${inputs[@]}" "${live_vars[@]}" -out="$work/$root.tfplan" >"$work/$root.plan" 2>&1
   code=$?
   set -e
   case "$code" in

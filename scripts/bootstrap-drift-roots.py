@@ -50,6 +50,12 @@ def operator_vars_problems(name: str, operator: dict, root: Path) -> list[str]:
                     for key, value in values.items() if not is_plain_value(value)]
 
 
+def names_its_inputs(operator: dict) -> bool:
+    """Null says that the root runs on its defaults; a missing name is a mistake."""
+    parameter = operator.get("tfvars_parameter", "")
+    return parameter is None or str(parameter).startswith("/")
+
+
 def problems(manifest: dict, base: Path = BOOTSTRAP) -> list[str]:
     found = []
     present = root_dirs(base)
@@ -65,8 +71,8 @@ def problems(manifest: dict, base: Path = BOOTSTRAP) -> list[str]:
         if operator is not None:
             if not entry.get("applied") or "vars" in entry:
                 found.append(f"{name}: an operator root is applied and takes its inputs from SSM, not vars")
-            if not (isinstance(operator, dict) and str(operator.get("tfvars_parameter", "")).startswith("/") and operator.get("region")):
-                found.append(f"{name}: operator needs tfvars_parameter (an SSM name) and region")
+            if not (isinstance(operator, dict) and names_its_inputs(operator) and operator.get("region")):
+                found.append(f"{name}: operator needs tfvars_parameter (an SSM name, or null for the defaults) and region")
             if isinstance(operator, dict):
                 found += operator_vars_problems(name, operator, base / name)
         elif entry.get("applied") and not isinstance(entry.get("vars"), dict):

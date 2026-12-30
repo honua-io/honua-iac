@@ -196,6 +196,8 @@ class RootCoverage(unittest.TestCase):
                      'operator': {'tfvars_parameter': '/honua/a/tfvars', 'region': 'eu-north-1'}}
             manifest = {'state_key_prefix': 'bootstrap/', 'roots': {'aws-a': entry}}
             self.assertEqual(roots.problems(manifest, base), [])
+            manifest['roots']['aws-a'] = {**entry, 'operator': {'tfvars_parameter': None, 'region': 'eu-north-1'}}
+            self.assertEqual(roots.problems(manifest, base), [])
             for broken in ({'applied': False}, {'vars': {}}, {'operator': {'region': 'eu-north-1'}}):
                 manifest['roots']['aws-a'] = {**entry, **broken}
                 self.assertTrue(roots.problems(manifest, base), broken)
@@ -238,6 +240,11 @@ class RootCoverage(unittest.TestCase):
             self.assertEqual(expected, rendered.stdout)
         readme = (ROOT / 'infrastructure' / 'terraform' / 'bootstrap' / 'aws-gate-runtime' / 'README.md').read_text()
         self.assertIn('terraform plan -var protection_trail_cleanup_dry_run=false -out', readme)
+
+    def test_the_gate_quotas_are_planned_by_an_operator_because_ci_cannot_read_quotas(self):
+        entry = roots.load_manifest()['roots']['aws-gate-quotas']
+        self.assertTrue(entry['applied'])
+        self.assertEqual(entry['operator'], {'tfvars_parameter': None, 'region': 'us-east-1'})
 
     def test_operator_plan_reads_json_inputs_as_tfvars_json(self):
         script = (ROOT / 'scripts' / 'bootstrap-drift-operator.sh').read_text()
