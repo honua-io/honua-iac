@@ -19,8 +19,11 @@ resource "aws_cognito_user_pool_client" "hard_kill" {
   explicit_auth_flows                  = ["ALLOW_REFRESH_TOKEN_AUTH"]
   supported_identity_providers         = ["COGNITO"]
   callback_urls                        = [local.hard_kill_idle_callback]
-  prevent_user_existence_errors        = "ENABLED"
-  enable_token_revocation              = true
+  # The agent can read a refresh token in the server's memory. It lives no longer than the longest gate install.
+  refresh_token_validity = 6
+  token_validity_units { refresh_token = "hours" }
+  prevent_user_existence_errors = "ENABLED"
+  enable_token_revocation       = true
   # honua-gate-reaper-callbacks owns the live list.
   lifecycle { ignore_changes = [callback_urls] }
 }

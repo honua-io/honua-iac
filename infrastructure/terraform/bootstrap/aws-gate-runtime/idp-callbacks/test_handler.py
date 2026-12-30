@@ -1,4 +1,5 @@
 import datetime as dt
+import logging
 import os
 import sys
 import unittest
@@ -83,6 +84,21 @@ class CallbackSyncTests(unittest.TestCase):
         for key in ('ClientSecret', 'CreationDate', 'LastModifiedDate'):
             self.assertNotIn(key, kwargs)
         self.assertNotIn('never-copied', repr(result))
+
+    def test_an_update_keeps_the_life_of_the_refresh_token(self):
+        limit = {'RefreshTokenValidity': 6, 'TokenValidityUnits': {'RefreshToken': 'hours'}}
+        aws, idp = clients([stack('honua-gate-a', url('d111'))], client(**limit))
+        shared_sync(aws)
+        self.assertLessEqual(limit.items(), idp.update_user_pool_client.call_args.kwargs.items())
+
+    def test_the_client_secret_never_reaches_the_log(self):
+        aws, idp = clients([stack('honua-gate-a', url('d111')), stack('honua-gate-b', url('d222'), Tags=[HARD_KILL_TAG])],
+                           client())
+        with self.assertLogs(level='DEBUG') as logged:
+            logging.getLogger().info('the log is recorded')
+            handler.sync(aws, (REF, STATIC), (HARD_KILL_REF, IDLE))
+        self.assertEqual(idp.update_user_pool_client.call_count, 2)
+        self.assertNotIn('never-copied', '\n'.join(logged.output))
 
     def test_deleted_stacks_drop_out_and_no_change_skips_update(self):
         cf, idp = clients([stack('honua-gate-a', url('d111'))],

@@ -35,12 +35,34 @@ override_resource {
   values          = { arn = "arn:aws:iam::000000000002:policy/HonuaGateFisBoundary" }
 }
 
+override_resource {
+  override_during = plan
+  target          = aws_secretsmanager_secret.idp_hard_kill
+  values          = { arn = "arn:aws:secretsmanager:us-east-1:000000000002:secret:honua-gate/idp/hard-kill-ghijkl" }
+}
+override_resource {
+  override_during = plan
+  target          = aws_secretsmanager_secret.idp_admin
+  values          = { arn = "arn:aws:secretsmanager:us-east-1:000000000002:secret:honua-gate/idp/admin-mnopqr" }
+}
+override_resource {
+  override_during = plan
+  target          = aws_cognito_user_pool_client.gate
+  values          = { id = "shared-client", client_secret = "shared-client-secret" }
+}
+override_resource {
+  override_during = plan
+  target          = aws_cognito_user_pool_client.hard_kill
+  values          = { id = "hard-kill-client", client_secret = "hard-kill-client-secret" }
+}
+
 run "second_boundary_is_the_shared_one_without_batch_and_with_the_agent_rights" {
   command = plan
   assert {
-    # The expected policy is the text of the shared one with the Batch entries cut out, so any other difference shows.
+    # The expected policy is the text of the shared one with the Batch entries cut out and the client secret swapped, so any other difference shows.
     condition = jsonencode(jsondecode(aws_iam_policy.hard_kill_boundary.policy).Statement) == jsonencode(concat(
-      jsondecode(replace(replace(replace(replace(replace(jsonencode(jsondecode(aws_iam_policy.workload_boundary.policy)),
+      jsondecode(replace(replace(replace(replace(replace(replace(jsonencode(jsondecode(aws_iam_policy.workload_boundary.policy)),
+        "secret:honua-gate/idp/client-secret-abcdef", "secret:honua-gate/idp/hard-kill-ghijkl"),
         "\"batch:*\",", ""),
         "\"batch:ListJobs\",\"batch:DescribeJobs\",\"batch:CancelJob\",\"batch:TerminateJob\",", ""),
         "\"batch:CreateComputeEnvironment\",\"batch:CreateJobQueue\",\"batch:RegisterJobDefinition\",", ""),
@@ -62,7 +84,7 @@ run "second_boundary_is_the_shared_one_without_batch_and_with_the_agent_rights" 
         }
       ]
     ))
-    error_message = "The second boundary may differ from the shared one only by the Batch entries and the two agent statements."
+    error_message = "The second boundary may differ from the shared one only by the Batch entries, the client secret and the two agent statements."
   }
   assert {
     condition     = !strcontains(aws_iam_policy.hard_kill_boundary.policy, "batch") && strcontains(aws_iam_policy.workload_boundary.policy, "batch:*")
@@ -249,5 +271,111 @@ run "the_case_and_the_leftover_list_can_see_registrations" {
       ] == ["ssm:DescribeInstanceInformation", "ssm:DescribeActivations"]
     ])
     error_message = "Both roles must see registrations and activations, and may create or use neither."
+  }
+}
+
+run "each_boundary_opens_only_its_own_client_secret" {
+  command = plan
+  assert {
+    condition = (
+      jsonencode(local.hard_kill_boundary_source) == replace(jsonencode(jsondecode(aws_iam_policy.workload_boundary.policy)),
+      "secret:honua-gate/idp/client-secret-abcdef", "secret:honua-gate/idp/hard-kill-ghijkl")
+      && !strcontains(aws_iam_policy.hard_kill_boundary.policy, "idp/client-secret")
+      && !strcontains(aws_iam_policy.workload_boundary.policy, "idp/hard-kill")
+    )
+    error_message = "The hard-kill install must not reach the shared client secret, and no other install its secret."
+  }
+  assert {
+    condition = alltrue([for name in ["client-secret-abcdef", "hard-kill-ghijkl"] : anytrue([
+      for statement in jsondecode(name == "hard-kill-ghijkl" ? aws_iam_policy.hard_kill_boundary.policy : aws_iam_policy.workload_boundary.policy).Statement :
+      try(statement.Effect == "Deny" && contains(statement.NotResource, "arn:aws:secretsmanager:us-east-1:000000000002:secret:honua-gate/idp/${name}"), false)
+    ])])
+    error_message = "The ownership deny of each boundary must except exactly the secret of its own client."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_policy.hard_kill_boundary.policy).Statement[0] == local.protected_controls && contains(local.protected_controls.Resource, "arn:aws:secretsmanager:us-east-1:000000000002:secret:honua-gate/idp/admin-mnopqr")
+    error_message = "The hard-kill install must be denied the test operator's secret, like every other install."
+  }
+  assert {
+    condition     = length(jsonencode(jsondecode(aws_iam_policy.hard_kill_boundary.policy))) <= 6144
+    error_message = "The second boundary uses ${nonsensitive(length(jsonencode(jsondecode(aws_iam_policy.hard_kill_boundary.policy))))} of 6144 characters."
+  }
+}
+
+run "the_secrets_refuse_the_other_installs_themselves" {
+  command = plan
+  assert {
+    condition = jsondecode(aws_secretsmanager_secret_policy.idp_hard_kill.policy).Statement == [
+      {
+        Sid = "NoGateRoleOfAnotherInstall", Effect = "Deny", Principal = "*", Action = "secretsmanager:*", Resource = "*"
+        Condition = {
+          ArnLike         = { "aws:PrincipalArn" = ["arn:aws:iam::000000000002:role/honua-gate-*", "arn:aws:iam::000000000002:role/HonuaGate*"] }
+          StringNotEquals = { "aws:PrincipalTag/honua:gate-variant" = "hard-kill" }
+        }
+      },
+      {
+        Sid = "OnlyTheExecutionRole", Effect = "Deny", Principal = "*", Action = "secretsmanager:*", Resource = "*"
+        Condition = {
+          ArnLike    = { "aws:PrincipalArn" = ["arn:aws:iam::000000000002:role/honua-gate-*", "arn:aws:iam::000000000002:role/HonuaGate*"] }
+          ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::000000000002:role/honua-gate-*-ExecutionRole-*" }
+        }
+      },
+      {
+        Sid       = "GateRolesOnlyRead", Effect = "Deny", Principal = "*", NotAction = "secretsmanager:GetSecretValue", Resource = "*"
+        Condition = { ArnLike = { "aws:PrincipalArn" = ["arn:aws:iam::000000000002:role/honua-gate-*", "arn:aws:iam::000000000002:role/HonuaGate*"] } }
+      }
+    ] && aws_secretsmanager_secret_policy.idp_hard_kill.block_public_policy
+    error_message = "Of all gate roles, only the execution role of a hard-kill install may read this secret, and none may do more."
+  }
+  assert {
+    condition = anytrue([for statement in jsondecode(aws_secretsmanager_secret_policy.idp_client.policy).Statement : try(
+      statement.Effect == "Deny" && statement.Principal == "*" && statement.Action == "secretsmanager:*"
+      && statement.Condition == { StringEquals = { "aws:PrincipalTag/honua:gate-variant" = "hard-kill" } }, false
+    )])
+    error_message = "The shared client secret must refuse the hard-kill install."
+  }
+}
+
+run "the_client_of_the_hard_kill_install_does_nothing_without_a_user" {
+  command = plan
+  assert {
+    condition = (
+      aws_cognito_user_pool_client.hard_kill.generate_secret && aws_cognito_user_pool_client.hard_kill.enable_token_revocation
+      && toset(aws_cognito_user_pool_client.hard_kill.allowed_oauth_flows) == toset(["code"])
+      && toset(aws_cognito_user_pool_client.hard_kill.allowed_oauth_scopes) == toset(["openid", "profile", "email"])
+      && toset(aws_cognito_user_pool_client.hard_kill.explicit_auth_flows) == toset(["ALLOW_REFRESH_TOKEN_AUTH"])
+      && toset(aws_cognito_user_pool_client.hard_kill.callback_urls) == toset(["https://hard-kill.invalid/admin/auth/callback"])
+    )
+    error_message = "The client may only exchange the code of a user who signed in on the provider's page."
+  }
+  assert {
+    condition = (
+      aws_cognito_user_pool_client.hard_kill.refresh_token_validity == 6
+      && aws_cognito_user_pool_client.hard_kill.token_validity_units[0].refresh_token == "hours"
+    )
+    error_message = "A refresh token of this client must not outlive the longest life of a gate install."
+  }
+  assert {
+    condition = (
+      aws_secretsmanager_secret_version.idp_hard_kill.secret_string == "hard-kill-client-secret"
+      && aws_secretsmanager_secret_version.idp_client.secret_string == "shared-client-secret"
+    )
+    error_message = "Each secret must hold the client secret of its own client."
+  }
+  assert {
+    condition     = can(regex("resource \"aws_cognito_user_pool_client\" \"hard_kill\" \\{[^}]*\\}?[^}]*\n  lifecycle \\{ ignore_changes = \\[callback_urls\\] \\}\n", file("${path.module}/hard-kill-sign-in.tf")))
+    error_message = "An apply during a run must leave the callback of the live install in place."
+  }
+  assert {
+    condition     = aws_lambda_function.idp_callbacks.environment[0].variables.HARD_KILL_IDLE_CALLBACK == "https://hard-kill.invalid/admin/auth/callback"
+    error_message = "The callback function must keep the idle callback: Cognito refuses a client without one."
+  }
+  assert {
+    condition = (
+      aws_lambda_function.idp_callbacks.environment[0].variables.HARD_KILL_CLIENT_ID == "hard-kill-client"
+      && aws_lambda_function.idp_callbacks.environment[0].variables.CLIENT_ID == "shared-client"
+      && output.hard_kill_oidc_client_id == "hard-kill-client"
+    )
+    error_message = "The callback function must know both clients apart."
   }
 }
