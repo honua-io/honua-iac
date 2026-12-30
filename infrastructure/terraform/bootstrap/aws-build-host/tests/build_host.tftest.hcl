@@ -161,7 +161,7 @@ run "gate_runner_enabled" {
     error_message = "The enabled host must install the runner services with their configuration."
   }
   assert {
-    condition     = local.gate_runner_host_config.memory == { user_slice_gib = 147, lane_sessions_gib = 72, lane_containers_gib = 24 } && local.gate_runner_host_config.min_free_disk_gib == 150
+    condition     = local.gate_runner_host_config.memory == { user_slice_gib = 163, lane_sessions_gib = 96, lane_containers_gib = 24 } && local.gate_runner_host_config.min_free_disk_gib == 200
     error_message = "The memory limits must fit a 247 GiB host and the disk floor must cover many concurrent jobs."
   }
   assert {
@@ -215,7 +215,7 @@ run "maximum_runner_pool_fits_user_data" {
 
 run "reject_memory_limits_that_do_not_fit_the_host" {
   command = plan
-  variables { user_slice_memory_max_gib = 148 }
+  variables { user_slice_memory_max_gib = 164 }
   expect_failures = [aws_launch_template.build]
 }
 
@@ -293,8 +293,8 @@ run "trunk_full_runners_have_their_own_pool" {
     error_message = "No other runner may take trunk full-run work."
   }
   assert {
-    condition     = local.gate_runner_host_config.trunk_full_pool == { cpu_quota_percent = 4800, memory_max_gib = 64 }
-    error_message = "The pool must stay within 48 vCPUs and 64 GiB, leaving 80 vCPUs and about 183 GiB of a 128-vCPU, 247 GiB host."
+    condition     = local.gate_runner_host_config.trunk_full_pool == { cpu_quota_percent = 4800, memory_max_gib = 48 }
+    error_message = "The pool must stay within 48 vCPUs and 48 GiB, leaving 80 vCPUs and about 199 GiB of a 128-vCPU, 247 GiB host."
   }
 }
 

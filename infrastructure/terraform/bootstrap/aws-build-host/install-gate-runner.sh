@@ -280,14 +280,21 @@ home="/home/${user}"
 config=/etc/honua-gate-runner.json
 setting() { jq -r ".$1" "$config"; }
 
+# The runner unit kills its job cgroup; this stops only its rootless Docker cgroup.
+end_previous_job() { systemctl stop "honua-gate-user@${index}.service"; }
+
 # Container users map to the account's subordinate UIDs, so their files count as the job's too.
-end_previous_job() {
-  local sub_start sub_count
-  # The runner unit kills its job cgroup; this stops only its rootless Docker cgroup.
-  systemctl stop "honua-gate-user@${index}.service"
+# The complete search enters the directories of every account, so its time grows with their files. It runs before a
+# runner takes its next job; the stop timeout leaves room only for what lies directly in the shared directories.
+remove_temporary_files() {
+  local sub_start sub_count owned
   IFS=: read -r _ sub_start sub_count < <(grep "^${user}:" /etc/subuid)
-  find /tmp /var/tmp /dev/shm -xdev -mindepth 1 \( -user "$user" -o \
-    \( -uid "+$((sub_start - 1))" -uid "-$((sub_start + sub_count))" \) \) -delete 2>/dev/null || true
+  owned=( \( -user "$user" -o \( -uid "+$((sub_start - 1))" -uid "-$((sub_start + sub_count))" \) \) )
+  if [[ "$1" == direct ]]; then
+    find /tmp /var/tmp /dev/shm -xdev -mindepth 1 -maxdepth 1 "${owned[@]}" -execdir rm -rf --one-file-system -- {} +
+  else
+    find /tmp /var/tmp /dev/shm -xdev -mindepth 1 "${owned[@]}" -delete
+  fi 2>/dev/null || true
 }
 
 free_gib() { df -BG --output=avail / | tail -1 | tr -dc 0-9; }
@@ -343,7 +350,8 @@ check_prerequisites() {
 }
 
 end_previous_job
-[[ "${2:-}" != --clean ]] || { empty_home; exit 0; }
+[[ "${2:-}" != --clean ]] || { remove_temporary_files direct; empty_home; exit 0; }
+remove_temporary_files all
 [[ ! -e /run/honua-gate-runner-draining ]] || exit 1
 require_free_disk
 restore_pristine_home

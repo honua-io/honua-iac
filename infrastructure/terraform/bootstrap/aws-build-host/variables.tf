@@ -213,9 +213,9 @@ variable "trunk_full_pool_cpu_quota_percent" {
 }
 
 variable "trunk_full_pool_memory_max_gib" {
-  description = "Memory ceiling for all trunk full-run runners together. The default leaves about 183 GiB of a 247 GiB host to lane builds and the other runners."
+  description = "Memory ceiling for all trunk full-run runners together. The default leaves about 199 GiB of a 247 GiB host to lane builds and the other runners."
   type        = number
-  default     = 64
+  default     = 48
   validation {
     condition     = var.trunk_full_pool_memory_max_gib >= 16 && var.trunk_full_pool_memory_max_gib <= 192
     error_message = "trunk_full_pool_memory_max_gib must be between 16 and 192."
@@ -225,7 +225,7 @@ variable "trunk_full_pool_memory_max_gib" {
 variable "user_slice_memory_max_gib" {
   description = "Memory ceiling for the PR Gate, heavy and short-job runners and the lane sessions together. With the trunk full-run pool, lane containers and 12 GiB for the system it must fit the smallest host's 247 GiB."
   type        = number
-  default     = 147
+  default     = 163
   validation {
     condition     = var.user_slice_memory_max_gib >= 64
     error_message = "user_slice_memory_max_gib must be at least 64."
@@ -235,7 +235,7 @@ variable "user_slice_memory_max_gib" {
 variable "lane_build_memory_max_gib" {
   description = "Memory ceiling for all lane builds and sessions of the ubuntu account, inside user_slice_memory_max_gib. The host has no swap: without this limit one runaway build can take the memory of every runner."
   type        = number
-  default     = 72
+  default     = 96
   validation {
     condition     = var.lane_build_memory_max_gib >= 32
     error_message = "lane_build_memory_max_gib must be at least 32."
@@ -255,7 +255,7 @@ variable "lane_container_memory_max_gib" {
 variable "runner_min_free_disk_gib" {
   description = "A runner takes its next job only while the root volume has at least this much free space; lane builds share the disk."
   type        = number
-  default     = 150
+  default     = 200
   validation {
     condition     = var.runner_min_free_disk_gib >= 10 && var.runner_min_free_disk_gib <= 200
     error_message = "runner_min_free_disk_gib must be between 10 and 200."

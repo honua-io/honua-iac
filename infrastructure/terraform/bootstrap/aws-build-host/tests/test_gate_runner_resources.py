@@ -81,8 +81,8 @@ class RunnerResourceTests(unittest.TestCase):
         pool = {"pool": "trunk-full", "memory_max_gib": 16, "cpu_quota_percent": 800}
         self.config.write_text(json.dumps({
             "runners": [{**pool, "pool": "heavy"}, pool, pool, {**pool, "pool": "short"}],
-            "trunk_full_pool": {"cpu_quota_percent": 4800, "memory_max_gib": 64},
-            "memory": {"user_slice_gib": 147, "lane_sessions_gib": 72, "lane_containers_gib": 24}}))
+            "trunk_full_pool": {"cpu_quota_percent": 4800, "memory_max_gib": 48},
+            "memory": {"user_slice_gib": 163, "lane_sessions_gib": 96, "lane_containers_gib": 24}}))
         source = INSTALLER.read_text()
         slice_name = re.search(r"runner_slice\(\) \{\n.*?\n\}", source, re.S).group(0)
         limits = source[source.index("limits='"):source.index('\nfor index in $(seq 1 "$(gate runner_count)")')]
@@ -96,10 +96,10 @@ class RunnerResourceTests(unittest.TestCase):
         written = {str(path.relative_to(self.root)): path.read_text() for path in self.root.glob("*.slice.d/*")}
         runner_limits = "[Slice]\nCPUQuota=800%\nMemoryMax=16G\n"
         self.assertEqual(written, {
-            "trunkfull.slice.d/50-pool.conf": "[Slice]\nCPUQuota=4800%\nMemoryMax=64G\nCPUWeight=50\nTasksMax=33%\n",
+            "trunkfull.slice.d/50-pool.conf": "[Slice]\nCPUQuota=4800%\nMemoryMax=48G\nCPUWeight=50\nTasksMax=33%\n",
             "trunkfull-.slice.d/50-pool.conf": "[Slice]\nTasksMax=2%\n",
-            "user.slice.d/50-build-host.conf": "[Slice]\nMemoryMax=147G\n",
-            "user-1000.slice.d/50-build-host.conf": "[Slice]\nMemoryMax=72G\nCPUWeight=400\n",
+            "user.slice.d/50-build-host.conf": "[Slice]\nMemoryMax=163G\n",
+            "user-1000.slice.d/50-build-host.conf": "[Slice]\nMemoryMax=96G\nCPUWeight=400\n",
             "lanedocker.slice.d/50-build-host.conf": "[Slice]\nMemoryMax=24G\nCPUWeight=50\n",
             "user-1001.slice.d/50-gate-runner.conf": runner_limits,
             "trunkfull-1002.slice.d/50-gate-runner.conf": runner_limits,
