@@ -45,12 +45,13 @@ run "workloads_stop_only_gate_jobs" {
 run "boundary_repeats_only_gate_prefixed_state_buckets" {
   command = plan
   variables {
-    protected_state_buckets = ["synthetic-state", "honua-gate-synthetic-state"]
+    # 41 characters, as long as the longest gate-prefixed state bucket in use, so the quota check below is realistic.
+    protected_state_buckets = ["synthetic-state", "honua-gate-synthetic-state-with-long-name"]
   }
   assert {
     condition = anytrue([for statement in jsondecode(aws_iam_policy.workload_boundary.policy).Statement : try(
       statement.Sid == "DenyState" && statement.Action == "s3:*" &&
-      toset(statement.Resource) == toset(["arn:aws:s3:::honua-gate-synthetic-state*"]), false
+      toset(statement.Resource) == toset(["arn:aws:s3:::honua-gate-synthetic-state-with-long-name*"]), false
       )]) && anytrue([for statement in jsondecode(aws_iam_role_policy.cloudformation.policy).Statement : try(
       statement.Sid == "DenyState" && length(statement.Resource) == 4, false
     )])
@@ -58,7 +59,7 @@ run "boundary_repeats_only_gate_prefixed_state_buckets" {
   }
   assert {
     condition     = length(jsonencode(jsondecode(aws_iam_policy.workload_boundary.policy))) <= 6144
-    error_message = "A gate-prefixed state bucket must still fit the managed boundary quota."
+    error_message = "A 41-character gate-prefixed state bucket must still fit the managed boundary quota."
   }
 }
 

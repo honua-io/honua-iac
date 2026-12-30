@@ -131,7 +131,15 @@ function calls them with its own role, so the CloudFormation service role gains
 nothing (it already holds them for nested gate stacks). The lane may call
 `cloudformation:UpdateTerminationProtection` on `honua-gate-*` stacks, because an
 install with the default parameters has it on and cannot be deleted until it is
-off. The reapers skip such a stack.
+off. While `DeletionProtection=true`, the stack's protection function turns it on
+again within five minutes, so first update the stack with
+`DeletionProtection=false`, then turn termination protection off and delete the
+stack. The reapers skip a stack that has termination protection on.
+
+The stack-tag deny lets the function's three calls through only if CloudFormation
+passes the stack's tags for them. That is not yet confirmed on AWS: check it on
+the first gate install that uses the default parameters. If the tags are missing,
+the calls are refused and `StackUnprotected` alarms.
 
 AWS Config: the stack's recorder function finds the account's recorder or
 creates, starts and (when its create rolls back) removes its own, so the
