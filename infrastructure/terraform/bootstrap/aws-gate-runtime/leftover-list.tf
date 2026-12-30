@@ -40,6 +40,8 @@ resource "aws_iam_role_policy" "leftover_list" {
           "s3:GetEncryptionConfiguration",
           "logs:DescribeLogGroups",
           "ssm:DescribeParameters",
+          "ssm:DescribeInstanceInformation",
+          "ssm:DescribeActivations",
           "secretsmanager:ListSecrets",
           "kms:ListAliases",
           "iam:ListRoles",
