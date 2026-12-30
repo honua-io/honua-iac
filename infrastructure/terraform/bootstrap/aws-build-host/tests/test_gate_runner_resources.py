@@ -69,8 +69,8 @@ class RunnerResourceTests(unittest.TestCase):
 
     def test_a_host_with_threaded_cores_starts_fewer_heavy_runners(self):
         function = re.search(r"^start_fewer_heavy_runners_on_threaded_cores\(\) \{\n.*?^\}", INSTALLER.read_text(), re.M | re.S).group(0)
-        for threads, expected in ((4, []), (8, [2, 3])):
-            self.config.write_text(json.dumps({"disabled_runners": [], "disabled_runners_on_threaded_cores": [2, 3]}))
+        for threads, expected in ((4, [3, 9]), (8, [2, 3, 9])):
+            self.config.write_text(json.dumps({"disabled_runners": [3, 9], "disabled_runners_on_threaded_cores": [2, 3]}))
             script = (f"set -euo pipefail\nnproc() {{ echo {threads}; }}\n"
                       "lscpu() { echo '# comment'; for thread in 1 2; do printf '%s,0\\n' 0 1 2 3; done; }\n"
                       f"{function}\nstart_fewer_heavy_runners_on_threaded_cores \"$gate_config\"")
@@ -85,12 +85,13 @@ class RunnerResourceTests(unittest.TestCase):
         meminfo = self.root / "meminfo"
         for total_gib, extra, expected in ((247, True, small), (349, True, small), (350, True, large), (371, True, large), (371, False, small)):
             meminfo.write_text(f"MemTotal: {total_gib * 1048576 + 5} kB\nMemFree: 1 kB\n")
-            self.config.write_text(json.dumps({**small, "kept": 7, **({"large_host": {"min_memory_gib": 350, **large}} if extra else {})}))
+            self.config.write_text(json.dumps({**small, "kept": 7, "disabled_runners": [3], "disabled_runners_below_large_host": [9], **({"large_host": {"min_memory_gib": 350, **large}} if extra else {})}))
             subprocess.run(["/bin/bash", "-c", f"set -euo pipefail\n{function}\nuse_large_host_limits \"$gate_config\""], check=True, timeout=5,
                            env=dict(os.environ, gate_config=str(self.config), meminfo=str(meminfo)))
             result = json.loads(self.config.read_text())
             self.assertEqual({key: result[key] for key in small}, expected, total_gib)
             self.assertEqual(result["kept"], 7)
+            self.assertEqual(result["disabled_runners"], [3] if expected is large else [3, 9])
 
     def test_pool_slices_have_their_limits_and_weight(self):
         pool = {"pool": "trunk-full", "memory_max_gib": 16, "cpu_quota_percent": 800}

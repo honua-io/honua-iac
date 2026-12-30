@@ -1,6 +1,6 @@
 #!/bin/bash
-# Run as root on the build host: restarts the idle trunk full-run runners, or only those numbered in
-# the arguments. A runner that holds a job is left alone. Exits 1 if any was left alone or did not start.
+# Run as root on the build host: restarts the idle trunk full-run runners that this host starts by itself, or
+# only those numbered in the arguments, which may name one the configuration leaves down. A runner that holds a job is left alone. Exits 1 if any was left alone or did not start.
 set -euo pipefail
 config=/etc/honua-gate-runner.json
 if [[ -e /run/honua-quiet-window.hold || -e /run/honua-gate-runner-draining ]]; then
@@ -9,7 +9,10 @@ if [[ -e /run/honua-quiet-window.hold || -e /run/honua-gate-runner-draining ]]; 
 fi
 mapfile -t pool < <(jq -r '.runners | to_entries[] | select(.value.pool == "trunk-full") | .key + 1' "$config")
 (( ${#pool[@]} > 0 )) || { echo "This host has no trunk full-run runner." >&2; exit 1; }
-selected=("${@:-${pool[@]}}")
+mapfile -t started < <(jq -r '.disabled_runners as $down | .runners | to_entries[] | (.key + 1) as $index |
+  select(.value.pool == "trunk-full" and ($down // [] | index($index) | not)) | $index' "$config")
+selected=("$@")
+(( $# > 0 )) || selected=("${started[@]}")
 for index in "${selected[@]}"; do
   [[ " ${pool[*]} " == *" ${index} "* ]] || { echo "Runner ${index} is not a trunk full-run runner." >&2; exit 2; }
 done

@@ -250,8 +250,8 @@ run "heavy_runners_follow_the_gate_runners" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 43 && [for runner in local.build_host_runners : runner.pool] == concat(["gate", "gate", "gate"], [for _ in range(20) : "heavy"], [for _ in range(12) : "trunk-full"], [for _ in range(8) : "short"])
-    error_message = "Runner N is element N-1: the PR Gate runners first, then the heavy, trunk full-run and short-job runners."
+    condition     = local.gate_runner_host_config.runner_count == 47 && [for runner in local.build_host_runners : runner.pool] == concat(["gate", "gate", "gate"], [for _ in range(20) : "heavy"], [for _ in range(12) : "trunk-full"], [for _ in range(8) : "short"], [for _ in range(4) : "trunk-full"])
+    error_message = "Runner N is element N-1: the PR Gate runners first, then the heavy, twelve trunk full-run, the short-job and the other trunk full-run runners."
   }
   assert {
     condition     = alltrue([for runner in local.build_host_runners : runner.group == "honua-heavy" && contains(runner.labels, "honua-heavy") && runner.cpu_quota_percent == 800 && runner.memory_max_gib == 16 if runner.pool == "heavy"])
@@ -266,6 +266,10 @@ run "heavy_runners_follow_the_gate_runners" {
 run "all_heavy_runners_start_unless_cores_are_threaded" {
   command = apply
   variables { gate_runner_enabled = true }
+  assert {
+    condition     = local.gate_runner_host_config.disabled_runners_below_large_host == [44, 45, 46, 47]
+    error_message = "A host below 350 GiB must start only twelve trunk full-run runners."
+  }
   assert {
     condition     = length(local.gate_runner_host_config.disabled_runners) == 0 && local.gate_runner_host_config.disabled_runners_on_threaded_cores == [for number in range(20, 24) : number]
     error_message = "A host with threaded cores must leave heavy runners 17 to 20, numbered 20 to 23, disabled; the preferred type starts all."
@@ -314,8 +318,8 @@ run "trunk_full_runners_have_their_own_pool" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = length([for runner in local.build_host_runners : runner if runner.pool == "trunk-full"]) == 12 && alltrue([for runner in local.build_host_runners : runner.group == "honua-trunk-full" && runner.labels == ["honua-trunk-full"] if runner.pool == "trunk-full"])
-    error_message = "Twelve trunk full-run runners must join only their own group, with their own label and nothing generic that another job could match."
+    condition     = length([for runner in local.build_host_runners : runner if runner.pool == "trunk-full"]) == 16 && alltrue([for runner in local.build_host_runners : runner.group == "honua-trunk-full" && runner.labels == ["honua-trunk-full"] if runner.pool == "trunk-full"])
+    error_message = "Sixteen trunk full-run runners must join only their own group, with their own label and nothing generic that another job could match."
   }
   assert {
     condition     = alltrue([for runner in local.build_host_runners : !contains(runner.labels, "honua-trunk-full") && runner.group != "honua-trunk-full" if runner.pool != "trunk-full"])
@@ -341,16 +345,16 @@ run "trunk_full_runners_can_be_turned_off" {
 
 run "reject_more_trunk_full_runners_than_port_ranges" {
   command = plan
-  variables { trunk_full_runner_count = 13 }
+  variables { trunk_full_runner_count = 17 }
   expect_failures = [var.trunk_full_runner_count]
 }
 
-run "short_job_runners_are_numbered_last_and_take_only_short_jobs" {
+run "short_job_runners_keep_their_numbers_and_take_only_short_jobs" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
     condition     = [for runner in slice(local.build_host_runners, 35, 43) : runner.pool] == [for _ in range(8) : "short"]
-    error_message = "Short-job runners must follow every other pool, so a live convergence renumbers nothing."
+    error_message = "Short-job runners must keep numbers 36 to 43, so a live convergence renumbers nothing."
   }
   assert {
     condition     = alltrue([for runner in local.build_host_runners : runner.labels == ["honua-short"] && runner.group == "honua-heavy" && runner.cpu_quota_percent == 400 && runner.memory_max_gib == 8 if runner.pool == "short"])
@@ -369,7 +373,7 @@ run "short_job_runners_can_be_turned_off" {
     short_runner_count  = 0
   }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 35 && !contains([for runner in local.build_host_runners : runner.pool], "short")
+    condition     = local.gate_runner_host_config.runner_count == 39 && !contains([for runner in local.build_host_runners : runner.pool], "short")
     error_message = "A count of zero must leave the other pools as they are."
   }
 }
