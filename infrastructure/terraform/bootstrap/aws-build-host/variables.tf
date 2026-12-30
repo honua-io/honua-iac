@@ -203,7 +203,7 @@ variable "trunk_full_runner_memory_max_gib" {
 }
 
 variable "trunk_full_pool_cpu_quota_percent" {
-  description = "CPU ceiling for all trunk full-run runners together (100 = one vCPU). The default, 48 vCPUs, leaves 80 of a 128-vCPU host to lane builds and the other runners."
+  description = "CPU ceiling for all trunk full-run runners together (100 = one vCPU). The default, 48 vCPUs, leaves 80 of a 128-vCPU host, or 48 of a 96-core one, to lane builds and the other runners."
   type        = number
   default     = 4800
   validation {
