@@ -345,7 +345,7 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
     If a run ends early, what it had not finished checking goes back at once or, at the latest, at the start of the next run. If a name is taken again by then,
     the entry stays in `/tmp/.honua-lane-temp-checking-*`, and every run says so.
   - A source directory of a stopped container's mount does not count as used.
-  - A failed delete makes the service fail: `systemctl status honua-lane-temp-cleanup`. To list without deleting:
+  - A failed delete makes the service fail, and so does a run that can move none of the idle entries: `systemctl status honua-lane-temp-cleanup`. To list without deleting:
     `sudo systemd-run --pipe --wait --uid=ubuntu -p "AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH" honua-lane-temp-cleanup --dry-run`
 - **Idle checkouts of lanes.** `honua-idle-checkouts.timer` runs every ten minutes and removes whole `remote-run` checkouts:
   a lane's after 24 idle hours, a batch-queue slot's after 20 minutes. The next `remote-run` creates the checkout again and builds from scratch.
@@ -367,7 +367,7 @@ environments and memory stay unreadable, and `/home/ubuntu` stays inaccessible.
     A lane's uncommitted work is not among them: `remote-run` copies it from the lane's own worktree on every run.
   - A tree with files of another account, or in use or mounted when it should be deleted, stays as `/home/ubuntu/wt/.idle-*` or `.evict-*`, and every run names it. Look at it, then remove it as root.
   - It also deletes `.evict-*` directories older than a day, which an interrupted eviction of `remote-run` leaves.
-  - To list without removing, under the same restrictions as the service: `sudo systemctl start honua-idle-checkouts-dry-run`,
+  - To list without removing, leftovers of an interrupted run included, under the same restrictions as the service: `sudo systemctl start honua-idle-checkouts-dry-run`,
     then `journalctl -u honua-idle-checkouts-dry-run -o cat --no-pager`.
 - **Workspace cleanup.** When a job ends, the service stops the account's rootless
   Docker and empties its home, including `runner/_work`, images and volumes. The

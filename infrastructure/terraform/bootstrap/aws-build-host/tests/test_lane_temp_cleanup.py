@@ -194,6 +194,35 @@ class LaneTempCleanupTests(CleanupTestCase):
         self.assertEqual((len(left), self.status), (1, 1))
         self.assertIn("Partly deleted: ", output)
 
+    def refuse_moves(self, error, names):
+        move = self.program["move"]
+
+        def refuse(path, target):
+            if os.path.basename(path) in names:
+                raise error
+            move(path, target)
+        self.program["move"] = refuse
+
+    def test_a_run_that_can_move_nothing_fails_the_service(self):
+        self.entry("a")
+        self.entry("b")
+        self.refuse_moves(PermissionError(1, "Operation not permitted"), ("a", "b"))
+        self.assertEqual(self.clean()[0], ["a", "b"])
+        self.assertEqual(self.status, "None of the 2 idle entries could be moved, so nothing was cleaned up.")
+
+    def test_a_single_entry_that_cannot_be_moved_does_not_fail_the_service(self):
+        self.entry("a")
+        self.entry("b")
+        self.refuse_moves(PermissionError(1, "Operation not permitted"), ("a",))
+        self.assertEqual(self.clean()[0], ["a"])
+        self.assertEqual(self.status, 0)
+
+    def test_an_entry_that_disappears_before_its_move_does_not_fail_the_service(self):
+        self.entry("a")
+        self.refuse_moves(FileNotFoundError(2, "No such file or directory"), ("a",))
+        self.clean()
+        self.assertEqual(self.status, 0)
+
     def look_again(self, action):
         """Act at the second look at the processes, when the entries have been moved aside."""
         look, looks = self.program["Snapshot"], []

@@ -79,8 +79,10 @@ class IdleCheckoutTests(unittest.TestCase):
         path = self.checkout("lane", 30)
         (self.checkouts / ".idle-left").mkdir()
         self.assertEqual(self.clean("--dry-run"), [".idle-left", "lane"])
+        self.assertIn(".idle-left: left by an interrupted run, to be deleted unless in use\n", self.result.stdout)
         self.assertTrue((path / "bin/output.dll").exists() and self.git_directory(path).is_dir())
-        self.assertIn(f"{path}: idle for 1801 minutes\nWould remove 1 checkouts", self.result.stdout)
+        self.assertIn(f"{path}: idle for 1801 minutes\n", self.result.stdout)
+        self.assertIn("Would remove 1 checkouts", self.result.stdout)
 
     def test_an_unknown_argument_removes_nothing(self):
         self.checkout("lane", 30)
@@ -107,6 +109,20 @@ class IdleCheckoutTests(unittest.TestCase):
         (self.base / "proc/124").mkdir()
         (self.process / "mountinfo").write_text(f"36 35 8:1 {self.checkouts}/mounted/bin /data rw - ext4 /dev/root rw\n")
         self.assertEqual(self.clean(), ["directory", "mounted"])
+
+    def test_a_name_with_special_characters_is_compared_literally(self):
+        for name in ("we(ird", "a.b", "plain"):
+            self.checkout(name, 30)
+        (self.process / "cwd").unlink()
+        (self.process / "cwd").symlink_to(self.checkouts / "we(ird/bin")
+        (self.process / "exe").symlink_to(self.checkouts / "plain-2/bin/output.dll")
+        self.assertEqual(self.clean(), ["we(ird"])
+
+    def test_a_leftover_that_is_used_while_the_lock_is_awaited_stays(self):
+        (self.checkouts / ".idle-left/checkout/bin").mkdir(parents=True)
+        self.clean(extra=f'flock() {{ ln -sfn "$checkouts/.idle-left/checkout/bin" "{self.process}/exe"; }}')
+        self.assertTrue((self.checkouts / ".idle-left/checkout/bin").is_dir())
+        self.assertIn(".idle-left: in use or mounted", self.result.stdout)
 
     def test_a_checkout_used_before_the_lock_is_taken_stays(self):
         path = self.checkout("lane", 30)
