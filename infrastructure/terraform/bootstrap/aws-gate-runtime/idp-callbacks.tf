@@ -50,11 +50,14 @@ resource "aws_lambda_function" "idp_callbacks" {
       USER_POOL_ID     = aws_cognito_user_pool.gate.id
       CLIENT_ID        = aws_cognito_user_pool_client.gate.id
       STATIC_CALLBACKS = join(",", sort(tolist(var.idp_callback_urls)))
+      # The client of the hard-kill install, and the callback it keeps while no such install is live.
+      HARD_KILL_CLIENT_ID     = aws_cognito_user_pool_client.hard_kill.id
+      HARD_KILL_IDLE_CALLBACK = local.hard_kill_idle_callback
     }
   }
   depends_on = [aws_iam_role_policy.idp_callbacks, aws_cloudwatch_log_group.idp_callbacks]
 }
 output "idp_callback_sync_function" {
   value       = aws_lambda_function.idp_callbacks.function_name
-  description = "Invoke after a gate stack completes to register its OidcCallbackUrl on the gate IdP client."
+  description = "Invoke after a gate stack completes to register its OidcCallbackUrl on its gate IdP client."
 }

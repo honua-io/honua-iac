@@ -15,8 +15,12 @@ locals {
   ]
   hard_kill_left_out_services = ["batch.amazonaws.com"]
 
+  # This install reads its own sign-in client secret, and the ownership deny then covers the shared one.
+  hard_kill_boundary_source = jsondecode(replace(
+    aws_iam_policy.workload_boundary.policy, aws_secretsmanager_secret.idp_client.arn, aws_secretsmanager_secret.idp_hard_kill.arn
+  ))
   hard_kill_boundary_inherited = [
-    for statement in jsondecode(aws_iam_policy.workload_boundary.policy).Statement : merge(
+    for statement in local.hard_kill_boundary_source.Statement : merge(
       statement,
       { for key, value in statement : key => [for action in value : action if !contains(local.hard_kill_left_out_actions, action)]
       if contains(["Action", "NotAction"], key) && can(value[0]) },

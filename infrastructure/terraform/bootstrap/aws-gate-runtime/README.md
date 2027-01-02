@@ -679,6 +679,9 @@ function registers only hosts of distributions owned by the gate stack itself. T
 namespace and runs as `HonuaGateCallbackSync`, outside `honua-gate-*`, so gate
 stacks and the CloudFormation role cannot change its code or permissions.
 
+The pool has two clients: the shared one described here, and one that only
+hard-kill installs use (see [Hard-kill install](#hard-kill-install)).
+
 The sensitive outputs `oidc_authority`, `oidc_client_id`,
 `oidc_client_secret_arn` and `oidc_admin_secret_arn` provide the private runtime
 configuration references. Set Launch Stack `OidcRoleClaimType=cognito:groups`
@@ -1105,7 +1108,8 @@ has that container; the published template has none. The rights are in
   created with tags. If it is an ARN, the creation fails, and that one ARN type
   has to be added.
 - No condition limits how many nodes an activation allows or how long it lives.
-  The agent script asks for one node and 10 minutes.
+  The agent script asks for one node and 10 minutes. Planned in
+  honua-io/honua-release#2141: the case refuses to start if an activation is wider.
 - `HonuaGateFaultAgent` is what the agent acts as once registered. It reports
   itself, receives commands, deletes its activation and deregisters gate nodes.
   It opens no session and reads no parameter, secret or object, and Terraform
@@ -1115,10 +1119,33 @@ has that container; the published template has none. The rights are in
   names a task in a `honua-gate-*` cluster. The agent container sets these tags,
   so a node without them, or with only some, is out of reach. CloudFormation may
   pass an experiment role to AWS FIS only.
+- The agent runs as root beside the server, so it can read the server's sign-in
+  client secret. The install therefore has a client of its own on the gate's pool
+  (`hard-kill-sign-in.tf`; `hard_kill_oidc_client_id` and
+  `hard_kill_oidc_client_secret_arn`). The secret refuses every other gate role,
+  and the shared client secret refuses this install. The client allows only the
+  authorization-code flow, so its secret opens nothing until a user signs in on
+  the provider's page. The test operator's password never reaches the task: it is
+  in `honua-gate/idp/admin`, which every workload role is denied and, of the gate
+  roles, only the lane role reads. Account administrators and anyone who can read
+  the Terraform state can read the password too. A refresh token of this client
+  lives for six hours, the longest life of a gate install. The callback function
+  registers installs tagged `honua:gate-variant=hard-kill` on this client only.
+- This client secret is not rotated on a schedule or per run: the callback
+  function would need the right to create clients and write secrets, which is
+  more than the secret is worth. Replace it after any
+  run in which the agent's image or the task's image is suspect: run `terraform apply
+  -replace=aws_cognito_user_pool_client.hard_kill`, set the two honua-release
+  repository variables `HONUA_GATE_HARD_KILL_OIDC_CLIENT_ID` and
+  `HONUA_GATE_HARD_KILL_OIDC_CLIENT_SECRET_ARN` again from the outputs, and call
+  the callback function. A hard-kill install that is running then can no longer
+  sign anyone in; delete it first.
 - `HonuaGateRunsItself`, which runs the case, and `HonuaGateLeftoverList` may list
-  managed nodes and activations: the case fails if its registration is still there
-  at the end, and one that outlives its stack is found later. Nothing removes such
-  a registration by itself: an operator has to deregister the node.
+  managed nodes and activations. Planned in honua-io/honua-release#2141 and
+  honua-io/honua-release#2150, and not there yet: the case fails if its registration
+  is still there at the end, and the leftover report lists one that outlives its
+  stack. Nothing removes such a registration by itself: an operator has to
+  deregister the node.
 
 What AWS cannot limit, so it holds for the whole account:
 

@@ -30,6 +30,9 @@ resource "aws_secretsmanager_secret_policy" "idp_client" {
       Effect    = "Allow", Action = "secretsmanager:GetSecretValue"
       Principal = { AWS = aws_iam_role.cloudformation.arn }
       Resource  = aws_secretsmanager_secret.idp_client.arn
+      }, {
+      Sid       = "NotForTheHardKillInstall", Effect = "Deny", Principal = "*", Action = "secretsmanager:*", Resource = "*"
+      Condition = { StringEquals = { "aws:PrincipalTag/honua:gate-variant" = local.hard_kill_install_label } }
     }]
   })
 }
