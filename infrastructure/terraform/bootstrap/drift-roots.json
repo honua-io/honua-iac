@@ -32,6 +32,7 @@
       "state_key": "bootstrap/aws-build-host/terraform.tfstate",
       "operator": { "tfvars_parameter": "/honua/build-host/tfvars", "region": "eu-north-1" }
     },
+    "aws-ci-on-demand-runners": {"applied": false, "state_key": "bootstrap/aws-ci-on-demand-runners/terraform.tfstate"},
     "aws-ci-events": {
       "applied": true,
       "state_key": "bootstrap/aws-ci-events/terraform.tfstate",
