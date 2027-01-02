@@ -732,9 +732,9 @@ variable "health_check_port" {
 }
 
 variable "health_check_path" {
-  description = "Path used by the ALB health check and the default container probe."
+  description = "Path used by the ALB health check and the default container probe. Defaults to /healthz/live so a dependency outage does not replace healthy tasks."
   type        = string
-  default     = "/healthz/ready"
+  default     = "/healthz/live"
 
   validation {
     # Sent as the HTTP request target: it must be a path, with no whitespace or control characters.

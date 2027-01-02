@@ -175,6 +175,7 @@ jobs:
             "infrastructure/terraform/bootstrap/aws-ci-oidc-roles"
             "infrastructure/terraform/bootstrap/aws-exec-identity"
             "infrastructure/terraform/bootstrap/aws-bedrock-quotas"
+            "infrastructure/terraform/bootstrap/aws-gate-quotas"
             "infrastructure/terraform/bootstrap/aws-serverless"
             "infrastructure/terraform/bootstrap/aws-eks"
             "infrastructure/terraform/bootstrap/aws-honua-key-custody"
@@ -356,6 +357,7 @@ jobs:
           terraform -chdir=infrastructure/terraform/bootstrap/aws-build-host test -no-color
           python3 -m unittest discover -s infrastructure/terraform/bootstrap/aws-build-host/tests -p 'test_*.py'
           sudo env HONUA_SYSTEMD_CGROUP_TEST=1 python3 -m unittest discover -s infrastructure/terraform/bootstrap/aws-build-host/tests -p test_gate_runner_cleanup.py -v
+          sudo env HONUA_SYSTEMD_CGROUP_TEST=1 python3 -m unittest discover -s infrastructure/terraform/bootstrap/aws-build-host/tests -p test_lane_temp_cleanup.py -v
           terraform -chdir=infrastructure/terraform/bootstrap/aws-lane-host test -no-color
           terraform -chdir=infrastructure/terraform/bootstrap/aws-ci-events test -no-color
           python3 -m unittest discover -s infrastructure/terraform/bootstrap/aws-ci-events/lambda -p 'test_*.py'
@@ -367,6 +369,7 @@ jobs:
           terraform -chdir=infrastructure/terraform/bootstrap/aws-demo-deploy test -no-color
           terraform -chdir=infrastructure/terraform/bootstrap/aws-exec-identity test -no-color
           terraform -chdir=infrastructure/terraform/bootstrap/aws-bedrock-quotas test -no-color
+          terraform -chdir=infrastructure/terraform/bootstrap/aws-gate-quotas test -no-color
           terraform -chdir=infrastructure/terraform/bootstrap/aws-ecs test -no-color
           terraform -chdir=infrastructure/terraform/bootstrap/aws-update-rollback-controller test -no-color
           terraform -chdir=infrastructure/terraform/bootstrap/aws-serverless test -no-color

@@ -261,9 +261,10 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
       if statement.Effect == "Allow" && statement.Resource == "*" && !can(statement.Condition)
       ] == [toset([
         "elasticloadbalancing:DescribeTargetHealth", "rds:DescribeEvents", "cloudwatch:GetMetricStatistics",
-        "cloudwatch:GetMetricData", "fis:ListExperimentTemplates"
+        "cloudwatch:GetMetricData", "fis:ListExperimentTemplates",
+        "ssm:DescribeInstanceInformation", "ssm:DescribeActivations"
     ])]
-    error_message = "Without a resource scope Runs-Itself may only read health states, database events, metrics and the template list."
+    error_message = "Without a resource scope Runs-Itself may only read health states, database events, metrics, the template list, and managed nodes and activations."
   }
   assert {
     condition = !anytrue([
@@ -280,7 +281,8 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
       for policy in [aws_iam_role_policy.runs_itself.policy, aws_iam_policy.runs_itself_boundary.policy] : [
         for statement in jsondecode(policy).Statement : statement
         if statement.Effect == "Allow" && anytrue([
-          for action in flatten([statement.Action]) : can(regex("^(logs:|s3:|ssm:|cloudwatch:DescribeAlarms$|\\*)", action))
+          for action in flatten([statement.Action]) : can(regex("^(logs:|s3:|ssm:|cloudwatch:DescribeAlarms$|\\*)", action)) &&
+          !contains(["ssm:DescribeInstanceInformation", "ssm:DescribeActivations"], action)
         ])
         ] == [{
           Sid    = "GateScopedReads", Effect = "Allow"
@@ -293,7 +295,7 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
           ]
       }]
     ])
-    error_message = "The role and its boundary may read alarm states, gate server logs, watchdog parameters and the test stack's own template, and nothing else of logs, S3 or SSM."
+    error_message = "The role and its boundary may read alarm states, gate server logs, watchdog parameters and the test stack's own template, and nothing else of logs, S3 or SSM besides the two lists above."
   }
   assert {
     condition = anytrue([
@@ -333,7 +335,7 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
       },
       {
         Sid       = "StoreGateDatabasePassword", Effect = "Allow", Action = "secretsmanager:PutSecretValue"
-        Resource  = "arn:aws:secretsmanager:us-east-1:000000000002:secret:ApplicationDatabaseCredentials-*"
+        Resource  = "arn:aws:secretsmanager:us-east-1:000000000002:secret:ApplicationDatabaseCredenti*"
         Condition = { StringLike = { "aws:ResourceTag/aws:cloudformation:stack-name" = "honua-gate-*" } }
       },
       {
@@ -343,6 +345,20 @@ run "runs_itself_shared_account_denies_and_gate_fences" {
       }
     ]
     error_message = "Secret, key and IAM grants must be exactly: pass the CloudFormation role, create the FIS service-linked role, and write (never read) a gate stack's application database password."
+  }
+  assert {
+    condition = alltrue([
+      for name, allowed in {
+        "ApplicationDatabaseCredenti-AbCdEfGhIjKl-MnOpQr" = true
+        "DatabaseCredentials-AbCdEfGhIjKl-MnOpQr"         = false
+        "AdminSecret-AbCdEfGhIjKl-MnOpQr"                 = false
+        } : allowed == anytrue([
+          for statement in jsondecode(aws_iam_role_policy.runs_itself.policy).Statement :
+          can(regex("^${replace(statement.Resource, "*", ".*")}$", "arn:aws:secretsmanager:us-east-1:000000000002:secret:${name}"))
+          if try(statement.Sid, "") == "StoreGateDatabasePassword"
+      ])
+    ])
+    error_message = "The password grant must match the name CloudFormation generates, which shortens the logical id, and no other secret."
   }
   assert {
     condition = (

@@ -12,6 +12,7 @@ import unittest
 
 INSTALLER = Path(__file__).resolve().parents[1] / "install-gate-runner.sh"
 PORT_RANGE = Path("/proc/sys/net/ipv4/ip_local_port_range")
+TIME_WAIT_REUSE = Path("/proc/sys/net/ipv4/tcp_tw_reuse")
 
 
 class RootlessPortTests(unittest.TestCase):
@@ -24,6 +25,7 @@ class RootlessPortTests(unittest.TestCase):
         recorder.write_text(
             "import json, pathlib, sys\n"
             "print(json.dumps({'ports': pathlib.Path('/proc/sys/net/ipv4/ip_local_port_range').read_text(), "
+            "'reuse': pathlib.Path('/proc/sys/net/ipv4/tcp_tw_reuse').read_text().strip(), "
             "'args': sys.argv[1:]}))\n"
         )
         self.body = self.body.replace(
@@ -50,12 +52,36 @@ class RootlessPortTests(unittest.TestCase):
         if result.returncode:
             self.skipTest(f"Unprivileged namespaces unavailable: {result.stderr.strip()}")
 
+    def test_the_wrapper_sets_and_checks_port_reuse(self):
+        daemon = self.body.index("exec /usr/bin/python3")
+        self.assertLess(self.body.index("net.ipv4.tcp_tw_reuse=1"), self.body.index('"$(< /proc/sys/net/ipv4/tcp_tw_reuse)" != 1'))
+        self.assertLess(self.body.index('"$(< /proc/sys/net/ipv4/tcp_tw_reuse)" != 1'), daemon)
+
+    def test_closed_connections_give_their_port_back(self):
+        self.require_user_namespace()
+        host = TIME_WAIT_REUSE.read_text()
+        result = self.run_wrapper(namespace=["--net"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["reuse"], "1")
+        self.assertEqual(TIME_WAIT_REUSE.read_text(), host)
+
+    def test_docker_does_not_start_without_port_reuse(self):
+        self.require_user_namespace()
+        for sysctl, message in (("return 1", ""), ("return 0", "reuse was not applied")):
+            with self.subTest(sysctl=sysctl):
+                self.script.write_text(
+                    'sysctl() { [[ "$*" != *tcp_tw_reuse* ]] || { ' + sysctl + '; }; command sysctl "$@"; }\n' + self.body)
+                result = self.run_wrapper(namespace=["--net"])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(result.stdout, "")
+
     def test_generated_wrapper_parses(self):
         result = subprocess.run(["/bin/bash", "-n", str(self.script)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_invalid_runner_indices_fail_before_daemon(self):
-        for index in ("", "0", "25", "30", "01", "-1", "1+1", "1;true"):
+        for index in ("", "0", "49", "50", "01", "-1", "1+1", "1;true"):
             with self.subTest(index=index):
                 result = self.run_wrapper(HONUA_RUNNER_INDEX=index)
                 self.assertNotEqual(result.returncode, 0)
@@ -84,13 +110,13 @@ class RootlessPortTests(unittest.TestCase):
     def test_host_ephemeral_overlap_is_rejected(self):
         fixture = self.root / "host-range"
         self.script.write_text(self.body.replace(str(PORT_RANGE), str(fixture)))
-        for value in ("13856 14000", "10000 13856", "20000 21000", "32287 60000", "10000 60000"):
+        for value in ("7712 7800", "1024 7712", "20000 21000", "32287 60000", "10000 60000"):
             with self.subTest(ports=value):
                 fixture.write_text(value + "\n")
                 result = self.run_wrapper("--check-host")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("overlap", result.stderr)
-        for value in ("32768 60999", "10000 13855", "32288 60999"):
+        for value in ("32768 60999", "1024 7711", "32288 60999"):
             with self.subTest(ports=value):
                 fixture.write_text(value + "\n")
                 self.assertEqual(self.run_wrapper("--check-host").returncode, 0)
@@ -108,19 +134,18 @@ class RootlessPortTests(unittest.TestCase):
         self.require_user_namespace()
         before = PORT_RANGE.read_text()
         allocated = set()
-        for index in range(1, 25):
+        for index in range(1, 49):
             result = self.run_wrapper("--debug", namespace=["--net"], HONUA_RUNNER_INDEX=str(index))
             self.assertEqual(result.returncode, 0, result.stderr)
             observation = json.loads(result.stdout)
             first, last = map(int, observation["ports"].split())
-            # Runners 1-16 keep the ranges that daemons on a running host already hold.
-            expected = 20000 + (index - 1) * 768 if index <= 16 else 13856 + (index - 17) * 768
-            self.assertEqual((first, last), (expected, expected + 767))
+            expected = 7712 + (index - 1) * 512
+            self.assertEqual((first, last), (expected, expected + 511))
             self.assertEqual(observation["args"], ["--debug"])
             ports = set(range(first, last + 1))
             self.assertFalse(ports & allocated)
             allocated.update(ports)
-        self.assertEqual(len(allocated), 24 * 768)
+        self.assertEqual(len(allocated), 48 * 512)
         self.assertEqual(PORT_RANGE.read_text(), before)
 
     def test_dropin_is_installed_in_pristine_home(self):

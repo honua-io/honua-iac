@@ -1,4 +1,5 @@
-# honua-release lists what deleted gate stacks left behind (clean-gate-leftovers.yml, list mode) with this role.
+# honua-release lists what deleted gate stacks left behind (clean-gate-leftovers.yml, list mode) with this role, and
+# checks what installs side by side would share before a soak creates the first one (live-failure-suite.yml).
 # It only reads. The workflow signs in as the release producer role and assumes this one from there.
 resource "aws_iam_role" "leftover_list" {
   name = "HonuaGateLeftoverList"
@@ -39,12 +40,15 @@ resource "aws_iam_role_policy" "leftover_list" {
           "s3:GetEncryptionConfiguration",
           "logs:DescribeLogGroups",
           "ssm:DescribeParameters",
+          "ssm:DescribeInstanceInformation",
+          "ssm:DescribeActivations",
           "secretsmanager:ListSecrets",
           "kms:ListAliases",
           "iam:ListRoles",
           "cloudtrail:DescribeTrails",
           "config:DescribeConfigurationRecorders",
           "config:DescribeDeliveryChannels",
+          "guardduty:ListDetectors",
           "tag:GetResources"
         ]
       },

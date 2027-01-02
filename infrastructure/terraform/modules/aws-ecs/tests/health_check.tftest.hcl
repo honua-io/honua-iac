@@ -109,7 +109,7 @@ run "health_check_uses_the_image_probe_not_wget" {
       jsondecode(aws_ecs_task_definition.this.container_definitions)[0].healthCheck.command[1] == "bash" &&
       strcontains(jsondecode(aws_ecs_task_definition.this.container_definitions)[0].healthCheck.command[3], "exec 3<>/dev/tcp/127.0.0.1/") &&
       strcontains(jsondecode(aws_ecs_task_definition.this.container_definitions)[0].healthCheck.command[3], "printf 'GET %s HTTP/1.0") &&
-      jsondecode(aws_ecs_task_definition.this.container_definitions)[0].healthCheck.command[5] == "/healthz/ready" &&
+      jsondecode(aws_ecs_task_definition.this.container_definitions)[0].healthCheck.command[5] == "/healthz/live" &&
       strcontains(jsondecode(aws_ecs_task_definition.this.container_definitions)[0].healthCheck.command[3], "[ \"$code\" = 200 ]") &&
       !strcontains(join(" ", jsondecode(aws_ecs_task_definition.this.container_definitions)[0].healthCheck.command), "wget") &&
       !strcontains(join(" ", jsondecode(aws_ecs_task_definition.this.container_definitions)[0].healthCheck.command), "curl")
@@ -151,8 +151,13 @@ run "health_check_path_rejects_whitespace" {
 run "legacy_probe_default" {
   command = plan
   assert {
-    condition     = local.container_health_check.command[0] == "CMD" && local.container_health_check.command[1] == "bash" && local.container_health_check.command[5] == "/healthz/ready"
-    error_message = "Existing images must retain the current Bash readiness probe by default."
+    condition = (
+      local.container_health_check.command[0] == "CMD" &&
+      local.container_health_check.command[1] == "bash" &&
+      local.container_health_check.command[5] == "/healthz/live" &&
+      aws_lb_target_group.this.health_check[0].path == "/healthz/live"
+    )
+    error_message = "Existing images must default to the Bash liveness probe and ALB target group health check on /healthz/live."
   }
   assert {
     condition     = length([for entry in local.primary_container_environment : entry if entry.name == "HONUA_HEALTH_PORT"]) == 0

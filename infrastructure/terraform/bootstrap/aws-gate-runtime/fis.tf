@@ -5,7 +5,8 @@ locals {
   # The only fault actions a gate experiment template may contain.
   fis_action_arns = [
     "arn:aws:fis:us-east-1:${var.member_account_id}:action/aws:ecs:stop-task",
-    "arn:aws:fis:us-east-1:${var.member_account_id}:action/aws:rds:reboot-db-instances"
+    "arn:aws:fis:us-east-1:${var.member_account_id}:action/aws:rds:reboot-db-instances",
+    "arn:aws:fis:us-east-1:${var.member_account_id}:action/aws:ecs:task-kill-process"
   ]
   # CloudFormation stamps aws:cloudformation:stack-name on every template it creates, and nobody can write an
   # aws: tag. The three gate tags alone prove nothing: a principal allowed to tag could add them to any template.
@@ -127,7 +128,7 @@ locals {
         Action   = local.fis_log_delivery_actions
         Resource = "*"
       }
-    ], local.region_controls)
+    ], local.fis_kill_statements, local.region_controls)
   })
 }
 

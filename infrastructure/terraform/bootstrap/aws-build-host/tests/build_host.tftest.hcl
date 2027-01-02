@@ -38,12 +38,12 @@ run "spot_host_that_stops_itself" {
     error_message = "The group must support zero or one build host."
   }
   assert {
-    condition     = one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_percentage_above_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).spot_allocation_strategy == "capacity-optimized"
-    error_message = "Only capacity-optimized Spot capacity is allowed."
+    condition     = one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).on_demand_percentage_above_base_capacity == 0 && one(one(aws_autoscaling_group.build.mixed_instances_policy).instances_distribution).spot_allocation_strategy == "capacity-optimized-prioritized"
+    error_message = "Only Spot capacity in the order of the listed types is allowed."
   }
   assert {
-    condition     = toset([for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type]) == toset(["c7i.48xlarge", "m7i.48xlarge", "r7i.48xlarge", "c6a.48xlarge", "m6a.48xlarge", "r6a.48xlarge", "c7a.48xlarge", "m7a.48xlarge", "r7a.48xlarge", "c6i.32xlarge", "m6i.32xlarge", "r6i.32xlarge", "c6in.32xlarge"])
-    error_message = "All thirteen 128- and 192-vCPU replacement types must be offered."
+    condition     = [for item in one(one(aws_autoscaling_group.build.mixed_instances_policy).launch_template).override : item.instance_type] == ["m8a.24xlarge", "c6i.32xlarge"]
+    error_message = "A replacement must be one of the two measured types, with the whole-core type preferred."
   }
   assert {
     condition     = length(aws_subnet.build) == 3 && toset([for subnet in aws_subnet.build : subnet.availability_zone]) == toset(data.aws_availability_zones.build.names) && toset(aws_autoscaling_group.build.vpc_zone_identifier) == toset([for subnet in aws_subnet.build : subnet.id])
@@ -149,15 +149,26 @@ run "gate_runner_enabled" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
+    condition = length(aws_ssm_parameter.installers) == 2 && alltrue([for index, content in local.installers :
+      aws_ssm_parameter.installers[index].insecure_value == base64gzip(content) && length(base64gzip(content)) <= 8192 && aws_ssm_parameter.installers[index].tier == "Advanced" &&
+      strcontains(local.fetch_installers, "--name ${aws_ssm_parameter.installers[index].name} ") && strcontains(local.fetch_installers, sha256(content))
+    ])
+    error_message = "The host must fetch exactly the published installers and check them against the launch template's checksum."
+  }
+  assert {
     condition     = alltrue([for runner in local.build_host_runners : runner.memory_max_gib == 16 && runner.cpu_quota_percent == 600 if runner.pool == "gate"])
     error_message = "Gate runner parent slices must allow 16 GiB while retaining six-vCPU ceilings."
   }
   assert {
-    condition     = aws_launch_template.build.user_data == base64gzip(local.build_host_bootstrap) && startswith(aws_launch_template.build.user_data, "H4sI") && endswith(local.build_host_bootstrap, local.gated_build_bootstrap) && local.gated_build_bootstrap == join("\n", [local.bootstrap_scripts["install-idle-stop.sh"], local.bootstrap_scripts["../shared/install-docker.sh"], local.sdk_installer_bootstrap, local.bootstrap_scripts["install-build-tools.sh"], local.gate_runner_bootstrap, local.bootstrap_scripts["install-nuget-fallback.sh"], local.bootstrap_scripts["install-managed-artifact-store.sh"], local.bootstrap_scripts["install-quiet-window.sh"]]) && strcontains(local.bootstrap_scripts["install-quiet-window.sh"], "ConditionPathExists=!/run/honua-quiet-window.hold") && strcontains(local.bootstrap_scripts["install-managed-artifact-store.sh"], "unit=honua-managed-artifact-prune") && strcontains(local.gate_runner_bootstrap, jsonencode(local.gate_runner_host_config)) && endswith(local.gate_runner_bootstrap, local.bootstrap_scripts["install-gate-runner.sh"]) && !strcontains(local.build_host_bootstrap, "\n# ") && strcontains(local.bootstrap_scripts["install-gate-runner.sh"], "honua-gate-user@") && local.bootstrap_scripts["install-gate-runner.sh"] != file("install-gate-runner.sh")
+    condition     = aws_launch_template.build.user_data == base64gzip(local.build_host_bootstrap) && startswith(aws_launch_template.build.user_data, "H4sI") && endswith(local.build_host_bootstrap, local.gated_build_bootstrap) && local.gated_build_bootstrap == join("\n", [local.bootstrap_scripts["install-idle-stop.sh"], local.bootstrap_scripts["../shared/install-docker.sh"], local.sdk_installer_bootstrap, local.bootstrap_scripts["install-build-tools.sh"], local.gate_runner_bootstrap, local.fetch_installers]) && join("\n", local.installers) == join("\n", [local.bootstrap_scripts["install-nuget-fallback.sh"], local.bootstrap_scripts["install-managed-artifact-store.sh"], local.bootstrap_scripts["install-quiet-window.sh"], local.bootstrap_scripts["install-lane-temp-cleanup.sh"], local.bootstrap_scripts["install-idle-checkouts.sh"]]) && strcontains(local.bootstrap_scripts["install-quiet-window.sh"], "ConditionPathExists=!/run/honua-quiet-window.hold") && strcontains(local.bootstrap_scripts["install-managed-artifact-store.sh"], "unit=honua-managed-artifact-prune") && strcontains(local.gate_runner_bootstrap, jsonencode(local.gate_runner_host_config)) && endswith(local.gate_runner_bootstrap, local.bootstrap_scripts["install-gate-runner.sh"]) && !strcontains(local.build_host_bootstrap, "\n# ") && strcontains(local.bootstrap_scripts["install-gate-runner.sh"], "honua-gate-user@") && local.bootstrap_scripts["install-gate-runner.sh"] != file("install-gate-runner.sh")
     error_message = "The enabled host must install the runner services with their configuration."
   }
   assert {
-    condition     = local.user_data_bytes <= 16384
+    condition     = local.gate_runner_host_config.memory == { user_slice_gib = 163, lane_sessions_gib = 96, lane_containers_gib = 24 } && local.gate_runner_host_config.min_free_disk_gib == 200
+    error_message = "The memory limits must fit a 247 GiB host and the disk floor must cover many concurrent jobs."
+  }
+  assert {
+    condition     = local.user_data_bytes <= 15360
     error_message = "EC2 user data must stay within 16 KiB."
   }
   assert {
@@ -173,7 +184,7 @@ run "gate_runner_enabled" {
     error_message = "The wake role may read only the build host's heartbeat and the light pool's heartbeat."
   }
   assert {
-    condition     = toset([for statement in jsondecode(aws_iam_role_policy.gate_runner_host[0].policy).Statement : "${statement.Action}=${statement.Resource}"]) == toset(["ssm:GetParameter=${aws_ssm_parameter.gate_runner_app[0].arn}", "ssm:PutParameter=${aws_ssm_parameter.gate_runner_heartbeat[0].arn}"])
+    condition     = toset([for statement in jsondecode(aws_iam_role_policy.gate_runner_host[0].policy).Statement : "${statement.Action}=${statement.Resource}"]) == toset(["ssm:GetParameter=${aws_ssm_parameter.gate_runner_app[0].arn}", "ssm:GetParameter=arn:aws:ssm:*:*:parameter/${local.name}/gate-runner/installers-*", "ssm:PutParameter=${aws_ssm_parameter.gate_runner_heartbeat[0].arn}"])
     error_message = "The host may only read the App credential and write its heartbeat."
   }
   assert {
@@ -185,33 +196,121 @@ run "gate_runner_enabled" {
 run "maximum_runner_pool_fits_user_data" {
   command = apply
   variables {
-    gate_runner_enabled = true
-    gate_runner_count   = 4
-    heavy_runner_count  = 8
+    region                              = "ap-southeast-1"
+    gate_runner_enabled                 = true
+    gate_runner_count                   = 4
+    heavy_runner_count                  = 24
+    heavy_runner_started_count          = 0
+    trunk_full_runner_count             = 12
+    short_runner_count                  = 8
+    gate_runner_cpu_quota_percent       = 575
+    gate_runner_memory_max_gib          = 13
+    heavy_runner_cpu_quota_percent      = 1150
+    heavy_runner_memory_max_gib         = 19
+    trunk_full_runner_cpu_quota_percent = 1350
+    trunk_full_runner_memory_max_gib    = 17
   }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 24 && local.user_data_bytes <= 16384
+    condition     = local.gate_runner_host_config.runner_count == 48 && local.user_data_bytes <= 15360
     error_message = "The maximum supported runner pool must fit EC2's 16 KiB user-data limit."
   }
 }
 
+run "reject_memory_limits_that_do_not_fit_the_host" {
+  command = plan
+  variables { user_slice_memory_max_gib = 164 }
+  expect_failures = [aws_launch_template.build]
+}
+
+run "reject_more_than_48_total_runners" {
+  command = plan
+  variables {
+    gate_runner_enabled     = true
+    gate_runner_count       = 4
+    heavy_runner_count      = 24
+    trunk_full_runner_count = 12
+    short_runner_count      = 9
+  }
+  expect_failures = [aws_launch_template.build]
+}
+
+run "reject_more_started_heavy_runners_than_the_pool" {
+  command = plan
+  variables { heavy_runner_started_count = 21 }
+  expect_failures = [var.heavy_runner_started_count]
+}
+
+run "reject_more_heavy_runners_than_supported" {
+  command = plan
+  variables { heavy_runner_count = 25 }
+  expect_failures = [var.heavy_runner_count]
+}
+
 run "heavy_runners_follow_the_gate_runners" {
   command = apply
-  variables {
-    gate_runner_enabled = true
-    heavy_runner_count  = 8
+  variables { gate_runner_enabled = true }
+  assert {
+    condition     = local.gate_runner_host_config.runner_count == 47 && [for runner in local.build_host_runners : runner.pool] == concat(["gate", "gate", "gate"], [for _ in range(20) : "heavy"], [for _ in range(12) : "trunk-full"], [for _ in range(8) : "short"], [for _ in range(4) : "trunk-full"])
+    error_message = "Runner N is element N-1: the PR Gate runners first, then the heavy, twelve trunk full-run, the short-job and the other trunk full-run runners."
   }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 22 && [for runner in local.build_host_runners : runner.pool] == concat(["gate", "gate"], [for _ in range(8) : "heavy"], [for _ in range(12) : "trunk-full"])
-    error_message = "Runner N is element N-1: the PR Gate runners first, then the heavy runners, then the trunk full-run runners."
-  }
-  assert {
-    condition     = alltrue([for runner in local.build_host_runners : runner.group == "honua-heavy" && contains(runner.labels, "honua-heavy") && !contains(runner.labels, "honua-build") && runner.cpu_quota_percent == 800 && runner.memory_max_gib == 16 if runner.pool == "heavy"])
+    condition     = alltrue([for runner in local.build_host_runners : runner.group == "honua-heavy" && contains(runner.labels, "honua-heavy") && runner.cpu_quota_percent == 800 && runner.memory_max_gib == 16 if runner.pool == "heavy"])
     error_message = "Heavy runners join only the honua-heavy group and label with eight vCPUs and 16 GiB each."
   }
   assert {
-    condition     = local.user_data_bytes <= 16384
+    condition     = local.user_data_bytes <= 15360
     error_message = "EC2 user data must stay within 16 KiB."
+  }
+}
+
+run "all_heavy_runners_start_unless_cores_are_threaded" {
+  command = apply
+  variables { gate_runner_enabled = true }
+  assert {
+    condition     = local.gate_runner_host_config.disabled_runners_below_large_host == [44, 45, 46, 47]
+    error_message = "A host below 350 GiB must start only twelve trunk full-run runners."
+  }
+  assert {
+    condition     = length(local.gate_runner_host_config.disabled_runners) == 0 && local.gate_runner_host_config.disabled_runners_on_threaded_cores == [for number in range(20, 24) : number]
+    error_message = "A host with threaded cores must leave heavy runners 17 to 20, numbered 20 to 23, disabled; the preferred type starts all."
+  }
+  assert {
+    condition     = [for index, runner in local.build_host_runners : index + 1 if contains(runner.labels, "honua-build")] == concat([1, 2, 3], range(16, 24))
+    error_message = "PR Gate builds may run on the gate runners and on heavy runners from the thirteenth on only."
+  }
+}
+
+run "a_large_host_has_its_own_memory_limits" {
+  command = apply
+  variables { gate_runner_enabled = true }
+  assert {
+    condition = local.gate_runner_host_config.large_host == {
+      min_memory_gib  = 350
+      trunk_full_pool = { cpu_quota_percent = 4800, memory_max_gib = 66 }
+      memory          = { user_slice_gib = 240, lane_sessions_gib = 152, lane_containers_gib = 32 }
+    }
+    error_message = "A host with 350 GiB must have room for twelve pre-pr runs and leave 12 GiB to the system."
+  }
+}
+
+run "large_host_limits_must_fit_the_host" {
+  command = plan
+  variables {
+    gate_runner_enabled       = true
+    large_host_memory_max_gib = { user_slice = 241, lane_builds = 152, lane_containers = 32, trunk_full_pool = 66 }
+  }
+  expect_failures = [var.large_host_memory_max_gib]
+}
+
+run "every_heavy_runner_can_start" {
+  command = apply
+  variables {
+    gate_runner_enabled        = true
+    heavy_runner_started_count = 20
+  }
+  assert {
+    condition     = length(local.gate_runner_host_config.disabled_runners) == 0
+    error_message = "A started count of the whole pool must disable nothing."
   }
 }
 
@@ -219,16 +318,16 @@ run "trunk_full_runners_have_their_own_pool" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = length([for runner in local.build_host_runners : runner if runner.pool == "trunk-full"]) == 12 && alltrue([for runner in local.build_host_runners : runner.group == "honua-trunk-full" && runner.labels == ["honua-trunk-full"] && !runner.light_overflow if runner.pool == "trunk-full"])
-    error_message = "Twelve trunk full-run runners must join only their own group, with their own label and nothing generic that another job could match."
+    condition     = length([for runner in local.build_host_runners : runner if runner.pool == "trunk-full"]) == 16 && alltrue([for runner in local.build_host_runners : runner.group == "honua-trunk-full" && runner.labels == ["honua-trunk-full"] if runner.pool == "trunk-full"])
+    error_message = "Sixteen trunk full-run runners must join only their own group, with their own label and nothing generic that another job could match."
   }
   assert {
     condition     = alltrue([for runner in local.build_host_runners : !contains(runner.labels, "honua-trunk-full") && runner.group != "honua-trunk-full" if runner.pool != "trunk-full"])
     error_message = "No other runner may take trunk full-run work."
   }
   assert {
-    condition     = local.gate_runner_host_config.trunk_full_pool == { cpu_quota_percent = 4800, memory_max_gib = 144 }
-    error_message = "The pool must stay within 48 vCPUs and 144 GiB, leaving 80 vCPUs and about 103 GiB of a 128-vCPU, 247 GiB host."
+    condition     = local.gate_runner_host_config.trunk_full_pool == { cpu_quota_percent = 4800, memory_max_gib = 48 }
+    error_message = "The pool must stay within 48 vCPUs and 48 GiB, leaving 80 vCPUs and about 199 GiB of a 128-vCPU, 247 GiB host."
   }
 }
 
@@ -239,32 +338,58 @@ run "trunk_full_runners_can_be_turned_off" {
     trunk_full_runner_count = 0
   }
   assert {
-    condition     = local.gate_runner_host_config.runner_count == 10 && !contains([for runner in local.build_host_runners : runner.pool], "trunk-full")
-    error_message = "A count of zero must leave only the PR Gate and heavy runners."
+    condition     = local.gate_runner_host_config.runner_count == 31 && !contains([for runner in local.build_host_runners : runner.pool], "trunk-full")
+    error_message = "A count of zero must leave the other pools."
   }
 }
 
 run "reject_more_trunk_full_runners_than_port_ranges" {
   command = plan
-  variables { trunk_full_runner_count = 13 }
+  variables { trunk_full_runner_count = 17 }
   expect_failures = [var.trunk_full_runner_count]
 }
 
-run "heavy_light_overflow_preserves_reserved_capacity" {
+run "short_job_runners_keep_their_numbers_and_take_only_short_jobs" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = length([for runner in local.build_host_runners : runner if runner.pool == "heavy" && !runner.light_overflow]) == 2 && length([for runner in local.build_host_runners : runner if runner.light_overflow]) == 6 && local.gate_runner_host_config.overflow_repository == var.gate_runner_repository
-    error_message = "Two heavy-only runners must remain; the other six may offer light capacity after checking the repository queue."
+    condition     = [for runner in slice(local.build_host_runners, 35, 43) : runner.pool] == [for _ in range(8) : "short"]
+    error_message = "Short-job runners must keep numbers 36 to 43, so a live convergence renumbers nothing."
   }
+  assert {
+    condition     = alltrue([for runner in local.build_host_runners : runner.labels == ["honua-short"] && runner.group == "honua-heavy" && runner.cpu_quota_percent == 400 && runner.memory_max_gib == 8 if runner.pool == "short"])
+    error_message = "Short-job runners must stay small and out of reach of jobs that ask for honua-heavy."
+  }
+  assert {
+    condition     = alltrue([for runner in local.build_host_runners : contains(runner.labels, "honua-short") == contains(["heavy", "short"], runner.pool)])
+    error_message = "Only the heavy and short-job runners may take short jobs."
+  }
+}
+
+run "short_job_runners_can_be_turned_off" {
+  command = apply
+  variables {
+    gate_runner_enabled = true
+    short_runner_count  = 0
+  }
+  assert {
+    condition     = local.gate_runner_host_config.runner_count == 39 && !contains([for runner in local.build_host_runners : runner.pool], "short")
+    error_message = "A count of zero must leave the other pools as they are."
+  }
+}
+
+run "reject_more_short_runners_than_port_ranges" {
+  command = plan
+  variables { short_runner_count = 13 }
+  expect_failures = [var.short_runner_count]
 }
 
 run "pr_gate_runners_never_start_service_containers" {
   command = apply
   variables { gate_runner_enabled = true }
   assert {
-    condition     = alltrue([for runner in local.build_host_runners : runner.service_containers == (runner.pool != "gate")])
-    error_message = "Only heavy and trunk full-run runners expose /proc/1/cgroup for service containers; PR Gate runners keep ProtectProc=invisible."
+    condition     = alltrue([for runner in local.build_host_runners : runner.service_containers == contains(["heavy", "trunk-full"], runner.pool)])
+    error_message = "Only heavy and trunk full-run runners expose /proc/1/cgroup for service containers; the others keep ProtectProc=invisible."
   }
 }
 
@@ -275,9 +400,22 @@ run "gate_runner_trust_follows_configured_repository" {
     gate_runner_repository = "example/another-server"
   }
   assert {
+    condition     = local.user_data_bytes <= 15360
+    error_message = "EC2 user data must stay within 16 KiB."
+  }
+  assert {
     condition     = toset(jsondecode(aws_iam_role.gate_runner_wake[0].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"]) == toset(["repo:example/another-server:pull_request", "repo:example/another-server:ref:refs/heads/trunk"])
     error_message = "Trust must contain only the configured repository's PR and exact trunk identities."
   }
+}
+
+run "oversized_user_data_is_rejected_before_apply" {
+  command = plan
+  variables {
+    gate_runner_enabled    = true
+    gate_runner_repository = "${join("", [for index in range(60) : sha512(index)])}/server"
+  }
+  expect_failures = [aws_launch_template.build]
 }
 
 run "root_volume_allows_up_to_2000_gib" {

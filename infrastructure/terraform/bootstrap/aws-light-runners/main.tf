@@ -14,7 +14,7 @@ locals {
   }
   app_parameter       = "/${local.name}/github-app"
   heartbeat_parameter = "/${local.name}/heartbeat"
-  runner_host_config = {
+  runner_host_config = merge(jsondecode(file("${local.build_host}/gate-runner-packages.json")), {
     region            = var.region
     org               = "honua-io"
     group             = var.runner_group
@@ -28,30 +28,32 @@ locals {
       cpu_quota_percent  = var.runner_cpu_quota_percent
       memory_max_gib     = var.runner_memory_max_gib
       service_containers = true
-      light_overflow     = false
     }]
     runner_count        = var.runner_count
     cpu_quota_percent   = var.runner_cpu_quota_percent
     memory_max_gib      = var.runner_memory_max_gib
-    runner_version      = "2.338.2"
-    runner_sha256       = "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
     app_parameter       = local.app_parameter
     heartbeat_parameter = local.heartbeat_parameter
-  }
+  })
   build_host = "${path.module}/../aws-build-host"
+  # As in the build host: user data omits comments and indentation. ensure-dotnet-sdk.sh embeds Python and keeps its indentation.
+  bootstrap_scripts = { for name in ["ensure-dotnet-sdk.sh", "../shared/install-docker.sh", "install-build-tools.sh", "install-job-file-trash.sh", "install-gate-runner.sh"] :
+    name => replace(replace(replace(replace(file("${local.build_host}/${name}"), "/(?m)^([ \t]*# |Description=).*\n/", ""), "/(?m)^[ \t]*\n/", ""), name == "ensure-dotnet-sdk.sh" ? "/^$/" : "/(?m)^[ \t]+/", ""), " \\\n", " ")
+  }
   overflow_toolchain = var.pre_pr_overflow == null ? "" : join("\n", [
     "cat > /usr/local/bin/ensure-dotnet-sdk <<'HONUA_SDK_INSTALLER'",
-    file("${local.build_host}/ensure-dotnet-sdk.sh"),
+    local.bootstrap_scripts["ensure-dotnet-sdk.sh"],
     "HONUA_SDK_INSTALLER",
     "chmod 755 /usr/local/bin/ensure-dotnet-sdk",
-    file("${local.build_host}/install-build-tools.sh")
+    local.bootstrap_scripts["install-build-tools.sh"]
   ])
   runner_bootstrap = join("\n", concat(["#!/bin/bash\nset -euo pipefail"], [
-    file("${local.build_host}/../shared/install-docker.sh"),
+    local.bootstrap_scripts["../shared/install-docker.sh"],
     "apt_retry install -y git rsync python3 python3-venv unzip jq",
     local.overflow_toolchain,
-    "(umask 077 && echo '${base64encode(jsonencode(local.runner_host_config))}' | base64 -d > /etc/honua-gate-runner.json)",
-    file("${local.build_host}/install-gate-runner.sh"),
+    "(umask 077 && echo '${base64encode(jsonencode(local.runner_host_config))}' | base64 -d > /etc/honua-gate-runner.json.new)",
+    local.bootstrap_scripts["install-job-file-trash.sh"],
+    local.bootstrap_scripts["install-gate-runner.sh"],
     var.pre_pr_overflow == null ? "" : join("\n", [
       "cat > /usr/local/bin/honua-pre-pr-admit <<'HONUA_OVERFLOW_ADMISSION'",
       file("${path.module}/pre-pr-admit.sh"),

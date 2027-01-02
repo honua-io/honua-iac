@@ -67,8 +67,9 @@ locals {
         Condition = { ArnLike = { "ecs:cluster" = "arn:aws:ecs:us-east-1:${var.member_account_id}:cluster/honua-gate-*-Cluster-*" } }
       },
       {
-        # Reads that AWS scopes to no resource, or that name none here: health states, database events, metrics and the
-        # list of experiment templates. One statement keeps the managed boundary within its quota.
+        # Reads that AWS scopes to no resource, or that name none here: health states, database events, metrics, the
+        # list of experiment templates, and the managed nodes and activations of a hard-kill install. One statement
+        # keeps the managed boundary within its quota.
         Sid    = "GateUnscopedReads"
         Effect = "Allow"
         Action = [
@@ -76,7 +77,9 @@ locals {
           "rds:DescribeEvents",
           "cloudwatch:GetMetricStatistics",
           "cloudwatch:GetMetricData",
-          "fis:ListExperimentTemplates"
+          "fis:ListExperimentTemplates",
+          "ssm:DescribeInstanceInformation",
+          "ssm:DescribeActivations"
         ]
         Resource = "*"
       },
@@ -140,11 +143,12 @@ locals {
       },
       {
         # The rotation case stores a new application database password. Write-only: reading any secret stays denied.
-        # CloudFormation names the secret <logical id>-<suffix> and stamps the stack-name tag nobody can write.
+        # CloudFormation shortens the logical id in the name it generates (ApplicationDatabaseCredenti-<suffix>),
+        # and stamps the stack-name tag nobody can write.
         Sid       = "StoreGateDatabasePassword"
         Effect    = "Allow"
         Action    = "secretsmanager:PutSecretValue"
-        Resource  = "arn:aws:secretsmanager:us-east-1:${var.member_account_id}:secret:ApplicationDatabaseCredentials-*"
+        Resource  = "arn:aws:secretsmanager:us-east-1:${var.member_account_id}:secret:ApplicationDatabaseCredenti*"
         Condition = { StringLike = { "aws:ResourceTag/aws:cloudformation:stack-name" = "honua-gate-*" } }
       },
       {

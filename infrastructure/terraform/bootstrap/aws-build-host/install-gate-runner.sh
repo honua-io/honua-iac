@@ -7,28 +7,55 @@
 
 # After a library upgrade needrestart restarts every service that uses the library. Ours would lose
 # their jobs, and each runner starts anew after its job anyway. A Docker restart stops the host's
-# containers and builds, so it waits until Docker is idle in the quiet window, when unattended
-# upgrades run. Ubuntu's own rule for ^docker never restarts it; the same key replaces that rule.
+# containers and builds, so it waits until Docker is idle. Ubuntu's own rule for ^docker never restarts it; the same key replaces that rule.
 # Written before this script installs any package.
 install -d /etc/needrestart/conf.d
 cat > /etc/needrestart/conf.d/honua.conf <<'NEEDRESTART'
 $nrconf{override_rc}{qr(^honua-)} = 0;
-$nrconf{override_rc}{$_} = -e '/run/honua-quiet-window.hold' && !qx(timeout 10 docker ps -q || echo busy; pgrep -x "docker|docker-buildx|docker-compose") for qr(^docker), qr(^containerd);
+$nrconf{override_rc}{$_} = !qx(timeout 10 docker ps -q || echo busy; pgrep -x "docker|docker-buildx|docker-compose") for qr(^docker), qr(^containerd);
 NEEDRESTART
 
 gate_config=/etc/honua-gate-runner.json
+# A runner that is up keeps the account limits and port range of its number, so a number may change pool
+# only while no runner is up. New runners at the end renumber nothing.
+if [[ -f "$gate_config" ]] && systemctl is-active --quiet 'honua-gate-runner@*.service' &&
+  ! jq -e -s '(.[0].runners | map(.pool)) as $old | (.[1].runners | map(.pool))[:$old | length] == $old' \
+    "$gate_config" "$gate_config.new" > /dev/null; then
+  echo 'This configuration renumbers the runners: run "honua-quiet-window drain" first.' >&2
+  exit 1
+fi
+# The configuration is made to fit this host before it replaces the live one. The group limits are set for the
+# smallest instance type, which also leaves the trunk runners above twelve down. A host with more memory has its
+# own limits and starts them all.
+use_large_host_limits() {
+  local config="$1" total_gib limits_for="the smallest type"
+  total_gib=$(( $(awk '/^MemTotal:/ {print $2}' "${meminfo:-/proc/meminfo}") / 1048576 ))
+  if jq -e --argjson total "$total_gib" '.large_host // empty | $total >= .min_memory_gib' "$config" > /dev/null; then
+    limits_for="a large host"
+    jq '. + (.large_host | {memory, trunk_full_pool})' "$config" > "$config.resolved"
+  else
+    jq '.disabled_runners = (.disabled_runners // []) + (.disabled_runners_below_large_host // [])' "$config" > "$config.resolved"
+  fi
+  mv -f "$config.resolved" "$config"
+  echo "This host has $total_gib GiB of memory and gets the limits for $limits_for."
+}
+# Two threads that share a core run at about half speed each, so such a host starts fewer heavy runners.
+start_fewer_heavy_runners_on_threaded_cores() {
+  local config="$1"
+  (( $(lscpu -p=CORE,SOCKET | grep -v '^#' | sort -u | wc -l) < $(nproc --all) )) || return 0
+  jq '.disabled_runners = ((.disabled_runners // []) + .disabled_runners_on_threaded_cores | unique)' "$config" > "$config.resolved"
+  mv -f "$config.resolved" "$config"
+}
+# Not joined with &&, which would let a failed jq (a full disk) go on and leave an empty configuration.
+(
+  umask 077
+  use_large_host_limits "$gate_config.new"
+  start_fewer_heavy_runners_on_threaded_cores "$gate_config.new"
+)
+mv -f "$gate_config.new" "$gate_config"
 gate() { jq -r ".$1" "$gate_config"; }
 
 install_prerequisites() {
-
-# The snap store is sometimes unreachable at boot; retry, then fall back to the official AWS CLI bundle.
-aws_cli_ready=0
-for attempt in 1 2 3 4 5; do snap install aws-cli --classic && { aws_cli_ready=1; break; }; sleep 20; done
-if [ "$aws_cli_ready" = 0 ]; then
-  curl -fsSL --retry 5 --retry-all-errors "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip" -o /tmp/awscliv2.zip
-  (cd /tmp && rm -rf aws && python3 -m zipfile -e awscliv2.zip . && chmod -R u+x aws && ./aws/install --bin-dir /usr/local/bin --update)
-  install -d /snap/bin && ln -sf /usr/local/bin/aws /snap/bin/aws
-fi
 . /etc/os-release
 curl -fsSL --retry 5 --retry-all-errors "https://packages.microsoft.com/config/ubuntu/${VERSION_ID}/packages-microsoft-prod.deb" -o /tmp/packages-microsoft-prod.deb
 dpkg -i /tmp/packages-microsoft-prod.deb
@@ -42,7 +69,7 @@ printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] 
 # Runner-enabled hosts need Node 24 for the managed artifact action's npm dependencies.
 curl -fsSL --retry 5 --retry-all-errors https://deb.nodesource.com/setup_24.x | bash -
 apt_retry update
-apt_retry install -y acl gh nodejs zip zstd xz-utils locales tzdata powershell uidmap slirp4netns dbus-user-session docker-ce-rootless-extras python3-pip python3-yaml
+apt_retry install -y "${packages[@]}"
 
 # Ubuntu 24.04 confines unprivileged user namespaces; rootless Docker needs this exception.
 cat > /etc/apparmor.d/usr.bin.rootlesskit <<'APPARMOR'
@@ -57,24 +84,53 @@ APPARMOR
 apparmor_parser -r /etc/apparmor.d/usr.bin.rootlesskit
 chmod 0750 /home/ubuntu
 
-runner_archive=/tmp/actions-runner.tar.gz
-curl -fsSL --retry 5 --retry-all-errors -o "$runner_archive" \
-  "https://github.com/actions/runner/releases/download/v$(gate runner_version)/actions-runner-linux-x64-$(gate runner_version).tar.gz"
-echo "$(gate runner_sha256)  ${runner_archive}" | sha256sum --check --strict
-install -d -m 0755 /opt/actions-runner
-tar -xzf "$runner_archive" -C /opt/actions-runner
-/opt/actions-runner/bin/installdependencies.sh
 }
-if [[ "$(/opt/actions-runner/bin/Runner.Listener --version 2>/dev/null)" != "$(gate runner_version)" ]]; then
+packages=(acl gh nodejs zip zstd xz-utils locales tzdata powershell uidmap slirp4netns dbus-user-session docker-ce-rootless-extras
+  python3-pip python3-yaml)
+if ! dpkg-query -W "${packages[@]}" > /dev/null 2>&1 || [[ ! -f /etc/apparmor.d/usr.bin.rootlesskit ]]; then
   install_prerequisites
 fi
 
-cat > /usr/local/bin/honua-gate-dockerd <<'DOCKERD'
+# The official bundle, not the snap: snap programs cannot start in a job, because runners have NoNewPrivileges.
+install_aws_cli() {
+  local staging
+  staging="$(mktemp -d)"
+  curl -fsSL --retry 5 --retry-all-errors -o "${staging}/aws.zip" \
+    "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-$(gate aws_cli_version).zip"
+  echo "$(gate aws_cli_sha256)  ${staging}/aws.zip" | sha256sum --check --strict
+  unzip -q "${staging}/aws.zip" -d "$staging"
+  "${staging}/aws/install" --update
+  rm -rf "${staging:?}"
+}
+[[ "$(readlink -f /usr/local/bin/aws)" == "/usr/local/aws-cli/v2/$(gate aws_cli_version)/"* ]] || install_aws_cli
+
+# Every job starts from this package, so root installs and owns it. Each version has its own directory, complete
+# once it has its name, because running jobs use the version they started with.
+runner_package="/opt/honua-actions-runner/$(gate runner_version)"
+install_runner_package() {
+  local staging
+  staging="$(mktemp -d /opt/honua-actions-runner/.new.XXXXXX)"
+  curl -fsSL --retry 5 --retry-all-errors -o "${staging}/package.tar.gz" \
+    "https://github.com/actions/runner/releases/download/v$(gate runner_version)/actions-runner-linux-x64-$(gate runner_version).tar.gz"
+  echo "$(gate runner_sha256)  ${staging}/package.tar.gz" | sha256sum --check --strict
+  install -d -m 0755 "${staging}/package"
+  tar --no-same-owner -xzf "${staging}/package.tar.gz" -C "${staging}/package"
+  "${staging}/package/bin/installdependencies.sh"
+  mv -T "${staging}/package" "$runner_package"
+  rm -rf "$staging"
+}
+install -d -m 0755 /opt/honua-actions-runner
+[[ -d "$runner_package" ]] || install_runner_package
+ln -sfn "$runner_package" /opt/honua-actions-runner/current.new
+mv -fT /opt/honua-actions-runner/current.new /opt/honua-actions-runner/current
+
+# Replaced atomically, like the registration script below: between jobs a runner may be running it.
+cat > /usr/local/bin/honua-gate-dockerd.new <<'DOCKERD'
 #!/bin/bash
 set -euo pipefail
-pool_first=13856
-ports_per_runner=768
-runner_limit=24
+pool_first=7712
+ports_per_runner=512
+runner_limit=48
 pool_last=$((pool_first + ports_per_runner * runner_limit - 1))
 if [[ "${1:-}" == --check-host ]]; then
   read -r first last < /proc/sys/net/ipv4/ip_local_port_range
@@ -85,8 +141,8 @@ if [[ "${1:-}" == --check-host ]]; then
   exit 0
 fi
 index="${HONUA_RUNNER_INDEX:-}"
-if [[ ! "$index" =~ ^([1-9]|1[0-9]|2[0-4])$ || "${_DOCKERD_ROOTLESS_CHILD:-}" != 1 ]]; then
-  echo 'Expected a rootless child and runner index 1-24.' >&2
+if [[ ! "$index" =~ ^([1-9]|[123][0-9]|4[0-8])$ || "${_DOCKERD_ROOTLESS_CHILD:-}" != 1 ]]; then
+  echo 'Expected a rootless child and runner index 1-48.' >&2
   exit 1
 fi
 # The kernel denies this unprivileged user namespace access to host network sysctls.
@@ -96,18 +152,23 @@ if [[ "${DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS:-}" != false ||
   echo 'Expected a rootless user mapping and attached child network namespace.' >&2
   exit 1
 fi
-# Runners 1-16 keep 20000-32287, the ranges their running daemons already use; 17-24 sit below them.
-first=$((pool_first + (index + 7) % runner_limit * ports_per_runner))
+# A daemon keeps the range it started with: change this layout only on drained runners.
+first=$((pool_first + (index - 1) * ports_per_runner))
 last=$((first + ports_per_runner - 1))
-sysctl -q -w "net.ipv4.ip_local_port_range=${first} ${last}"
+sysctl -q -w "net.ipv4.ip_local_port_range=${first} ${last}" net.ipv4.tcp_tw_reuse=1
 read -r actual_first actual_last < /proc/sys/net/ipv4/ip_local_port_range
-if [[ "$actual_first" != "$first" || "$actual_last" != "$last" ]]; then
-  echo "Runner port range was not applied: expected ${first}-${last}." >&2
+if [[ "$actual_first" != "$first" || "$actual_last" != "$last" || "$(< /proc/sys/net/ipv4/tcp_tw_reuse)" != 1 ]]; then
+  echo "Runner port range or reuse was not applied." >&2
   exit 1
 fi
+# Docker's systemd cgroup driver works without root only inside user-UID.slice, which the trunk full-run
+# pool leaves for its capped slice. There containers stay in Docker's own cgroup: the slice's limits
+# cover them, and a container's own memory or CPU limit is ignored.
+[[ "$(< /proc/self/cgroup)" != */trunkfull.slice/* ]] || set -- "$@" --exec-opt native.cgroupdriver=cgroupfs
 exec /usr/bin/dockerd "$@"
 DOCKERD
-chmod 0755 /usr/local/bin/honua-gate-dockerd
+chmod 0755 /usr/local/bin/honua-gate-dockerd.new
+mv -f /usr/local/bin/honua-gate-dockerd.new /usr/local/bin/honua-gate-dockerd
 /usr/local/bin/honua-gate-dockerd --check-host
 
 configure_rootless_ports() {
@@ -121,7 +182,7 @@ Environment="DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS=false"
 PORTS
 }
 
-cat > /usr/local/sbin/honua-gate-runner-registration <<'REGISTRATION'
+cat > /usr/local/sbin/honua-gate-runner-registration.new <<'REGISTRATION'
 #!/bin/bash
 set -euo pipefail
 umask 077
@@ -133,63 +194,10 @@ github() {
     -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "${@:2}"
 }
 cleanup_credentials() {
-  if [[ -f "${secrets}/queue-auth" ]]; then
-    github "${secrets}/queue-auth" -X DELETE https://api.github.com/installation/token > /dev/null || true
-  fi
   if [[ -f "${secrets}/runner-auth" ]]; then
     github "${secrets}/runner-auth" -X DELETE https://api.github.com/installation/token > /dev/null || true
   fi
   rm -rf "${secrets:?}"
-}
-# A job may be queued inside an in-progress workflow. Inspect every job page.
-run_has_no_waiting_heavy_jobs() {
-  local repository="$1" run="$2" page response count
-  for ((page=1; page<=10; page++)); do
-    response="$(github "${secrets}/queue-auth" \
-      "https://api.github.com/repos/${repository}/actions/runs/${run}/jobs?filter=latest&per_page=100&page=${page}")" || return 1
-    count="$(jq -er '.total_count | numbers | select(. >= 0 and . < 1000)' <<< "$response")" || return 1
-    jq -e --argjson count "$count" --argjson page "$page" '(.jobs | type == "array") and
-      (.jobs | length) == ([100, ($count - (($page - 1) * 100))] | min | if . < 0 then 0 else . end) and all(.jobs[];
-      (.status | type == "string") and (.labels | type == "array") and
-      all(.labels[]; type == "string"))' <<< "$response" > /dev/null || return 1
-    if jq -e '.jobs[] | select(.status != "completed" and .status != "in_progress") |
-      select(.labels | index("honua-heavy"))' <<< "$response" > /dev/null; then
-      return 1
-    fi
-    (( page * 100 < count )) || return 0
-  done
-  return 1
-}
-workflow_status_has_no_waiting_heavy_jobs() {
-  local repository="$1" status="$2" page response count run
-  for ((page=1; page<=10; page++)); do
-    response="$(github "${secrets}/queue-auth" \
-      "https://api.github.com/repos/${repository}/actions/runs?status=${status}&per_page=100&page=${page}")" || return 1
-    count="$(jq -er '.total_count | numbers | select(. >= 0 and . < 1000)' <<< "$response")" || return 1
-    jq -e --argjson count "$count" --argjson page "$page" '(.workflow_runs | type == "array") and
-      (.workflow_runs | length) == ([100, ($count - (($page - 1) * 100))] | min | if . < 0 then 0 else . end) and
-      all(.workflow_runs[]; (.id | type == "number"))' <<< "$response" > /dev/null || return 1
-    for run in $(jq -r '.workflow_runs[].id' <<< "$response"); do
-      [[ "$run" =~ ^[0-9]+$ ]] || return 1
-      run_has_no_waiting_heavy_jobs "$repository" "$run" || return 1
-    done
-    (( page * 100 < count )) || return 0
-  done
-  return 1
-}
-# Observation is advisory: two runners never offer light capacity. Missing Actions
-# permission, API errors or truncated search keep overflow registrations heavy-only.
-light_queue_clear() {
-  local repository status
-  repository="$(setting overflow_repository)"
-  [[ "$repository" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
-  github "${secrets}/app-auth" -X POST \
-    -d "$(jq -cn --arg repository "${repository#*/}" '{repositories:[$repository],permissions:{actions:"read"}}')" \
-    "https://api.github.com/app/installations/${installation}/access_tokens" |
-    jq -er '"Authorization: Bearer " + (.token | strings | select(length > 0))' > "${secrets}/queue-auth" || return 1
-  for status in queued in_progress waiting pending requested; do
-    workflow_status_has_no_waiting_heavy_jobs "$repository" "$status" || return 1
-  done
 }
 # An ephemeral runner may already have removed itself after its job.
 delete_runner() {
@@ -220,7 +228,7 @@ remove_offline_runners() {
     page=$((page + 1))
   done
   for id in "${ids[@]}"; do
-    delete_runner "$id" || echo "Could not remove offline runner ${id}; continuing boot cleanup." >&2
+    delete_runner "$id" || echo "Could not remove offline runner ${id}." >&2
   done
 }
 mode="${1:?registration mode required}"
@@ -236,7 +244,7 @@ case "$mode" in
 esac
 secrets="$(mktemp -d -p /run)"
 trap cleanup_credentials EXIT
-/snap/bin/aws ssm get-parameter --region "$(setting region)" --name "$(setting app_parameter)" \
+/usr/local/bin/aws ssm get-parameter --region "$(setting region)" --name "$(setting app_parameter)" \
   --with-decryption --query Parameter.Value --output text > "${secrets}/app.json"
 jq -r .private_key "${secrets}/app.json" > "${secrets}/key.pem"
 header="$(printf '{"alg":"RS256","typ":"JWT"}' | base64url)"
@@ -256,7 +264,7 @@ case "$mode" in
       if [[ -n "$group_id" ]]; then
         remove_offline_runners "$group_id"
       else
-        echo "Runner group ${group} does not exist; nothing to prune." >&2
+        echo "Runner group ${group} does not exist." >&2
       fi
     done
     ;;
@@ -269,13 +277,6 @@ case "$mode" in
   register)
     user="gate-runner-${index}"
     runner="$(jq -c --argjson index "$index" '.runners[$index - 1]' "$config")"
-    if [[ "$(jq -r '.light_overflow // false' <<< "$runner")" == true ]]; then
-      if light_queue_clear; then
-        runner="$(jq '.labels |= (. + ["honua-light"] | unique)' <<< "$runner")"
-      else
-        echo "Heavy queue not proven clear; runner ${index} stays heavy-only." >&2
-      fi
-    fi
     group="$(jq -r .group <<< "$runner")"
     group_id="$(group_id_named "$group")"
     [[ -n "$group_id" ]] || { echo "Runner group ${group} does not exist." >&2; exit 1; }
@@ -296,7 +297,8 @@ case "$mode" in
     ;;
 esac
 REGISTRATION
-chmod 0700 /usr/local/sbin/honua-gate-runner-registration
+chmod 0700 /usr/local/sbin/honua-gate-runner-registration.new
+mv -f /usr/local/sbin/honua-gate-runner-registration.new /usr/local/sbin/honua-gate-runner-registration
 
 prepare_file="$(mktemp /usr/local/sbin/.honua-gate-runner-prepare.XXXXXX)"
 cat > "$prepare_file" <<'PREPARE'
@@ -310,22 +312,45 @@ home="/home/${user}"
 config=/etc/honua-gate-runner.json
 setting() { jq -r ".$1" "$config"; }
 
+# The runner unit kills its job cgroup; this stops only its rootless Docker cgroup.
+end_previous_job() { systemctl stop "honua-gate-user@${index}.service"; }
+
 # Container users map to the account's subordinate UIDs, so their files count as the job's too.
-end_previous_job() {
-  local sub_start sub_count
-  # The runner unit kills its job cgroup; this stops only its rootless Docker cgroup.
-  systemctl stop "honua-gate-user@${index}.service"
+# The complete search enters the directories of every account, so its time grows with their files. It runs before a
+# runner takes its next job; the stop timeout leaves room only for what lies directly in the shared directories.
+remove_temporary_files() {
+  local sub_start sub_count owned
   IFS=: read -r _ sub_start sub_count < <(grep "^${user}:" /etc/subuid)
-  find /tmp /var/tmp /dev/shm -xdev -mindepth 1 \( -user "$user" -o \
-    \( -uid "+$((sub_start - 1))" -uid "-$((sub_start + sub_count))" \) \) -delete 2>/dev/null || true
+  owned=( \( -user "$user" -o \( -uid "+$((sub_start - 1))" -uid "-$((sub_start + sub_count))" \) \) )
+  if [[ "$1" == direct ]]; then
+    find /tmp /var/tmp /dev/shm -xdev -mindepth 1 -maxdepth 1 "${owned[@]}" -execdir rm -rf --one-file-system -- {} +
+  else
+    find /tmp /var/tmp /dev/shm -xdev -mindepth 1 "${owned[@]}" -delete
+  fi 2>/dev/null || true
+}
+
+free_gib() { df -BG --output=avail / | tail -1 | tr -dc 0-9; }
+
+# Jobs that end together would slow each other's deletes for minutes, so the home is renamed away in one step
+# and honua-gate-runner-trash.service deletes it. Below the disk floor the runner waits for its own delete.
+empty_home() {
+  if [[ -n "$(ls -A "$home" 2>/dev/null)" ]]; then
+    { (( $(free_gib) >= $(setting min_free_disk_gib) )) &&
+      mv -T "$home" "/home/.gate-runner-trash/${index}-$(date +%s%N)"; } ||
+      find "$home" -mindepth 1 -delete
+  fi
+  install -d -o "$user" -g "$user" -m 0700 "$home"
 }
 
 restore_pristine_home() {
-  find "$home" -mindepth 1 -delete
+  local package
+  package="$(readlink -e /opt/honua-actions-runner/current)"
+  empty_home
   rsync -a --chown="${user}:${user}" "/var/lib/honua-gate-runner/home-${index}/" "${home}/"
   install -d -o "$user" -g "$user" -m 0700 "${home}/.cache/tmp"
-  cp -a /opt/actions-runner "${home}/runner"
-  chown -R "${user}:${user}" "${home}/runner"
+  # The bundled Node.js versions are nearly 90% of the package, and jobs only read them: link to them.
+  rsync -a --exclude=/externals --chown="${user}:${user}" "${package}/" "${home}/runner/"
+  ln -s "${package}/externals" "${home}/runner/"
   systemctl start "honua-gate-user@${index}.service"
   for _ in $(seq 1 60); do
     [[ -S "/run/user/${uid}/docker.sock" ]] && return 0
@@ -343,29 +368,30 @@ block_instance_metadata() {
 }
 
 require_free_disk() {
-  local free_gib
-  free_gib="$(df -BG --output=avail / | tail -1 | tr -dc 0-9)"
-  if (( free_gib < $(setting min_free_disk_gib) )); then
-    echo "Only ${free_gib} GiB free; runner ${index} waits for disk before taking a job." >&2
+  # Files waiting for deletion still count as used.
+  if (( $(free_gib) < $(setting min_free_disk_gib) )); then
+    echo "Only $(free_gib) GiB free; runner ${index} waits for disk before taking a job." >&2
     return 1
   fi
 }
 
 check_prerequisites() {
-  # Unlike runuser/PAM, setpriv preserves the service's open-file limit.
-  setpriv --reuid "$uid" --regid "$(id -g "$user")" --init-groups \
+  # Unlike runuser/PAM, setpriv preserves the service's open-file limit. Jobs have no new privileges either.
+  setpriv --reuid "$uid" --regid "$(id -g "$user")" --init-groups --no-new-privs \
     env HOME="$home" /bin/bash -c '. /etc/honua-gate-runner-env; exec /usr/local/bin/honua-gate-runner-check'
 }
 
 end_previous_job
-[[ "${2:-}" != --clean ]] || { find "$home" -mindepth 1 -delete; exit 0; }
+[[ "${2:-}" != --clean ]] || { remove_temporary_files direct; empty_home; exit 0; }
+remove_temporary_files all
 [[ ! -e /run/honua-gate-runner-draining ]] || exit 1
 require_free_disk
 restore_pristine_home
 block_instance_metadata
 check_prerequisites
 [[ ! -e /run/honua-gate-runner-draining ]] || exit 1
-/usr/local/sbin/honua-gate-runner-registration register "$index"
+# Every start costs GitHub API calls, so a failed registration must not repeat at the restart interval.
+/usr/local/sbin/honua-gate-runner-registration register "$index" || { sleep $((60 + RANDOM % 120)); exit 1; }
 PREPARE
 chmod 0700 "$prepare_file"
 mv -f "$prepare_file" /usr/local/sbin/honua-gate-runner-prepare
@@ -413,7 +439,7 @@ chmod 0755 "$admit_file"
 mv -f "$admit_file" /usr/local/bin/honua-gate-runner-admit.sh
 # Fail the bootstrap here, rather than every runner start, when others could replace the hook.
 [[ "$(stat -Lc %u /usr/local/bin)" == 0 && -z "$(find /usr/local/bin -maxdepth 0 -perm /022)" ]] ||
-  { echo "The job admission hook directory must be owned by root and closed to group and others." >&2; exit 1; }
+  { echo "The job admission hook directory must be root-only." >&2; exit 1; }
 
 cat > /usr/local/bin/honua-gate-runner-run <<'RUN'
 #!/bin/bash
@@ -463,6 +489,7 @@ set -euo pipefail
 for tool in gh jq python3 pwsh docker git zip unzip curl node npm tar gzip xz zstd timeout openssl; do
   command -v "$tool" > /dev/null
 done
+aws --version
 node -e 'if (Number(process.versions.node.split(".")[0]) < 24) process.exit(1)'
 python3 -c 'import yaml; assert int(yaml.__version__.split(".")[0]) == 6'
 python3 -m pip install --dry-run --no-index 'PyYAML>=6,<7'
@@ -512,20 +539,21 @@ pool_idle_count() {
 }
 heavy_idle_count() {
   jq -e '
-    .runners | select(type == "array") | map(select(.pool != "trunk-full")) | select(length <= 10) |
+    .runners | select(type == "array") | map(select(.pool | IN("trunk-full", "short") | not)) |
     select(all(.[]; .pool == "gate" or .pool == "heavy")) |
     map(select(.pool == "heavy")) |
-    select(length > 0 and length <= 8) |
+    select(length > 0) |
     select(all(.[]; (.labels | type) == "array" and (.labels | index("honua-heavy")) != null))
     | true' "$config" > /dev/null || { echo 0; return; }
   pool_idle_count heavy
 }
 heavy_idle="$(heavy_idle_count)"
-/snap/bin/aws ssm put-parameter --region "$(setting region)" --name "$(setting heartbeat_parameter)" \
+/usr/local/bin/aws ssm put-parameter --region "$(setting region)" --name "$(setting heartbeat_parameter)" \
   --type String --overwrite --value \
   "$(jq -cn --arg instance "$instance" --argjson at "$(date +%s)" --argjson idle "$idle" \
     --argjson heavy_idle "$heavy_idle" --argjson trunk_full_idle "$(pool_idle_count trunk-full)" \
-    '{instance: $instance, at: $at, idle: $idle, heavy: {version: 1, idle: $heavy_idle},
+    --argjson homes_waiting "$(find /home/.gate-runner-trash -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)" \
+    '{instance: $instance, at: $at, idle: $idle, homes_waiting: $homes_waiting, heavy: {version: 1, idle: $heavy_idle},
       trunk_full: {version: 1, idle: $trunk_full_idle}}')" > /dev/null
 HEARTBEAT
 chmod 0700 /usr/local/sbin/honua-gate-runner-prepare /usr/local/sbin/honua-gate-runner-heartbeat
@@ -548,7 +576,7 @@ ExecStopPost=+/usr/local/sbin/honua-gate-runner-registration remove %i
 ExecStopPost=+/usr/local/sbin/honua-gate-runner-prepare %i --clean
 TimeoutStopSec=45
 Restart=always
-RestartSec=15
+RestartSec=5
 TimeoutStartSec=5min
 KillMode=control-group
 LimitNOFILE=65536:524288
@@ -714,22 +742,50 @@ runner_resource_environment() {
 
 limits='"[Slice]\nCPUQuota=\(.cpu_quota_percent)%\nMemoryMax=\(.memory_max_gib)G"'
 if jq -e .trunk_full_pool "$gate_config" > /dev/null; then
-  install -d /etc/systemd/system/trunkfull.slice.d
+  install -d /etc/systemd/system/trunkfull{,-}.slice.d
   # Half the CPU weight of user.slice, so lane builds and the other runners win a contended host.
   # The task limit is the one systemd gives every user slice.
   jq -r ".trunk_full_pool | $limits + \"\nCPUWeight=50\nTasksMax=33%\"" "$gate_config" \
     > /etc/systemd/system/trunkfull.slice.d/50-pool.conf
+  # Applies to each runner's slice, so one runner cannot use up the pool's tasks.
+  printf '[Slice]\nTasksMax=2%%\n' > /etc/systemd/system/trunkfull-.slice.d/50-pool.conf
+fi
+# Memory limits for everything that is not trunk full-run work: user.slice holds the PR runners and the
+# lane sessions, whose own limit is inside it. Lane containers belong to the host's Docker, outside both.
+if jq -e .memory "$gate_config" > /dev/null; then
+  lane_uid="$(id -u ubuntu)"
+  install -d /etc/systemd/system/{user,"user-$lane_uid",lanedocker}.slice.d
+  printf '[Slice]\nMemoryMax=%sG\n' "$(gate memory.user_slice_gib)" > /etc/systemd/system/user.slice.d/50-build-host.conf
+  printf '[Slice]\nMemoryMax=%sG\nCPUWeight=400\n' "$(gate memory.lane_sessions_gib)" > "/etc/systemd/system/user-$lane_uid.slice.d/50-build-host.conf"
+  printf '[Slice]\nMemoryMax=%sG\nCPUWeight=50\n' "$(gate memory.lane_containers_gib)" > /etc/systemd/system/lanedocker.slice.d/50-build-host.conf
+  echo '{"cgroup-parent":"lanedocker.slice"}' > /etc/docker/daemon.json
+  # Docker reads it only when it starts, and a start stops running containers.
+  [[ -n "$(docker ps -q)" ]] || systemctl restart docker
+  # When user.slice is full, the kernel ends the process with the highest score first. The Actions runner gives its
+  # jobs 500, to which their memory adds up to 100. Lanes come in over SSH and inherit this one, so they go first.
+  ssh_setting=/etc/systemd/system/ssh.service.d/50-build-host.conf
+  install -d /run/sshd "${ssh_setting%/*}"
+  grep -qsx OOMScoreAdjust=700 "$ssh_setting" || printf '[Service]\nOOMScoreAdjust=700\n' > "$ssh_setting"
+  # Only a service that started before the setting was written lacks it.
+  if (( $(stat -c %Y "$ssh_setting") > $(date -d "$(systemctl show -p ExecMainStartTimestamp --value ssh)" +%s) )); then
+    # SSH is the only way into this host: a bad configuration must not stop the listener.
+    /usr/sbin/sshd -t
+    systemctl daemon-reload
+    # Open sessions survive the restart and keep their score until they end.
+    systemctl restart ssh
+  fi
 fi
 for index in $(seq 1 "$(gate runner_count)"); do
   user="gate-runner-${index}"
   id -u "$user" > /dev/null 2>&1 || provision_account "$index"
   configure_rootless_ports "/var/lib/honua-gate-runner/home-${index}" "$index"
-  uid="$(id -u "$user")"
   configure_user_manager "$index"
   slice="$(runner_slice "$index")"
   # The runner and its rootless Docker share the account's slice, so one ceiling covers both.
   install -d "/etc/systemd/system/${slice}.d" "/etc/systemd/system/honua-gate-runner@${index}.service.d"
-  jq -r --argjson index "$index" ".runners[\$index - 1] | $limits" "$gate_config" \
+  # Short jobs yield to lane builds and the other runners on a contended host.
+  jq -r --argjson index "$index" \
+    ".runners[\$index - 1] | $limits + (if .pool == \"short\" then \"\nCPUWeight=25\" else \"\" end)" "$gate_config" \
     > "/etc/systemd/system/${slice}.d/50-gate-runner.conf"
   printf '[Service]\nSlice=%s\n' "$slice" > "/etc/systemd/system/honua-gate-runner@${index}.service.d/50-slice.conf"
   runner_resource_environment "$index" > "/etc/systemd/system/honua-gate-runner@${index}.service.d/55-codeql-resources.conf"
@@ -744,5 +800,9 @@ done
 systemctl daemon-reload
 systemctl enable --now honua-gate-runner-heartbeat.timer honua-gate-runner-spot-notice.timer
 for index in $(seq 1 "$(gate runner_count)"); do
-  systemctl enable --now --no-block "honua-gate-runner@${index}.service"
+  if jq -e --argjson index "$index" '.disabled_runners // [] | any(. == $index)' "$gate_config" > /dev/null; then
+    systemctl disable "honua-gate-runner@${index}.service"
+  else
+    systemctl enable --now --no-block "honua-gate-runner@${index}.service"
+  fi
 done

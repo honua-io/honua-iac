@@ -27,28 +27,32 @@ fields (actual identifiers and recipient stay out of repository text):
 | `budget_alert_email` | Recipient for actual-cost alerts |
 
 The loader's bootstrap identity needs SSM GetParameter, KMS Decrypt if applicable,
-and access to the separate encrypted backend. The lane identity gets neither.
+and access to the separate encrypted backend, directly or through a role that
+`backend.tf` names. The lane identity gets neither.
 From this directory, main runs:
 
 ```bash
 umask 077
 python3 ../aws-gate-tools/gate_tools.py load-config "$GATE_RUNTIME_PARAMETER" terraform.tfvars.json
 cp backend.tf.example backend.tf
-# Edit the private backend copy: existing bucket, access role and a dedicated state key.
+# Edit the private backend copy: existing bucket; add assume_role only if you reach it through a separate role.
 terraform init
 terraform fmt -check
 terraform validate
-terraform plan -out=gate.tfplan
+# The live reaper deletes retained gate trails. Without this flag the plan switches that off.
+# In a new account, leave the flag out until you have reviewed the reaper's dry-run log.
+terraform plan -var protection_trail_cleanup_dry_run=false -out=gate.tfplan
 # Review the saved plan privately, including account, trust, denies and cost filter.
 terraform apply gate.tfplan
 ```
 
 This root is recorded applied as an operator root in `../drift-roots.json`: the nightly drift plan
 only checks that its state exists, and `scripts/bootstrap-drift-operator.sh` plans it with operator
-credentials, the SSM input above and the private `backend.tf`.
+credentials and the SSM input above. It passes the same flag, from `operator.vars` in
+`drift-roots.json`, and fills in the state bucket and key itself, so it needs a private
+`backend.tf` only if the operator reaches the bucket through a separate role.
 Use the sensitive outputs privately for the lane assume-role target,
 CloudFormation RoleARN and template permissions boundary, as described above.
-No apply is performed by this change.
 
 Every gate stack must carry the user tag `HonuaGate=true` (for example, supply
 `--tags Key=HonuaGate,Value=true` to CloudFormation create and update commands). The lane policy denies creates
@@ -122,7 +126,24 @@ create from overwrite, so those calls are limited to `honua-gate-*` names
 CloudFormation: the stack's lookup function reads its own stack's status and
 resource list during an update, so the boundary allows
 `cloudformation:DescribeStacks` and `cloudformation:ListStackResources`, behind
-the stack-tag deny. Workload roles get no other CloudFormation call.
+the stack-tag deny. The stack's protection function sets its own stack policy and
+termination protection after each operation, so the boundary also allows
+`cloudformation:GetStackPolicy`, `cloudformation:SetStackPolicy` and
+`cloudformation:UpdateTerminationProtection`, on `honua-gate-*` stacks only and
+behind the same deny. Workload roles get no other CloudFormation call. The
+function calls them with its own role, so the CloudFormation service role gains
+nothing (it already holds them for nested gate stacks). The lane may call
+`cloudformation:UpdateTerminationProtection` on `honua-gate-*` stacks, because an
+install with the default parameters has it on and cannot be deleted until it is
+off. While `DeletionProtection=true`, the stack's protection function turns it on
+again within five minutes, so first update the stack with
+`DeletionProtection=false`, then turn termination protection off and delete the
+stack. The reapers skip a stack that has termination protection on.
+
+The stack-tag deny lets the function's three calls through only if CloudFormation
+passes the stack's tags for them. That is not yet confirmed on AWS: check it on
+the first gate install that uses the default parameters. If the tags are missing,
+the calls are refused and `StackUnprotected` alarms.
 
 AWS Config: the stack's recorder function finds the account's recorder or
 creates, starts and (when its create rolls back) removes its own, so the
@@ -893,7 +914,7 @@ does not keep its credentials. To restore a gate snapshot, restore within the
 recovery window (`aws secretsmanager restore-secret`) or pass the secret to the
 new stack as a parameter before the next nightly run.
 
-The same invocation also plans retained `honua-protection-<stack guid>` trails whose log bucket name starts with `honua-gate-`, whose home region is the gate region, and which no live stack still owns or references. It then empties and deletes that bucket, including a leftover `honua-gate-*-protectiontrailbucket-*` bucket after its stack is gone. `honua-audit` trails and buckets are denied, and so are deletes in the Launch Stack template bucket. Trails in another region, with any other name, or logging to any other bucket are left alone. The ownership check reads the resources of every live stack in the account. More than 50 live stacks fail the pass before any deletion. A bucket still used by a trail that is not deleted is left in place. This pass follows `protection_trail_cleanup_dry_run` (default true). Main sets it to false and applies before invoking the reaper. Lanes do not apply. The CloudFormation service-role rollback of a trail that was never created is a separate fence.
+The same invocation also plans retained `honua-protection-<stack guid>` trails whose log bucket name starts with `honua-gate-`, whose home region is the gate region, and which no live stack still owns or references. It then empties and deletes that bucket, including a leftover `honua-gate-*-protectiontrailbucket-*` bucket after its stack is gone. `honua-audit` trails and buckets are denied, and so are deletes in the Launch Stack template bucket. Trails in another region, with any other name, or logging to any other bucket are left alone. The ownership check reads the resources of every live stack in the account. More than 50 live stacks fail the pass before any deletion. A bucket still used by a trail that is not deleted is left in place. This pass follows `protection_trail_cleanup_dry_run` (default true, log only). It checks names and live stacks, not tags or age, so review the log of a dry run before the first apply with false in an account. The current gate account has it on. Lanes do not apply. The CloudFormation service-role rollback of a trail that was never created is a separate fence.
 
 ## Authenticated release producers
 
@@ -928,7 +949,9 @@ an authenticated producer receipt.
 
 `leftover_list_role_arn` (`HonuaGateLeftoverList`, `leftover-list.tf`) is for list mode
 of `clean-gate-leftovers.yml` in honua-release. That workflow lists what deleted gate
-stacks kept, for a person to approve. The role only reads; this root has no role for the
+stacks kept, for a person to approve. The soak of `live-failure-suite.yml` uses it as well,
+to see that the account's one threat detector and configuration recorder exist before it
+creates installs side by side. The role only reads; this root has no role for the
 workflow's delete mode. Only the release producer role may assume it, so it is reachable
 from the `gate` environment on `trunk` and not from a lane host. A session lasts at most
 one hour.
@@ -1017,8 +1040,9 @@ service-linked role as the caller, so the role may create exactly
 
 The credential-rotation case stores the new application database password as
 this role: `secretsmanager:PutSecretValue` on
-`secret:ApplicationDatabaseCredentials-*` with the CloudFormation-owned
-`honua-gate-*` stack-name tag, and `kms:GenerateDataKey`/`kms:Decrypt` on
+`secret:ApplicationDatabaseCredenti*` (CloudFormation shortens the logical id in
+the name it generates) with the CloudFormation-owned `honua-gate-*` stack-name
+tag, and `kms:GenerateDataKey`/`kms:Decrypt` on
 `HonuaGate=true` keys only through Secrets Manager. Reading any secret stays
 explicitly denied, so the role can replace that password and never read it back.
 
@@ -1053,7 +1077,8 @@ because neither carries tags when its create is authorized.
 
 - `AWS::FIS::ExperimentTemplate`. FIS authorizes a template write against the
   template and against each action in it, so writes are allowed on exactly
-  `action/aws:ecs:stop-task` and `action/aws:rds:reboot-db-instances`. Three
+  `action/aws:ecs:stop-task`, `action/aws:rds:reboot-db-instances` and
+  `action/aws:ecs:task-kill-process`. Three
   independent denies on templates require the three gate tags on the resource or
   the request; they do not reach the AWS-owned actions, which carry no tags.
   `DenyFisTagTakeover` also requires the CloudFormation-owned stack-name tag on
@@ -1076,18 +1101,70 @@ It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
 `HonuaGateFisBoundary`), and `iam:PassRole` to `fis.amazonaws.com` for
 `honua-gate-*-fis-role` only.
 
+### Hard-kill install
+
+One gate case kills the server process with `SIGKILL` while an import runs. AWS
+FIS has no way to do that from outside a Fargate task: it sends a command to an
+SSM agent container inside the task. Only the gate's own copy of the template
+has that container; the published template has none. The rights are in
+`hard-kill.tf`.
+
+- `HonuaGateFaultWorkloadBoundary` (`hard_kill_boundary_arn`) is
+  `HonuaGateWorkloadBoundary` without its Batch entries and with three more
+  rights: pass `HonuaGateFaultAgent` to Systems Manager, create an activation,
+  and tag it. Batch makes room for them inside the 6,144-character quota, so the
+  install must not use the installer's `batch` feature. A test rebuilds the
+  policy from the shared one and fails on any other difference. The shared
+  boundary does not change.
+- CloudFormation may create a role under that boundary only with a
+  `honua-gate-*` name, the tags `HonuaGate=true` and
+  `honua:stack-name=honua-gate-*`, and `honua:gate-variant=hard-kill`. These tag
+  conditions stop mistakes, not intent: whoever may create gate stacks can also
+  set the tags.
+- The task may create an activation only with the first two tags on the request,
+  and may tag nothing that exists: the statement leaves out every `type/name` ARN.
+  `ssm:CreateActivation` has no resource. Unconfirmed until the first live run:
+  which resource AWS checks for `ssm:AddTagsToResource` when an activation is
+  created with tags. If it is an ARN, the creation fails, and that one ARN type
+  has to be added.
+- No condition limits how many nodes an activation allows or how long it lives.
+  The agent script asks for one node and 10 minutes.
+- `HonuaGateFaultAgent` is what the agent acts as once registered. It reports
+  itself, receives commands, deletes its activation and deregisters gate nodes.
+  It opens no session and reads no parameter, secret or object, and Terraform
+  removes any other policy from it.
+- Experiment roles may send `AWSFIS-Run-Kill-Process` and no other document, only
+  to a managed node that carries the three gate tags and whose `ECS_TASK_ARN` tag
+  names a task in a `honua-gate-*` cluster. The agent container sets these tags,
+  so a node without them, or with only some, is out of reach. CloudFormation may
+  pass an experiment role to AWS FIS only.
+- `HonuaGateRunsItself`, which runs the case, and `HonuaGateLeftoverList` may list
+  managed nodes and activations: the case fails if its registration is still there
+  at the end, and one that outlives its stack is found later. Nothing removes such
+  a registration by itself: an operator has to deregister the node.
+
+What AWS cannot limit, so it holds for the whole account:
+
+- the agent role may delete any activation;
+- experiment roles may list and cancel any Run Command, and a listed command shows
+  its parameters;
+- all hard-kill installs share the agent role, so one agent can deregister the node
+  of another, and may be able to report or answer for it. That can fail or falsify
+  a gate result; it gives no access.
+
 ### Lane teardown and restore drill grants
 
 `lane-recovery.tf` lets `HonuaGateLane` finish what two honua-release tools start:
 
 | Action | Resource | Needed by |
 |---|---|---|
-| `cloudformation:CancelUpdateStack` | gate stacks, by name; the action takes no service-role condition | a teardown that meets a hanging update |
 | `cloudtrail:DeleteTrail` | `trail/honua-protection-*`, unless another stack owns the trail | `reap_gate_stacks.py`: a customer-package stack keeps its trail |
-| `s3:ListBucketVersions`, `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:DeleteBucket` | `honua-gate-*-protectiontrailbucket-*` | the same teardown, for the trail's bucket |
+| `s3:ListBucketVersions`, `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:DeleteBucket` | `honua-gate-*-protectiontrail*` | the same teardown, for the trail's bucket |
 | `cloudformation:CreateChangeSet`, `DescribeChangeSet`, `ExecuteChangeSet` | gate stacks; change sets named `upgrade-` or `rollback-` plus eight characters | `cfn_upgrade_dr_aws.py`, the image upgrade and its reversal |
+| `cloudformation:CancelUpdateStack` | gate stacks, by name; the action takes no service-role condition | a teardown that meets a hanging update |
 | `rds:DescribeDBInstances` | `db:honua-gate-*` | the drill's checks and waiters |
 | `rds:CreateDBSnapshot`, `rds:RestoreDBInstanceFromDBSnapshot` | from a gate-tagged database or snapshot to `*-snap-????????` and `*-rst-????????` names | the drill's restore |
+| `rds:AddTagsToResource` | `snapshot:honua-gate-*-snap-????????` | the drill's snapshot: a gate database copies its tags to it |
 | `rds:DeleteDBInstance`, `rds:DeleteDBSnapshot` | only those two name patterns | the drill and `gate_restored_databases.py` |
 | `kms:CreateGrant` | gate-tagged keys, only through RDS | encrypted snapshots and restores |
 | `kms:DescribeKey` | every key in the account | the same, and the check of what a deleted stack left |
@@ -1097,7 +1174,8 @@ It also allows `iam:CreateRole`, `iam:PutRolePermissionsBoundary` (pinned to
   trail and trail logs of a running gate stack, and an untagged `honua-protection-*`
   trail made by hand.
 - **Bucket name:** CloudFormation may shorten the `protectiontrailbucket` part for a
-  stack name longer than 28 characters. The lane is then refused that bucket.
+  stack name longer than 28 characters. The pattern allows that as long as
+  `protectiontrail` is left; if less is left, the lane is refused that bucket.
 - **Change sets** only update an existing `HonuaGate=true` stack through the gate
   service role. They cannot name resources to import. No condition key covers the
   `ImportExistingResources` option, which adopts resources with custom names; only

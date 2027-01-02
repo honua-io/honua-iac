@@ -170,7 +170,8 @@ run "native_profile_is_projected_without_live_claims" {
       output.deployment_contract.dependencies.cache.kind == "none" &&
       !contains(keys(output.deployment_contract.secret_refs), "redis_connection") &&
       !output.deployment_contract.dependencies.database.managed &&
-      output.operations_contract.resilience.protection_profile.health_sources.functional_check_path == output.operations_contract.resilience.protection_profile.health_sources.readiness_check_path &&
+      output.operations_contract.resilience.protection_profile.health_sources.functional_check_path == "/healthz/live" &&
+      output.operations_contract.resilience.protection_profile.health_sources.readiness_check_path == "/healthz/ready" &&
       output.operations_contract.resilience.protection_profile.recovery.recovery_time_bound_seconds == null
     )
     error_message = "The installed contract must match the native target with no cache while keeping readiness, provider startup protection and live recovery qualification distinct."

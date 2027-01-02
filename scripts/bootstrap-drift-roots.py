@@ -30,6 +30,49 @@ def root_dirs(base: Path = BOOTSTRAP) -> list[str]:
     return sorted(p.name for p in base.iterdir() if p.is_dir() and any(p.glob("*.tf")))
 
 
+def declared_variables(root: Path) -> set[str]:
+    return {name for path in root.glob("*.tf")
+            for name in re.findall(r'^variable\s+"([^"]+)"', path.read_text(encoding="utf-8"), re.MULTILINE)}
+
+
+def required_variables(root: Path) -> set[str]:
+    """Declared without a default. A block ends on its own line, or with a brace in the first column."""
+    block = re.compile(r'^variable\s+"([^"]+)"\s*\{(?:([^\n]*)\}[ \t]*$|(.*?)^\})', re.MULTILINE | re.DOTALL)
+    return {name for path in root.glob("*.tf")
+            for name, line, body in block.findall(path.read_text(encoding="utf-8"))
+            if not re.search(r"(?:^|\{)\s*default\s*=", line or body, re.MULTILINE)}
+
+
+def missing_inputs_problems(name: str, operator: dict, root: Path) -> list[str]:
+    """A root without an SSM parameter runs on its defaults, so each of its inputs needs one."""
+    if operator.get("tfvars_parameter", "") is not None:
+        return []
+    values = operator.get("vars", {})
+    missing = sorted(required_variables(root) - set(values if isinstance(values, dict) else {}))
+    return [f"{name}: tfvars_parameter is null, but the root requires {', '.join(missing)}"] if missing else []
+
+
+def is_plain_value(value) -> bool:
+    """One line only: the drift script passes one Terraform argument per line, so a second line would be a flag."""
+    return isinstance(value, (bool, int, float)) or isinstance(value, str) and value.isprintable()
+
+
+def operator_vars_problems(name: str, operator: dict, root: Path) -> list[str]:
+    values = operator.get("vars", {})
+    if not isinstance(values, dict):
+        return [f"{name}: operator.vars must be an object"]
+    declared = declared_variables(root)
+    found = [f"{name}: operator.vars sets {key!r}, which the root does not declare" for key in values if key not in declared]
+    return found + [f"{name}: operator.vars {key!r} must be true, false, a number or a one-line string"
+                    for key, value in values.items() if not is_plain_value(value)]
+
+
+def names_its_inputs(operator: dict) -> bool:
+    """Null says that the root runs on its defaults; a missing name is a mistake."""
+    parameter = operator.get("tfvars_parameter", "")
+    return parameter is None or str(parameter).startswith("/")
+
+
 def problems(manifest: dict, base: Path = BOOTSTRAP) -> list[str]:
     found = []
     present = root_dirs(base)
@@ -45,8 +88,11 @@ def problems(manifest: dict, base: Path = BOOTSTRAP) -> list[str]:
         if operator is not None:
             if not entry.get("applied") or "vars" in entry:
                 found.append(f"{name}: an operator root is applied and takes its inputs from SSM, not vars")
-            if not (isinstance(operator, dict) and str(operator.get("tfvars_parameter", "")).startswith("/") and operator.get("region")):
-                found.append(f"{name}: operator needs tfvars_parameter (an SSM name) and region")
+            if not (isinstance(operator, dict) and names_its_inputs(operator) and operator.get("region")):
+                found.append(f"{name}: operator needs tfvars_parameter (an SSM name, or null for the defaults) and region")
+            if isinstance(operator, dict):
+                found += operator_vars_problems(name, operator, base / name)
+                found += missing_inputs_problems(name, operator, base / name)
         elif entry.get("applied") and not isinstance(entry.get("vars"), dict):
             found.append(f"{name}: applied roots need a vars object (may be empty)")
     return found

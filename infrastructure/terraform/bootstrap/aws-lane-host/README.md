@@ -1,57 +1,24 @@
-# Lane host
+# Retired lane host
 
-An on-demand Ubuntu 24.04 instance that runs headless Claude Code release lanes, so they do not
-run on an operator workstation. Heavy .NET work still goes to the Spot build host
-(`bootstrap/aws-build-host`), which this host wakes and reaches over SSH.
+The on-demand lane host was removed on 29 December 2026: instance, address, network, key pair,
+instance profile, role permissions and budget. Its data volume was deleted the same day, after its
+unpushed work was rescued. This root holds the one resource left. It takes no inputs.
 
-- One on-demand instance (default `m6i.4xlarge`: 16 vCPU, 64 GiB), Elastic IP, SSH only from
-  `allowed_ssh_cidrs`, plus SSM Session Manager. No other inbound access.
-- A separate encrypted gp3 data volume (default 500 GiB) mounted at `/home/ubuntu/lanes`. It has
-  `prevent_destroy` and survives instance replacement. `/home/mike` links to `lanes/home`, so lane
-  scripts written with workstation paths run unchanged under the `ubuntu` account.
-- Bootstrap installs Docker, Node 22, a pinned Claude Code, gh, the AWS CLI, the .NET 11 SDK (for
-  read-only MSBuild queries) and rtk, checksum-verified.
-- A monthly budget alert on the instance's on-demand compute.
+| Resource | Why it is still here | Remove it when |
+|---|---|---|
+| `aws_iam_role.lanes` | Has no permissions and no instance profile. `HonuaGateLane` in `bootstrap/aws-gate-runtime` still names it in its trust policy through `lane_principal_arns`, and IAM rejects a trust policy that names a missing role, so deleting it first would break that root's next apply. | `lane_principal_arns` no longer lists it and that change is applied. |
 
-## Secrets
+When it is gone, delete this directory with its entries in `../drift-roots.json` and
+`.github/workflows/terraform-ci.yml`, then delete the SSM parameter `/honua/lane-host/tfvars`.
+The operator drift script requires that parameter to exist until then; its values are unused.
 
-Credentials never enter Terraform state. Create three SecureString parameters under
-`parameter_prefix` (default `/honua/lane-host`) before the first apply, reading each value from a
-file so it is never echoed:
+Do not delete `/honua/lane-host/bot-app-id` or `/honua/lane-host/bot-app-key` with the host:
+`bootstrap/aws-light-runners` reads both.
 
-| Parameter | Contents |
-|---|---|
-| `claude-credentials` | Claude Code login (`~/.claude/.credentials.json`) |
-| `github-token` | GitHub token for the lane account |
-| `build-ssh-key` | Private key the build host accepts for `ubuntu` |
-
-```bash
-aws ssm put-parameter --region eu-north-1 --type SecureString --overwrite \
-  --name /honua/lane-host/claude-credentials --value file://$HOME/.claude/.credentials.json
-```
-
-At every boot `honua-lane-secrets.service` writes the GitHub token and SSH key. It keeps an
-existing Claude login because Claude Code rotates it in place; run
-`sudo honua-lane-secrets --replace-claude` after updating that parameter.
-
-## Apply
+## Plan
 
 ```bash
 cp backend.tf.example backend.tf   # set the state bucket
 terraform init
-terraform apply \
-  -var 'allowed_ssh_cidrs=["203.0.113.10/32"]' \
-  -var "ssh_public_key=$(cat ~/.ssh/honua-build.pub)" \
-  -var "budget_alert_email=$ALERT_EMAIL"
+terraform plan                     # expected: no changes
 ```
-
-`build_host_ssh_access` adds an SSH rule for the lane host's address to the build host security
-group. The build host manages its ingress inline, so also list that address in the build host's
-`allowed_ssh_cidrs`; otherwise its next apply removes the rule.
-
-The instance ignores AMI and user data changes so an apply never interrupts running lanes. To
-rebuild it, stop the lanes and run `terraform apply -replace=aws_instance.lanes`; the data volume
-reattaches with every worktree and log intact.
-
-Stop the instance when no lanes run (`aws ec2 stop-instances`); stopped, only the volumes and the
-Elastic IP bill.

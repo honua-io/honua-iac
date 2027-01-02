@@ -1,7 +1,7 @@
 provider "aws" { region = var.region }
 
-# GitHub organisation webhook -> Lambda function URL (HMAC verified) -> SQS -> ci-dispatch on the lane host.
-# No model calls run in AWS: fixers run on the lane host under the existing subscription logins.
+# GitHub organisation webhook -> Lambda function URL (HMAC verified) -> SQS.
+# No model calls run in AWS.
 
 locals {
   tags = {

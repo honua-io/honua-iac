@@ -2,10 +2,10 @@ provider "aws" { region = var.region }
 
 locals {
   # Full-line "# " comments, unit descriptions and blank lines are dropped from user data to fit EC2's 16 KiB; the files keep them.
-  # Indentation goes too, except in the two scripts that embed Python; the others hold only shell, jq and systemd text.
+  # Indentation goes too, except in the three scripts that embed Python; the others hold only shell, jq and systemd text.
   # Continued lines are joined, so never end a line inside a quoted string with a backslash.
-  bootstrap_scripts = { for name in ["ensure-dotnet-sdk.sh", "install-idle-stop.sh", "../shared/install-docker.sh", "install-build-tools.sh", "install-gate-runner.sh", "install-nuget-fallback.sh", "install-managed-artifact-store.sh", "install-quiet-window.sh"] :
-    name => replace(replace(replace(replace(file("${path.module}/${name}"), "/(?m)^([ \t]*# |Description=).*\n/", ""), "/(?m)^[ \t]*\n/", ""), contains(["ensure-dotnet-sdk.sh", "install-idle-stop.sh"], name) ? "/^$/" : "/(?m)^[ \t]+/", ""), " \\\n", " ")
+  bootstrap_scripts = { for name in ["ensure-dotnet-sdk.sh", "install-idle-stop.sh", "../shared/install-docker.sh", "install-build-tools.sh", "install-job-file-trash.sh", "install-gate-runner.sh", "install-nuget-fallback.sh", "install-managed-artifact-store.sh", "install-quiet-window.sh", "install-lane-temp-cleanup.sh", "install-idle-checkouts.sh"] :
+    name => replace(replace(replace(replace(file("${path.module}/${name}"), "/(?m)^([ \t]*# |Description=).*\n/", ""), "/(?m)^[ \t]*\n/", ""), contains(["ensure-dotnet-sdk.sh", "install-idle-stop.sh", "install-lane-temp-cleanup.sh"], name) ? "/^$/" : "/(?m)^[ \t]+/", ""), " \\\n", " ")
   }
   sdk_installer_bootstrap = join("\n", [
     "cat > /usr/local/bin/ensure-dotnet-sdk <<'HONUA_SDK_INSTALLER'",
@@ -135,8 +135,8 @@ resource "aws_launch_template" "build" {
       delete_on_termination = true
       volume_type           = "gp3"
       volume_size           = var.root_volume_gib
-      iops                  = 12000
-      throughput            = 1000
+      iops                  = 16000
+      throughput            = 1500
     }
   }
   tag_specifications {
@@ -144,7 +144,23 @@ resource "aws_launch_template" "build" {
     tags          = local.tags
   }
   tags = local.tags
-  lifecycle { ignore_changes = [image_id] }
+  # A host that boots from this version reads the installers.
+  depends_on = [aws_ssm_parameter.installers, aws_iam_role_policy.gate_runner_host]
+  lifecycle {
+    ignore_changes = [image_id]
+    precondition {
+      condition     = local.user_data_bytes <= 16384
+      error_message = "EC2 accepts at most 16384 bytes of user data; this host renders ${local.user_data_bytes}."
+    }
+    precondition {
+      condition     = var.user_slice_memory_max_gib + var.trunk_full_pool_memory_max_gib + var.lane_container_memory_max_gib <= 235 && var.lane_build_memory_max_gib < var.user_slice_memory_max_gib
+      error_message = "The memory limits must leave 12 GiB of the smallest host's 247 GiB to the system, and the lane limit must be below the user slice's."
+    }
+    precondition {
+      condition     = !var.gate_runner_enabled || length(local.build_host_runners) <= 48
+      error_message = "At most 48 runners fit the host's 512-port ranges; configured ${length(local.build_host_runners)}."
+    }
+  }
 }
 
 resource "aws_autoscaling_group" "build" {
@@ -159,15 +175,16 @@ resource "aws_autoscaling_group" "build" {
     instances_distribution {
       on_demand_base_capacity                  = 0
       on_demand_percentage_above_base_capacity = 0
-      spot_allocation_strategy                 = "capacity-optimized"
+      spot_allocation_strategy                 = "capacity-optimized-prioritized"
     }
     launch_template {
       launch_template_specification {
         launch_template_id = aws_launch_template.build.id
         version            = aws_launch_template.build.latest_version
       }
+      # In order of preference. The runner counts are measured on both; the second one starts fewer heavy runners.
       dynamic "override" {
-        for_each = toset(["c7i.48xlarge", "m7i.48xlarge", "r7i.48xlarge", "c6a.48xlarge", "m6a.48xlarge", "r6a.48xlarge", "c7a.48xlarge", "m7a.48xlarge", "r7a.48xlarge", "c6i.32xlarge", "m6i.32xlarge", "r6i.32xlarge", "c6in.32xlarge"])
+        for_each = ["m8a.24xlarge", "c6i.32xlarge"]
         content { instance_type = override.value }
       }
     }

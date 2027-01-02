@@ -28,6 +28,8 @@ run "lane_recovery_calls_reach_only_gate_names" {
       { action = "cloudtrail:StopLogging", arn = "arn:aws:cloudtrail:us-east-1:000000000002:trail/honua-protection-0a1b2c3d", allowed = false },
       { action = "s3:ListBucketVersions", arn = "arn:aws:s3:::honua-gate-udr-1-protectiontrailbucket-abc", allowed = true },
       { action = "s3:DeleteBucket", arn = "arn:aws:s3:::honua-gate-udr-1-protectiontrailbucket-abc", allowed = true },
+      { action = "s3:DeleteBucket", arn = "arn:aws:s3:::honua-gate-udr-1-launchstack-1a2b3c-protectiontrailbuc-abc", allowed = true },
+      { action = "s3:DeleteBucket", arn = "arn:aws:s3:::honua-gate-udr-1-filesbucket-abc", allowed = false },
       { action = "s3:DeleteObject", arn = "arn:aws:s3:::honua-gate-udr-1-protectiontrailbucket-abc/AWSLogs/x", allowed = true },
       { action = "s3:DeleteObjectVersion", arn = "arn:aws:s3:::honua-gate-udr-1-protectiontrailbucket-abc/AWSLogs/x", allowed = true },
       { action = "s3:GetObject", arn = "arn:aws:s3:::honua-gate-udr-1-protectiontrailbucket-abc/AWSLogs/x", allowed = false },
@@ -69,7 +71,9 @@ run "lane_recovery_calls_reach_only_gate_names" {
       { action = "rds:DeleteDBInstance", arn = "arn:aws:rds:us-east-1:000000000002:db:honua-gate-udr-1-database-abc", allowed = false },
       { action = "rds:ModifyDBInstance", arn = "arn:aws:rds:us-east-1:000000000002:db:honua-gate-udr-1-database-abc", allowed = false },
       { action = "rds:ModifyDBSnapshotAttribute", arn = "arn:aws:rds:us-east-1:000000000002:snapshot:honua-gate-udr-1-database-abc-snap-0123abcd", allowed = false },
-      { action = "rds:AddTagsToResource", arn = "arn:aws:rds:us-east-1:000000000002:snapshot:honua-gate-udr-1-database-abc-snap-0123abcd", allowed = false },
+      { action = "rds:AddTagsToResource", arn = "arn:aws:rds:us-east-1:000000000002:snapshot:honua-gate-udr-1-database-abc-snap-0123abcd", allowed = true },
+      { action = "rds:AddTagsToResource", arn = "arn:aws:rds:us-east-1:000000000002:snapshot:honua-gate-other", allowed = false },
+      { action = "rds:AddTagsToResource", arn = "arn:aws:rds:us-east-1:000000000002:db:honua-gate-udr-1-database-abc", allowed = false },
       { action = "kms:CreateGrant", arn = "arn:aws:kms:us-east-1:000000000002:key/abc", allowed = true },
       { action = "kms:DescribeKey", arn = "arn:aws:kms:us-east-1:000000000002:key/abc", allowed = true },
       { action = "kms:Decrypt", arn = "arn:aws:kms:us-east-1:000000000002:key/abc", allowed = false },
@@ -121,13 +125,13 @@ run "lane_recovery_statements_are_exact" {
       DeleteRetainedTrailBucket = {
         Effect    = "Allow"
         Action    = ["s3:ListBucketVersions", "s3:DeleteBucket"]
-        Resource  = ["arn:aws:s3:::honua-gate-*-protectiontrailbucket-*"]
+        Resource  = ["arn:aws:s3:::honua-gate-*-protectiontrail*"]
         Condition = {}
       }
       EmptyRetainedTrailBucket = {
         Effect    = "Allow"
         Action    = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
-        Resource  = ["arn:aws:s3:::honua-gate-*-protectiontrailbucket-*/*"]
+        Resource  = ["arn:aws:s3:::honua-gate-*-protectiontrail*/*"]
         Condition = {}
       }
       CreateDrillChangeSets = {
@@ -157,6 +161,12 @@ run "lane_recovery_statements_are_exact" {
       ManageDrillSnapshot = {
         Effect    = "Allow"
         Action    = ["rds:CreateDBSnapshot", "rds:DeleteDBSnapshot"]
+        Resource  = ["arn:aws:rds:us-east-1:000000000002:snapshot:honua-gate-*-snap-????????"]
+        Condition = {}
+      }
+      TagDrillSnapshot = {
+        Effect    = "Allow"
+        Action    = ["rds:AddTagsToResource"]
         Resource  = ["arn:aws:rds:us-east-1:000000000002:snapshot:honua-gate-*-snap-????????"]
         Condition = {}
       }
@@ -201,7 +211,7 @@ run "lane_recovery_statements_are_exact" {
     error_message = "A recovery statement of the lane policy differs from its reviewed grant."
   }
   assert {
-    condition     = length(local.lane_recovery_statements) == 16
+    condition     = length(local.lane_recovery_statements) == 17
     error_message = "A new recovery statement needs its own expected value above."
   }
   assert {
@@ -209,8 +219,8 @@ run "lane_recovery_statements_are_exact" {
       for own in jsondecode(aws_iam_role_policy.lane.policy).Statement : jsonencode(own)
       ], jsonencode(statement))] == [jsonencode({
       Effect    = "Allow"
-      Action    = sort(["cloudtrail:DeleteTrail", "s3:ListBucketVersions", "s3:DeleteBucket", "s3:DeleteObject", "s3:DeleteObjectVersion", "cloudformation:*ChangeSet", "cloudformation:CancelUp*", "rds:DescribeDBSnapshots", "rds:DescribeDBInstances", "rds:*teDBSnapshot", "rds:RestoreDBInstanceFromDBSnapshot", "rds:DeleteDBInstance", "kms:DescribeKey", "kms:CreateGrant"])
-      Resource  = sort(["arn:aws:cloudtrail:us-east-1:000000000002:trail/honua-protection-*", "arn:aws:s3:::honua-gate-*-protectiontrailbucket-*", "arn:aws:cloudformation:us-east-1:000000000002:stack/honua-gate-*/*", "arn:aws:rds:us-east-1:000000000002:*:honua-gate-*", "arn:aws:rds:us-east-1:000000000002:?g:default*", "arn:aws:kms:us-east-1:000000000002:key/*"])
+      Action    = sort(["cloudtrail:DeleteTrail", "s3:ListBucketVersions", "s3:DeleteBucket", "s3:DeleteObject", "s3:DeleteObjectVersion", "cloudformation:*ChangeSet", "cloudformation:CancelUp*", "rds:DescribeDBSnapshots", "rds:DescribeDBInstances", "rds:*teDBSnapshot", "rds:AddTagsToResource", "rds:RestoreDBInstanceFromDBSnapshot", "rds:DeleteDBInstance", "kms:DescribeKey", "kms:CreateGrant", "kms:ListResourceTags", "cloudfront:GetVpcOrigin", "cloudfront:ListTagsForResource"])
+      Resource  = sort(["arn:aws:cloudtrail:us-east-1:000000000002:trail/honua-protection-*", "arn:aws:s3:::honua-gate-*-protectiontrail*", "arn:aws:cloudformation:us-east-1:000000000002:stack/honua-gate-*/*", "arn:aws:rds:us-east-1:000000000002:*:honua-gate-*", "arn:aws:rds:us-east-1:000000000002:?g:default*", "arn:aws:kms:us-east-1:000000000002:key/*", "arn:aws:cloudfront::000000000002:vpcorigin/*"])
       Condition = {}
     })]
     error_message = "The one boundary statement the lane policy does not repeat must be exactly the reviewed ceiling."
@@ -241,13 +251,13 @@ run "lane_boundary_is_the_lane_policy_with_one_ceiling" {
       )) == 1 &&
       toset([for statement in jsondecode(aws_iam_role_policy.lane.policy).Statement : try(statement.Sid, "") if !contains([
         for bound in jsondecode(aws_iam_policy.lane_boundary.policy).Statement : jsonencode(bound)
-        ], jsonencode(statement))]) == toset(concat(["ListGateSnapshots", "DenyOtherSecretReads"],
+        ], jsonencode(statement))]) == toset(concat(["ListGateSnapshots", "InspectKeyOwnership", "InspectVpcOrigins", "DenyOtherSecretReads"],
       [for statement in local.lane_recovery_statements : statement.Sid]))
     )
-    error_message = "The boundary must repeat the lane policy except for the recovery statements, which one ceiling statement covers, and the secret deny."
+    error_message = "The boundary must repeat the lane policy except for the statements that the one ceiling statement covers, and the secret deny."
   }
   assert {
-    condition     = length(jsonencode(jsondecode(aws_iam_policy.lane_boundary.policy))) <= 6144 && length(jsonencode(jsondecode(aws_iam_role_policy.lane.policy))) <= 10240
-    error_message = "With every temporary cleanup ID set, the lane boundary uses ${nonsensitive(length(jsonencode(jsondecode(aws_iam_policy.lane_boundary.policy))))} of 6144 characters and the lane policy ${nonsensitive(length(jsonencode(jsondecode(aws_iam_role_policy.lane.policy))))} of 10240."
+    condition     = length(jsonencode(jsondecode(aws_iam_policy.lane_boundary.policy))) <= 6044 && length(jsonencode(jsondecode(aws_iam_role_policy.lane.policy))) <= 10240
+    error_message = "With every temporary cleanup ID set, the lane boundary uses ${nonsensitive(length(jsonencode(jsondecode(aws_iam_policy.lane_boundary.policy))))} of 6144 characters, of which 100 stay free, and the lane policy ${nonsensitive(length(jsonencode(jsondecode(aws_iam_role_policy.lane.policy))))} of 10240."
   }
 }
