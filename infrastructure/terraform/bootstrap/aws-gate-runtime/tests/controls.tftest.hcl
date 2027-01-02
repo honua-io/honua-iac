@@ -407,3 +407,45 @@ run "reaper_cannot_delete_templates" {
     error_message = "The inline policies of a role together may have at most 10,240 characters."
   }
 }
+
+run "reaper_errors_raise_an_alarm_gate_roles_cannot_change" {
+  command = plan
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.reaper_errors.namespace == "AWS/Lambda" &&
+      aws_cloudwatch_metric_alarm.reaper_errors.metric_name == "Errors" &&
+      aws_cloudwatch_metric_alarm.reaper_errors.dimensions == tomap({ FunctionName = "honua-gate-reaper" }) &&
+      aws_cloudwatch_metric_alarm.reaper_errors.statistic == "Sum" &&
+      aws_cloudwatch_metric_alarm.reaper_errors.threshold == 1 &&
+      aws_cloudwatch_metric_alarm.reaper_errors.comparison_operator == "GreaterThanOrEqualToThreshold"
+    )
+    error_message = "One failed reaper invocation must raise the alarm."
+  }
+  assert {
+    condition     = !startswith(aws_cloudwatch_metric_alarm.reaper_errors.alarm_name, "honua-gate-")
+    error_message = "Gate roles may change honua-gate-* alarms, so the reaper's alarm needs another name."
+  }
+}
+
+run "reaper_reads_what_is_in_use_and_nothing_more" {
+  command = plan
+  assert {
+    condition = [for statement in jsondecode(aws_iam_role_policy.reaper.policy).Statement : statement if try(statement.Sid, "") == "ReadResourcesInUse"] == [{
+      Sid = "ReadResourcesInUse", Effect = "Allow", Resource = "*"
+      Action = [
+        "rds:DescribeDBSnapshots", "rds:DescribeDBClusterSnapshots", "rds:DescribeDBInstances", "rds:DescribeDBClusters",
+        "rds:DescribeDBInstanceAutomatedBackups", "rds:DescribeDBClusterAutomatedBackups",
+        "backup:ListBackupVaults", "logs:DescribeLogGroups", "s3:GetEncryptionConfiguration", "kms:ListAliases",
+        "config:DescribeConfigurationRecorders", "config:DescribeDeliveryChannels"
+      ]
+    }]
+    error_message = "The usage reads must be exactly the calls the reaper makes."
+  }
+  assert {
+    condition = [for statement in jsondecode(aws_iam_role_policy.reaper.policy).Statement : flatten([statement.Action])
+      if statement.Effect == "Allow" && contains(flatten([statement.Resource]), "arn:aws:cloudformation:us-east-1:${var.member_account_id}:stack/*")] == [
+      ["cloudformation:DescribeStacks", "cloudformation:ListStackResources"]
+    ]
+    error_message = "The reaper may read every stack of the account but must not change one outside the gate names."
+  }
+}

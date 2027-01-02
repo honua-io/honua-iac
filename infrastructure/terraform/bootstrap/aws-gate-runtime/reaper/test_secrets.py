@@ -11,6 +11,8 @@ ACCOUNT = '000000000002'
 GONE_ID = f'arn:aws:cloudformation:us-east-1:{ACCOUNT}:stack/honua-gate-2130z/11111111-1111-1111-1111-111111111111'
 LIVE_ID = f'arn:aws:cloudformation:us-east-1:{ACCOUNT}:stack/honua-gate-live/22222222-2222-2222-2222-222222222222'
 
+OTHER_ID = LIVE_ID.replace('honua-gate-live', 'production')
+
 
 class AwsError(Exception):
     def __init__(self, code, message=None):
@@ -35,9 +37,16 @@ class SecretTests(unittest.TestCase):
         self.statuses = {GONE_ID: 'DELETE_COMPLETE', LIVE_ID: 'UPDATE_COMPLETE'}
         self.parameters = {LIVE_ID: [{'ParameterKey': 'DomainName', 'ParameterValue': 'gate.example.test'}]}
         self.cf.describe_stacks.side_effect = self.describe
-        self.cf.get_paginator.return_value.paginate.side_effect = lambda: [{'StackSummaries': [
+        self.live_resources = []
+        self.cf.get_paginator.side_effect = lambda operation: Mock(paginate=getattr(self, operation))
+
+    def list_stacks(self):
+        return [{'StackSummaries': [
             {'StackId': stack_id, 'StackName': stack_id.split('/')[1], 'StackStatus': status}
             for stack_id, status in self.statuses.items()]}]
+
+    def list_stack_resources(self, StackName):
+        return [{'StackResourceSummaries': self.live_resources}]
 
     def describe(self, StackName):
         if StackName not in self.statuses:
@@ -90,6 +99,30 @@ class SecretTests(unittest.TestCase):
                 self.assertEqual(self.run_cleanup(dry_run=False)['secrets'], 0)
         self.sm.delete_secret.assert_not_called()
 
+    def test_a_secret_named_second_in_a_comma_list_is_kept(self):
+        for separator in (',', ', '):
+            for value in (self.secrets[0]['ARN'], self.secrets[0]['ARN'][:-7], 'AdminSecret-gone'):
+                with self.subTest(separator=separator, value=value):
+                    self.parameters[LIVE_ID] = [{'ParameterKey': 'SecretArns', 'ParameterValue': f'first{separator}{value}'}]
+                    self.assertEqual(self.run_cleanup(dry_run=False)['secrets'], 0)
+        self.sm.delete_secret.assert_not_called()
+
+    def test_a_secret_named_with_a_json_key_is_kept(self):
+        self.parameters[LIVE_ID] = [{'ParameterKey': 'ValueFrom', 'ParameterValue': self.secrets[0]['ARN'] + ':password::'}]
+        self.assertEqual(self.run_cleanup(dry_run=False)['secrets'], 0)
+
+    def test_a_live_stack_with_another_name_keeps_the_secrets_it_borrows(self):
+        self.statuses[OTHER_ID] = 'CREATE_COMPLETE'
+        self.parameters = {OTHER_ID: [{'ParameterKey': 'SecretArn', 'ParameterValue': self.secrets[0]['ARN']}]}
+        self.assertEqual(self.run_cleanup(dry_run=False)['secrets'], 0)
+        self.parameters = {OTHER_ID: [{'ParameterKey': 'SecretPath', 'ParameterValue': '/production/secret',
+                                       'ResolvedValue': self.secrets[0]['ARN']}]}
+        self.assertEqual(self.run_cleanup(dry_run=False)['secrets'], 0)
+        self.parameters = {}
+        self.live_resources = [{'PhysicalResourceId': self.secrets[0]['ARN']}]
+        self.assertEqual(self.run_cleanup(dry_run=False)['secrets'], 0)
+        self.sm.delete_secret.assert_not_called()
+
     def test_too_many_live_stacks_fails_closed(self):
         self.statuses = {LIVE_ID.replace('honua-gate-live', f'honua-gate-{n}'): 'CREATE_COMPLETE'
                          for n in range(handler.MAX_LIVE_STACKS + 1)} | {GONE_ID: 'DELETE_COMPLETE'}
@@ -114,6 +147,12 @@ class SecretTests(unittest.TestCase):
         self.statuses.pop(LIVE_ID)
         self.cf.describe_stacks.side_effect = AwsError('AccessDenied')
         with self.assertRaisesRegex(RuntimeError, '2 secret'):
+            self.run_cleanup(dry_run=False)
+        self.sm.delete_secret.assert_not_called()
+
+    def test_unreadable_live_stack_keeps_every_secret(self):
+        self.cf.describe_stacks.side_effect = AwsError('AccessDenied')
+        with self.assertRaises(AwsError):
             self.run_cleanup(dry_run=False)
         self.sm.delete_secret.assert_not_called()
 

@@ -1,5 +1,6 @@
 """Delete expired, unprotected top-level gate stacks in the gate region."""
 import datetime as dt
+import json
 import logging
 import os
 import re
@@ -46,25 +47,41 @@ def env_dry_run(*names):
     return True
 
 
+def run_passes(passes):
+    """Run every cleanup pass, then raise once for those that failed."""
+    result = {}
+    failures = []
+    for name, cleanup in passes.items():
+        try:
+            result[name] = cleanup()
+        except Exception as error:
+            failures.append(f'{name}: {error}')
+            LOG.exception('Cleanup pass %s failed', name)
+    if failures:
+        raise RuntimeError(f'{len(failures)} cleanup pass(es) failed: ' + '; '.join(failures))
+    return result
+
+
 def lambda_handler(event, context):
     import boto3
-    cf = boto3.client('cloudformation', region_name='us-east-1')
-    result = reap(cf, dt.datetime.now(dt.timezone.utc), os.environ['SERVICE_ROLE_ARN'])
-    result['orphans'] = reap_orphans(
-        cf, boto3.client('iam'), boto3.client('kms', region_name='us-east-1'),
-        dry_run=env_dry_run('ORPHAN_DRY_RUN'))
-    result['protection'] = reap_protection_trails(
-        cf, boto3.client('cloudtrail', region_name='us-east-1'),
-        boto3.client('s3', region_name='us-east-1'))
-    result['certificates'] = reap_certificates(SimpleNamespace(
-        cf=cf, acm=boto3.client('acm', region_name='us-east-1'), now=dt.datetime.now(dt.timezone.utc),
-        domain=os.environ.get('GATE_TEST_DOMAIN', ''),
-        legacy=set(filter(None, os.environ.get('TEMPORARY_ORPHAN_CERTIFICATE_IDS', '').split(','))),
-        dry_run=env_dry_run('ORPHAN_DRY_RUN')))
-    result['secrets'] = reap_secrets(SimpleNamespace(
-        cf=cf, secrets=boto3.client('secretsmanager', region_name='us-east-1'),
-        dry_run=env_dry_run('ORPHAN_DRY_RUN')))
-    return result
+
+    def client(service):
+        return boto3.client(service, region_name='us-east-1')
+
+    cf = client('cloudformation')
+    now = dt.datetime.now(dt.timezone.utc)
+    dry_run = env_dry_run('ORPHAN_DRY_RUN')
+    return run_passes({
+        'stacks': lambda: reap(cf, now, os.environ['SERVICE_ROLE_ARN']),
+        'orphans': lambda: reap_orphans(SimpleNamespace(
+            cf=cf, iam=client('iam'), kms=client('kms'), client=client, dry_run=dry_run)),
+        'protection': lambda: reap_protection_trails(cf, client('cloudtrail'), client('s3')),
+        'certificates': lambda: reap_certificates(SimpleNamespace(
+            cf=cf, acm=client('acm'), now=now, domain=os.environ.get('GATE_TEST_DOMAIN', ''),
+            legacy=set(filter(None, os.environ.get('TEMPORARY_ORPHAN_CERTIFICATE_IDS', '').split(','))),
+            dry_run=dry_run)),
+        'secrets': lambda: reap_secrets(SimpleNamespace(cf=cf, secrets=client('secretsmanager'), dry_run=dry_run)),
+    })
 
 
 GATE_TAG = 'HonuaGate'
@@ -112,33 +129,104 @@ def delete_role(iam, name):
     iam.delete_role(RoleName=name)
 
 
-def orphan_role(cf, iam, role, stacks, dry_run):
+def stack_references(cf, stack):
+    """Parameter values, with lists split, and physical resource IDs of one stack."""
+    for described in cf.describe_stacks(StackName=stack['StackId'])['Stacks']:
+        for parameter in described.get('Parameters', []):
+            for field in ('ParameterValue', 'ResolvedValue'):
+                yield from re.split(r'[,\s]+', parameter.get(field, ''))
+    for page in cf.get_paginator('list_stack_resources').paginate(StackName=stack['StackId']):
+        yield from (resource.get('PhysicalResourceId', '') for resource in page['StackResourceSummaries'])
+
+
+def live_references(cf, stacks):
+    """Everything the live stacks of the account name: a stack may borrow what a deleted one retained."""
+    return {value for stack in live_stacks(stacks) for value in stack_references(cf, stack)} - {''}
+
+
+def config_recording_records(config):
+    return [json.dumps(config.describe_configuration_recorders()['ConfigurationRecorders']),
+            json.dumps(config.describe_delivery_channels()['DeliveryChannels'])]
+
+
+# Backup-managed snapshots and secrets inside their recovery window are listed only on request.
+ENCRYPTED_RESOURCE_LISTINGS = (
+    ('rds', 'describe_db_snapshots', 'DBSnapshots', {}),
+    ('rds', 'describe_db_snapshots', 'DBSnapshots', {'SnapshotType': 'awsbackup'}),
+    ('rds', 'describe_db_cluster_snapshots', 'DBClusterSnapshots', {}),
+    ('rds', 'describe_db_instances', 'DBInstances', {}),
+    ('rds', 'describe_db_clusters', 'DBClusters', {}),
+    ('rds', 'describe_db_instance_automated_backups', 'DBInstanceAutomatedBackups', {}),
+    ('rds', 'describe_db_cluster_automated_backups', 'DBClusterAutomatedBackups', {}),
+    ('backup', 'list_backup_vaults', 'BackupVaultList', {}),
+    ('secretsmanager', 'list_secrets', 'SecretList', {'IncludePlannedDeletion': True}),
+    ('logs', 'describe_log_groups', 'logGroups', {}),
+)
+NO_BUCKET_ENCRYPTION_ERRORS = ('ServerSideEncryptionConfigurationNotFoundError', 'NoSuchBucket')
+
+
+def bucket_encryption(s3, bucket):
+    try:
+        return s3.get_bucket_encryption(Bucket=bucket)['ServerSideEncryptionConfiguration']
+    except Exception as error:
+        if aws_error_code(error) not in NO_BUCKET_ENCRYPTION_ERRORS:
+            raise
+        return None
+
+
+def encrypted_resource_records(client):
+    """Descriptions of every resource that can outlive a stack and be encrypted with its key."""
+    records = [page[field] for service, operation, field, request in ENCRYPTED_RESOURCE_LISTINGS
+               for page in client(service).get_paginator(operation).paginate(**request)]
+    records.append(listed_trails(client('cloudtrail')))
+    s3 = client('s3')
+    records.extend(bucket_encryption(s3, bucket['Name']) for bucket in s3.list_buckets()['Buckets'])
+    return [json.dumps(record, default=str) for record in records]
+
+
+def key_aliases(kms):
+    aliases = {}
+    for page in kms.get_paginator('list_aliases').paginate():
+        for alias in page['Aliases']:
+            aliases.setdefault(alias.get('TargetKeyId'), []).append(alias['AliasName'])
+    return aliases
+
+
+def mentioned(names, texts):
+    return any(name in text for text in texts for name in names)
+
+
+def orphan_role(work, role):
     name = role['RoleName']
-    owner = role_owner(name, stacks)
-    if not owner or not stack_is_gone(cf, owner):
+    owner = role_owner(name, work.stack_names)
+    if not owner or not stack_is_gone(work.cf, owner):
         return 0
-    LOG.info('%s remove inline policies, detach managed policies and delete role %s (stack %s)',
-             'Would' if dry_run else 'Will', name, owner)
-    if not dry_run:
-        delete_role(iam, name)
+    if mentioned([name], work.references):
+        LOG.info('Keep role %s: a live stack or the Config recorder still uses it', name)
+        return 0
+    log_cleanup(work, 'remove inline policies, detach managed policies and delete role %s (stack %s)', name, owner)
+    if not work.dry_run:
+        delete_role(work.iam, name)
     return 1
 
 
-def orphan_key(cf, kms, key, dry_run):
+def orphan_key(work, key):
     key_id, owner = key
-    metadata = kms.describe_key(KeyId=key_id)['KeyMetadata']
+    metadata = work.kms.describe_key(KeyId=key_id)['KeyMetadata']
     if metadata['KeyManager'] != 'CUSTOMER' or metadata['KeyState'] in (
             'PendingDeletion', 'PendingReplicaDeletion'):
         return 0
-    tags = resource_tags(kms, 'list_resource_tags', 'Tags', KeyId=key_id)
+    tags = resource_tags(work.kms, 'list_resource_tags', 'Tags', KeyId=key_id)
     if not any(tag['TagKey'] == GATE_TAG and tag['TagValue'] == 'true' for tag in tags):
         return 0
-    if not stack_is_gone(cf, owner):
+    if not stack_is_gone(work.cf, owner):
         return 0
-    LOG.info('%s schedule key %s deletion in 7 days (stack %s)',
-             'Would' if dry_run else 'Will', key_id, owner)
-    if not dry_run:
-        kms.schedule_key_deletion(KeyId=key_id, PendingWindowInDays=7)
+    if mentioned([key_id, *work.key_aliases.get(key_id, [])], work.key_users):
+        LOG.info('Keep key %s: a live stack, a remaining resource or the Config recorder still uses it', key_id)
+        return 0
+    log_cleanup(work, 'schedule key %s deletion in 7 days (stack %s)', key_id, owner)
+    if not work.dry_run:
+        work.kms.schedule_key_deletion(KeyId=key_id, PendingWindowInDays=7)
     return 1
 
 
@@ -160,22 +248,25 @@ def recorded_keys(cf, stacks):
     return keys.items()
 
 
-def reap_orphans(cf, iam, kms, dry_run=True):
-    stacks = [s for page in cf.get_paginator('list_stacks').paginate()
-              for s in page['StackSummaries'] if s['StackName'].startswith('honua-gate-')]
-    names = [s['StackName'] for s in stacks]
-    result = {'roles': 0, 'keys': 0, 'dry_run': dry_run}
+def reap_orphans(work):
+    """Delete roles and keys that deleted gate stacks left and nothing uses; a refused usage read keeps them all."""
+    stacks = listed_stacks(work.cf)
+    gate_stacks = [stack for stack in stacks if stack['StackName'].startswith('honua-gate-')]
+    work.stack_names = [stack['StackName'] for stack in gate_stacks]
+    work.references = [*live_references(work.cf, stacks), *config_recording_records(work.client('config'))]
+    work.key_users = [*work.references, *encrypted_resource_records(work.client)]
+    work.key_aliases = key_aliases(work.kms)
+    result = {'roles': 0, 'keys': 0, 'dry_run': work.dry_run}
     failures = 0
-    roles = (role for page in iam.get_paginator('list_roles').paginate() for role in page['Roles'])
+    roles = (role for page in work.iam.get_paginator('list_roles').paginate() for role in page['Roles'])
     for field, resources, cleanup in (
-            ('roles', roles, lambda role: orphan_role(cf, iam, role, names, dry_run)),
-            ('keys', recorded_keys(cf, stacks), lambda key: orphan_key(cf, kms, key, dry_run))):
+            ('roles', roles, orphan_role), ('keys', recorded_keys(work.cf, gate_stacks), orphan_key)):
         for resource in resources:
             try:
-                result[field] += cleanup(resource)
+                result[field] += cleanup(work, resource)
             except Exception as error:
                 # A recorded key may already have completed its deletion window.
-                if field == 'keys' and getattr(error, 'response', {}).get('Error', {}).get('Code') == 'NotFoundException':
+                if field == 'keys' and aws_error_code(error) == 'NotFoundException':
                     continue
                 failures += 1
                 LOG.exception('Gate orphan cleanup failed for %s', resource)
@@ -219,12 +310,9 @@ def home_region_is_gate(trail):
 
 
 def live_stacks(stacks):
-    # The reaper can list resources only for honua-gate stacks. Other live stacks are not owners
-    # this role is allowed to see, and counting them would fail the run before any cleanup.
-    live = [stack for stack in stacks
-            if stack.get('StackStatus') != 'DELETE_COMPLETE' and stack.get('StackName', '').startswith(BUCKET_PREFIX)]
+    live = [stack for stack in stacks if stack['StackStatus'] != 'DELETE_COMPLETE']
     if len(live) > MAX_LIVE_STACKS:
-        raise RuntimeError(f'{len(live)} live stacks exceed the trail ownership check')
+        raise RuntimeError(f'{len(live)} live stacks exceed the ownership check')
     return live
 
 
@@ -385,7 +473,6 @@ def reap_protection_trails(cf, cloudtrail, s3):
     return result
 
 
-CERT_TYPE = 'AWS::CertificateManager::Certificate'
 # ListCertificates returns only RSA_2048 certificates unless key types are named.
 CERT_KEY_TYPES = ['RSA_1024', 'RSA_2048', 'RSA_3072', 'RSA_4096', 'EC_prime256v1', 'EC_secp384r1', 'EC_secp521r1']
 CERT_SKIP_ERRORS = ('ResourceNotFoundException', 'ResourceInUseException')
@@ -394,16 +481,6 @@ CERT_SKIP_ERRORS = ('ResourceNotFoundException', 'ResourceInUseException')
 def under_domain(name, domain):
     name = (name or '').lower().removeprefix('*.')
     return bool(domain) and (name == domain or name.endswith('.' + domain))
-
-
-def live_certificates(cf, stacks):
-    """Certificates that a live gate stack still lists as resources; their stack owns them."""
-    owned = set()
-    for stack in live_stacks(stacks):
-        pages = cf.get_paginator('list_stack_resources').paginate(StackName=stack['StackId'])
-        owned.update(item['PhysicalResourceId'] for page in pages for item in page['StackResourceSummaries']
-                     if item.get('ResourceType') == CERT_TYPE and item.get('PhysicalResourceId'))
-    return owned
 
 
 def gate_owned(work, arn):
@@ -428,15 +505,15 @@ def orphan_certificate(work, arn):
 
 
 def reap_certificates(work):
-    """Delete unused gate certificates under the gate test domain that no live gate stack owns."""
+    """Delete unused gate certificates under the gate test domain that no live stack names."""
     result = {'certificates': 0, 'dry_run': work.dry_run}
     if not work.domain:
         return result
-    owned = live_certificates(work.cf, listed_stacks(work.cf))
+    references = live_references(work.cf, listed_stacks(work.cf))
     pages = work.acm.get_paginator('list_certificates').paginate(Includes={'keyTypes': CERT_KEY_TYPES})
     chosen = [summary['CertificateArn'] for page in pages for summary in page['CertificateSummaryList']
               if under_domain(summary.get('DomainName'), work.domain) and not summary.get('InUse')
-              and summary['CertificateArn'] not in owned]
+              and summary['CertificateArn'] not in references]
     failures = 0
     for arn in chosen:
         try:
@@ -472,19 +549,10 @@ def owning_gate_stack(entry):
     return stack_id
 
 
-def referenced_secrets(cf):
-    """Parameter values of live gate stacks: a new stack may reuse a retained secret (runtime reference)."""
-    values = set()
-    for stack in live_stacks(listed_stacks(cf)):
-        for described in cf.describe_stacks(StackName=stack['StackId'])['Stacks']:
-            values.update(item.get('ParameterValue', '') for item in described.get('Parameters', []))
-    return values - {''}
-
-
 def still_referenced(entry, references):
-    arn = entry['ARN']
-    return entry['Name'] in references or any(
-        value.startswith('arn:') and arn.startswith(value) for value in references)
+    name, arn = entry['Name'], entry['ARN']
+    return any(value == name or arn in value or (value.startswith('arn:') and arn.startswith(value))
+               for value in references)
 
 
 def orphan_secret(work, entry, gone):
@@ -492,7 +560,7 @@ def orphan_secret(work, entry, gone):
     if stack_id is None:
         return 0
     if still_referenced(entry, work.references):
-        LOG.info('Keep secret %s: a live gate stack still passes it as a parameter', entry['Name'])
+        LOG.info('Keep secret %s: a live stack still names it', entry['Name'])
         return 0
     if stack_id not in gone:
         gone[stack_id] = stack_is_gone(work.cf, stack_id)
@@ -510,7 +578,7 @@ def reap_secrets(work):
     result = {'secrets': 0, 'dry_run': work.dry_run}
     gone = {}
     failures = 0
-    work.references = referenced_secrets(work.cf)
+    work.references = live_references(work.cf, listed_stacks(work.cf))
     # PageIterator.search flattens the pages; listed entries are metadata (names, ARNs, tags), never values.
     for entry in work.secrets.get_paginator('list_secrets').paginate().search('SecretList[]'):
         try:

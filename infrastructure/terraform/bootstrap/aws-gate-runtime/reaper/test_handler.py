@@ -2,10 +2,12 @@ import datetime as dt
 import os
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.dirname(__file__))
 import handler
+from fake_account import FakeAccount
 
 NOW = dt.datetime(2026, 1, 2, tzinfo=dt.timezone.utc)
 
@@ -62,9 +64,43 @@ class ReaperTests(unittest.TestCase):
         boto.client.assert_any_call('kms', region_name='us-east-1')
         boto.client.assert_any_call('cloudtrail', region_name='us-east-1')
         boto.client.assert_any_call('s3', region_name='us-east-1')
-        self.assertTrue(orphans.call_args.kwargs['dry_run'])
+        orphans.call_args.args[0].client('rds')
+        boto.client.assert_any_call('rds', region_name='us-east-1')
+        self.assertTrue(orphans.call_args.args[0].dry_run)
         self.assertEqual(len(trails.call_args.args), 3)
         self.assertEqual(reap.call_args.args[2], 'service-role')
+
+
+PASSES = {'stacks': 'reap', 'orphans': 'reap_orphans', 'protection': 'reap_protection_trails',
+          'certificates': 'reap_certificates', 'secrets': 'reap_secrets'}
+
+
+class PassTests(unittest.TestCase):
+    def run_lambda(self, failing=()):
+        cleanups = {name: Mock(return_value={'done': name}, side_effect=RuntimeError(f'{name} refused') if name in failing else None)
+                    for name in PASSES}
+        with patch.dict(sys.modules, {'boto3': Mock()}), patch.dict(os.environ, {'SERVICE_ROLE_ARN': 'role'}), \
+                patch.multiple(handler, **{function: cleanups[name] for name, function in PASSES.items()}):
+            try:
+                return cleanups, handler.lambda_handler({}, None)
+            except RuntimeError as error:
+                return cleanups, str(error)
+
+    def test_every_pass_reports_its_result(self):
+        _, result = self.run_lambda()
+        self.assertEqual(result, {name: {'done': name} for name in PASSES})
+
+    def test_a_failed_pass_does_not_skip_the_others_and_still_fails_the_function(self):
+        for failing in PASSES:
+            with self.subTest(failing=failing):
+                cleanups, error = self.run_lambda({failing})
+                for cleanup in cleanups.values():
+                    cleanup.assert_called_once()
+                self.assertEqual(error, f'1 cleanup pass(es) failed: {failing}: {failing} refused')
+
+    def test_every_failure_is_named_in_the_one_error(self):
+        _, error = self.run_lambda({'stacks', 'secrets'})
+        self.assertEqual(error, '2 cleanup pass(es) failed: stacks: stacks refused; secrets: secrets refused')
 
 
 class AwsError(Exception):
@@ -87,14 +123,15 @@ class OrphanTests(unittest.TestCase):
             {'Roles': [{'RoleName': 'honua-gate-old-exec'}]}]
         self.iam.list_role_tags.return_value = {'Tags': []}
         self.kms.get_paginator.return_value.paginate.return_value = [
-            {'Keys': [{'KeyId': 'key'}]}]
+            {'Aliases': []}]
         self.kms.list_resource_tags.return_value = {'Tags': [
             {'TagKey': 'HonuaGate', 'TagValue': 'true'}]}
         self.kms.describe_key.return_value = {'KeyMetadata': {
             'KeyManager': 'CUSTOMER', 'KeyState': 'Enabled'}}
 
-    def run_cleanup(self, **kwargs):
-        return handler.reap_orphans(self.cf, self.iam, self.kms, **kwargs)
+    def run_cleanup(self, **options):
+        clients = {'cf': self.cf, 'iam': self.iam, 'kms': self.kms, 'client': FakeAccount()}
+        return handler.reap_orphans(SimpleNamespace(**{'dry_run': True} | clients | options))
 
     def test_default_is_logged_dry_run(self):
         with self.assertLogs(handler.LOG, level='INFO') as logs:
@@ -186,7 +223,8 @@ class OrphanTests(unittest.TestCase):
         self.cf.describe_stacks.side_effect = None
         self.cf.describe_stacks.return_value = {'Stacks': [stack('honua-gate-old-exec')]}
         self.assertEqual(self.run_cleanup()['roles'], 0)
-        self.cf.describe_stacks.assert_called_once_with(StackName='honua-gate-old-exec')
+        self.assertEqual({call.kwargs['StackName'] for call in self.cf.describe_stacks.call_args_list},
+                         {'honua-gate-old-exec'})
 
 
 GUID = '12345678-1234-1234-1234-123456789012'
@@ -309,20 +347,18 @@ class ProtectionTests(unittest.TestCase):
         self.assertEqual(self.run_cleanup(apply=True)['buckets'], 0)
         self.s3.delete_bucket.assert_not_called()
 
-    def test_non_gate_live_stack_is_outside_the_readable_set(self):
+    def test_a_live_stack_with_another_name_keeps_its_trail(self):
         foreign = stack('production') | {
             'StackStatus': 'CREATE_COMPLETE',
             'StackId': stack_id('production', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')}
         gone = stack() | {'StackStatus': 'DELETE_COMPLETE', 'StackId': stack_id('honua-gate-old', GUID)}
-
-        def pages(operation):
-            if operation == 'list_stacks':
-                return Mock(paginate=Mock(return_value=[{'StackSummaries': [gone, foreign]}]))
-            raise AssertionError(operation)
-
-        self.cf.get_paginator.side_effect = pages
-        self.assertEqual(self.run_cleanup(apply=True)['trails'], 1)
-        self.cloudtrail.delete_trail.assert_called_once_with(Name=TRAIL_NAME)
+        for trail, deleted in ((TRAIL_NAME, 0), ('production-trail', 1)):
+            with self.subTest(trail=trail):
+                self.cf.get_paginator.side_effect = lambda operation: Mock(paginate=Mock(return_value=(
+                    [{'StackSummaries': [gone, foreign]}] if operation == 'list_stacks' else [{'StackResourceSummaries': [
+                        {'ResourceType': 'AWS::CloudTrail::Trail', 'PhysicalResourceId': trail}]}])))
+                self.assertEqual(self.run_cleanup(apply=True)['trails'], deleted)
+                self.assertEqual(self.cloudtrail.delete_trail.call_count, deleted)
 
     def test_a_surviving_trail_keeps_the_shared_bucket(self):
         kept = protection_trail('customer-trail', BUCKET_NAME)

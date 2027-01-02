@@ -20,7 +20,18 @@ resource "aws_iam_role_policy" "reaper" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat([{ Effect = "Allow", Action = "cloudformation:ListStacks", Resource = "*" }, {
-      Effect = "Allow", Action = ["cloudformation:DescribeStacks", "cloudformation:ListStackResources"], Resource = local.stack_arn
+      Effect = "Allow", Action = ["cloudformation:DescribeStacks", "cloudformation:ListStackResources"]
+      # A live stack with any name may borrow what a deleted gate stack left.
+      Resource = "arn:aws:cloudformation:us-east-1:${var.member_account_id}:stack/*"
+      }, {
+      # Which keys and roles are still in use. Each call lists the whole account or, for bucket encryption, reads any bucket.
+      Sid = "ReadResourcesInUse", Effect = "Allow", Resource = "*"
+      Action = [
+        "rds:DescribeDBSnapshots", "rds:DescribeDBClusterSnapshots", "rds:DescribeDBInstances", "rds:DescribeDBClusters",
+        "rds:DescribeDBInstanceAutomatedBackups", "rds:DescribeDBClusterAutomatedBackups",
+        "backup:ListBackupVaults", "logs:DescribeLogGroups", "s3:GetEncryptionConfiguration", "kms:ListAliases",
+        "config:DescribeConfigurationRecorders", "config:DescribeDeliveryChannels"
+      ]
       }, {
       Effect    = "Allow", Action = "cloudformation:DeleteStack", Resource = local.stack_arn
       Condition = { StringEquals = { "cloudformation:RoleArn" = local.service_role_arn } }
@@ -116,8 +127,8 @@ resource "aws_lambda_function" "reaper" {
   handler                        = "handler.lambda_handler"
   filename                       = data.archive_file.reaper.output_path
   source_code_hash               = data.archive_file.reaper.output_base64sha256
-  timeout                        = 300
-  memory_size                    = 128
+  timeout                        = 900
+  memory_size                    = 256
   reserved_concurrent_executions = 1
   environment {
     variables = {
@@ -130,6 +141,21 @@ resource "aws_lambda_function" "reaper" {
     }
   }
   depends_on = [aws_iam_role_policy.reaper]
+}
+# This root has no notification target, so the alarm only shows its state. The name is outside honua-gate-*, where gate
+# roles may change alarms. Missing data is ignored: between nightly runs the alarm keeps the result of the last one.
+resource "aws_cloudwatch_metric_alarm" "reaper_errors" {
+  alarm_name          = "HonuaGateReaperErrors"
+  alarm_description   = "The nightly gate reaper failed: at least one cleanup pass is incomplete. Its log names the pass."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  dimensions          = { FunctionName = aws_lambda_function.reaper.function_name }
+  statistic           = "Sum"
+  period              = 3600
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "ignore"
 }
 resource "aws_cloudwatch_event_rule" "nightly" {
   name                = "honua-gate-nightly-reaper"
